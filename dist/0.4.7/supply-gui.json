@@ -1,0 +1,597 @@
+{
+  "status": "passed",
+  "engine": "2.1.24",
+  "cases": [
+    {
+      "name": "gui-mining",
+      "gui_delivery": true,
+      "blueprint_export_import": true,
+      "drills": 1,
+      "belts": 13,
+      "label": "Aether Architect: 60/min [item=iron-ore]"
+    },
+    {
+      "name": "gui-chemical-classic",
+      "objects": 1466,
+      "machines": 43,
+      "ports": [
+        {
+          "id": "512:12:4:item:copper-plate",
+          "port": {
+            "type": "item",
+            "name": "copper-plate",
+            "x": 512,
+            "y": 12,
+            "direction": 4,
+            "rate": 1.4814814814814816,
+            "display": {
+              "x": 512,
+              "y": 11
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "512:22:4:item:copper-plate",
+          "port": {
+            "type": "item",
+            "name": "copper-plate",
+            "x": 512,
+            "y": 22,
+            "direction": 4,
+            "rate": 1.4814814814814816,
+            "display": {
+              "x": 512,
+              "y": 21
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "512:2:4:item:copper-plate",
+          "port": {
+            "type": "item",
+            "name": "copper-plate",
+            "x": 512,
+            "y": 2,
+            "direction": 4,
+            "rate": 1.4814814814814816,
+            "display": {
+              "x": 512,
+              "y": 1
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "512:32:4:item:iron-plate",
+          "port": {
+            "type": "item",
+            "name": "iron-plate",
+            "x": 512,
+            "y": 32,
+            "direction": 4,
+            "rate": 2.2222222222222223,
+            "display": {
+              "x": 512,
+              "y": 31
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "512:43:4:item:plastic-bar",
+          "port": {
+            "type": "item",
+            "name": "plastic-bar",
+            "x": 512,
+            "y": 43,
+            "direction": 4,
+            "rate": 3.333333333333334,
+            "display": {
+              "x": 512,
+              "y": 42
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "512:54:4:item:iron-plate",
+          "port": {
+            "type": "item",
+            "name": "iron-plate",
+            "x": 512,
+            "y": 54,
+            "direction": 4,
+            "rate": 3.3333333333333335,
+            "display": {
+              "x": 512,
+              "y": 53
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "512:63:4:item:iron-plate",
+          "port": {
+            "type": "item",
+            "name": "iron-plate",
+            "x": 512,
+            "y": 63,
+            "direction": 4,
+            "rate": 3.3333333333333335,
+            "display": {
+              "x": 512,
+              "y": 62
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "512:72:4:item:steel-plate",
+          "port": {
+            "type": "item",
+            "name": "steel-plate",
+            "x": 512,
+            "y": 72,
+            "direction": 4,
+            "rate": 1.6666666666666667,
+            "display": {
+              "x": 512,
+              "y": 71
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "523:86:8:fluid:petroleum-gas",
+          "port": {
+            "type": "fluid",
+            "name": "petroleum-gas",
+            "x": 523,
+            "y": 86,
+            "direction": 8,
+            "approach": {
+              "x": 523,
+              "y": 85
+            },
+            "display": {
+              "x": 524,
+              "y": 86
+            }
+          },
+          "dx": 1,
+          "dy": 0,
+          "adjacent": true,
+          "entity": "pipe"
+        },
+        {
+          "id": "523:88:12:fluid:water",
+          "port": {
+            "type": "fluid",
+            "name": "water",
+            "x": 523,
+            "y": 88,
+            "direction": 12,
+            "approach": {
+              "x": 524,
+              "y": 88
+            },
+            "display": {
+              "x": 523,
+              "y": 89
+            }
+          },
+          "dx": 0,
+          "dy": 1,
+          "adjacent": true,
+          "entity": "pipe"
+        }
+      ],
+      "fallbacks": 0,
+      "geometry_errors": {},
+      "gui_delivery": true,
+      "label": "Aether Architect: 100/min [item=chemical-science-pack]",
+      "extensions_verified": true
+    },
+    {
+      "name": "gui-items-compact",
+      "objects": 69,
+      "machines": 4,
+      "ports": [
+        {
+          "id": "512:0:4:item:iron-plate",
+          "port": {
+            "type": "item",
+            "name": "iron-plate",
+            "x": 512,
+            "y": 0,
+            "direction": 4,
+            "rate": 1.5,
+            "display": {
+              "x": 512,
+              "y": -1
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "512:9:4:item:copper-plate",
+          "port": {
+            "type": "item",
+            "name": "copper-plate",
+            "x": 512,
+            "y": 9,
+            "direction": 4,
+            "rate": 0.75,
+            "display": {
+              "x": 512,
+              "y": 8
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        }
+      ],
+      "fallbacks": 0,
+      "geometry_errors": {},
+      "gui_delivery": true,
+      "label": "Aether Architect: 45/min [item=automation-science-pack] [compact]",
+      "extensions_verified": true
+    },
+    {
+      "name": "gui-large-classic",
+      "objects": 3344,
+      "machines": 93,
+      "ports": [
+        {
+          "id": "512:104:4:item:iron-plate",
+          "port": {
+            "type": "item",
+            "name": "iron-plate",
+            "x": 512,
+            "y": 104,
+            "direction": 4,
+            "rate": 7.333333333333333,
+            "display": {
+              "x": 512,
+              "y": 103
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "512:113:4:item:iron-plate",
+          "port": {
+            "type": "item",
+            "name": "iron-plate",
+            "x": 512,
+            "y": 113,
+            "direction": 4,
+            "rate": 7.333333333333332,
+            "display": {
+              "x": 512,
+              "y": 112
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "512:124:4:item:steel-plate",
+          "port": {
+            "type": "item",
+            "name": "steel-plate",
+            "x": 512,
+            "y": 124,
+            "direction": 4,
+            "rate": 2.1999999999999997,
+            "display": {
+              "x": 512,
+              "y": 123
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "512:12:4:item:copper-plate",
+          "port": {
+            "type": "item",
+            "name": "copper-plate",
+            "x": 512,
+            "y": 12,
+            "direction": 4,
+            "rate": 1.222222222222222,
+            "display": {
+              "x": 512,
+              "y": 11
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "512:136:4:item:steel-plate",
+          "port": {
+            "type": "item",
+            "name": "steel-plate",
+            "x": 512,
+            "y": 136,
+            "direction": 4,
+            "rate": 1.4666666666666666,
+            "display": {
+              "x": 512,
+              "y": 135
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "512:22:4:item:copper-plate",
+          "port": {
+            "type": "item",
+            "name": "copper-plate",
+            "x": 512,
+            "y": 22,
+            "direction": 4,
+            "rate": 1.222222222222222,
+            "display": {
+              "x": 512,
+              "y": 21
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "512:2:4:item:copper-plate",
+          "port": {
+            "type": "item",
+            "name": "copper-plate",
+            "x": 512,
+            "y": 2,
+            "direction": 4,
+            "rate": 1.222222222222222,
+            "display": {
+              "x": 512,
+              "y": 1
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "512:32:4:item:copper-plate",
+          "port": {
+            "type": "item",
+            "name": "copper-plate",
+            "x": 512,
+            "y": 32,
+            "direction": 4,
+            "rate": 1.222222222222222,
+            "display": {
+              "x": 512,
+              "y": 31
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "512:42:4:item:copper-plate",
+          "port": {
+            "type": "item",
+            "name": "copper-plate",
+            "x": 512,
+            "y": 42,
+            "direction": 4,
+            "rate": 1.222222222222222,
+            "display": {
+              "x": 512,
+              "y": 41
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "512:52:4:item:copper-plate",
+          "port": {
+            "type": "item",
+            "name": "copper-plate",
+            "x": 512,
+            "y": 52,
+            "direction": 4,
+            "rate": 1.222222222222222,
+            "display": {
+              "x": 512,
+              "y": 51
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "512:62:4:item:copper-plate",
+          "port": {
+            "type": "item",
+            "name": "copper-plate",
+            "x": 512,
+            "y": 62,
+            "direction": 4,
+            "rate": 1.222222222222222,
+            "display": {
+              "x": 512,
+              "y": 61
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "512:72:4:item:copper-plate",
+          "port": {
+            "type": "item",
+            "name": "copper-plate",
+            "x": 512,
+            "y": 72,
+            "direction": 4,
+            "rate": 1.222222222222222,
+            "display": {
+              "x": 512,
+              "y": 71
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "512:82:4:item:iron-plate",
+          "port": {
+            "type": "item",
+            "name": "iron-plate",
+            "x": 512,
+            "y": 82,
+            "direction": 4,
+            "rate": 4.888888888888888,
+            "display": {
+              "x": 512,
+              "y": 81
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "512:93:4:item:plastic-bar",
+          "port": {
+            "type": "item",
+            "name": "plastic-bar",
+            "x": 512,
+            "y": 93,
+            "direction": 4,
+            "rate": 7.333333333333333,
+            "display": {
+              "x": 512,
+              "y": 92
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "527:150:8:fluid:petroleum-gas",
+          "port": {
+            "type": "fluid",
+            "name": "petroleum-gas",
+            "x": 527,
+            "y": 150,
+            "direction": 8,
+            "approach": {
+              "x": 527,
+              "y": 149
+            },
+            "display": {
+              "x": 528,
+              "y": 150
+            }
+          },
+          "dx": 1,
+          "dy": 0,
+          "adjacent": true,
+          "entity": "pipe"
+        },
+        {
+          "id": "527:152:12:fluid:water",
+          "port": {
+            "type": "fluid",
+            "name": "water",
+            "x": 527,
+            "y": 152,
+            "direction": 12,
+            "approach": {
+              "x": 528,
+              "y": 152
+            },
+            "display": {
+              "x": 527,
+              "y": 153
+            }
+          },
+          "dx": 0,
+          "dy": 1,
+          "adjacent": true,
+          "entity": "pipe"
+        }
+      ],
+      "fallbacks": 0,
+      "geometry_errors": {},
+      "gui_delivery": true,
+      "label": "Aether Architect: 220/min [item=chemical-science-pack]",
+      "extensions_verified": true
+    }
+  ],
+  "wall_seconds": 64.19,
+  "source_save_unchanged": true,
+  "package_sha256": "b974cd8617118e570f4a343fa1411ec03dfce3ced2b68637bb7673d775f71176"
+}

@@ -1,0 +1,78 @@
+{
+  "version": "0.4.7",
+  "install_zip": {
+    "name": "aether-architect-autoprint_0.4.7.zip",
+    "sha256": "b974cd8617118e570f4a343fa1411ec03dfce3ced2b68637bb7673d775f71176",
+    "files": {
+      "changelog.txt": "1629032f73236ad2e687b0306df0565830de0e165b7efb9e8c36790e71cc0002",
+      "control.lua": "b35190e11d27a9d8806e4d79e9a2ea685e7bd4cff639451bfc4fea1dc935d878",
+      "data.lua": "d25c6a2532cce3ba9145bd638c602c5b4964f61c3cc2d97abc1a70c3c4396df1",
+      "graphics/shortcut-small.png": "b5b664757ff9cd1576b5c668dce0e0e9d17432aec029f7493d58f42fa638797b",
+      "graphics/shortcut.png": "e920f2b22e7ea1351a19752385032a0c9e3b4e0527ee11d82e3db2673cfde10d",
+      "info.json": "374b0a829e9c5065871814ddfe313c78b26655cd7b32249648df6caa4b3a501f",
+      "LICENSE": "60adcaa2419b361733de1a2c397c8176d8891b93e0a6d7043cd2b5014f94be55",
+      "locale/en/info.cfg": "eb05fe0e4778391d4dcec211df916e8e5b9a8527365915b44e772ccdf11ff0d8",
+      "locale/en/strings.cfg": "714da3da0e84b2facca2cd70bb39cf871b369ad394997bd56b879dc8dc829f1d",
+      "locale/ru/info.cfg": "d71283598979d4c110efa4e9ffafc3b90600b5a9e93b7871955a5a13c26d9be7",
+      "locale/ru/strings.cfg": "6131beab92c3029da5ae0a94be544e2ec5c398d168335eee4649b218bcaca05a",
+      "README.md": "56c28f385a57ba1b15c5c9a4eeb0ce6d344eefd0fe3afffdeb241fabc838f83d",
+      "README_AETHER_RU.md": "388b866c5452e9735e95792b3a0909597c2f6c0dbd5b6e56ad269a23ed4878fd",
+      "scripts/anatomy.lua": "e7ce98b50e84da819d7d368a1395c9006f98112fad5ec233c782ac2ee9a17c4f",
+      "scripts/compact.lua": "ccdf7d0a3160d23c7865e880003b78844f051ce411337a55f48214654e3194d6",
+      "scripts/gui.lua": "10c05504cf7cc27e124c69324636049955a7ce5a1e882885a9d286535fd92486",
+      "scripts/jobs.lua": "a30e4d8e15593a2b1e6a65df26d2df0238037b7a08efe5ad8857ea48ebc531d4",
+      "scripts/layout.lua": "b0d30d14f8908da50254c08656533047d163db2f8128ca4d5626fba465b0ebc4",
+      "scripts/metrics.lua": "9e74dbfa08d683c497a81eee49bd3c7e1950a429a4090ccbdc08ea8b3210d156",
+      "scripts/miner.lua": "86d571e34814735910b0e7409d317913a175ad1192270acf1e56a00bf9db48c8",
+      "scripts/pipeline.lua": "dd41eee28e27e2f385f71f17274adb26a88171fabffc1ce4958e057b8fd643cf",
+      "scripts/piper.lua": "b74eff3129377664964458acc79a55fe73981c37fc234d2bdcb3cd5587fa9c42",
+      "scripts/protos.lua": "97122ad3e980be5ea72c6e8df1af06db172d80995f1c7dc50522a80bf618c0ac",
+      "scripts/router.lua": "c834e7c74caef6355994f2c7f56bc5d7ca6b0c1f9b9926c400e7d8b56535b4ff",
+      "scripts/solver.lua": "265758fa4eaa7dea71813b63c9d6a84883de2dc7f6a836aae3110a438a5305e5",
+      "scripts/supply.lua": "84584915cf8f15e4684a9dcf4208119080a6181f9d6ff532235498114108a044",
+      "scripts/verify.lua": "daffb659f60f541ef626b8a45b4b1a36b3abb84323d9ee6135d25a336f64d910",
+      "thumbnail.png": "89f7df8aded5ec49d68b8f705469486915af1ee67edc35f4539e3fbd3ffe6b8e",
+      "UPSTREAM.json": "0a07a0ddd2f5b9294d7bc9e890f3e317c120bfb1ea6603a3abb502a9c9eadc53"
+    }
+  },
+  "dev_zip": {
+    "name": "aether-architect_0.4.7-dev.zip",
+    "sha256": "662a426402754234c8d0d1c3e627c46a5573aa6d43888950e6e86cacf963a0af",
+    "files": 72
+  },
+  "baseline_046_sha256": "03dbbd97e034e2145903b70f4ce44ac8ca7e9828fa69b5337c35185ab0e05210",
+  "upstream_sha256": "c9dcad603e4b100522ed26d55ca9c9e8ed680c976c957e88ba71a51d7000af39",
+  "changed": [
+    "info.json",
+    "data.lua",
+    "control.lua",
+    "changelog.txt",
+    "README.md",
+    "README_AETHER_RU.md",
+    "thumbnail.png",
+    "graphics/shortcut.png",
+    "graphics/shortcut-small.png",
+    "locale/en/info.cfg",
+    "locale/ru/info.cfg",
+    "locale/en/strings.cfg",
+    "locale/ru/strings.cfg",
+    "scripts/gui.lua"
+  ],
+  "locales": {
+    "en_keys": 70,
+    "ru_keys": 70
+  },
+  "evidence": {
+    "0.4.7-chemical-capacity-classic-staged-package.json": "c762173108a203842d9c51d720c5eeecc5a43b31337437776bb04e92e08a3228",
+    "0.4.7-chemical-capacity-compact-16min-package.json": "4bb1c36baf4b7f983a361a60f7d72ca8a805a846bf7c9aae68119b69685ccebb",
+    "0.4.7-chemical100-classic-16min-package.json": "34079007d1b9eec92b5f89ec611baec35d6990ed9cf1370870708f0dec99539d",
+    "0.4.7-chemical100-compact-16min-package.json": "632dec68359ff8babe98aca67e48953a6d4810f67dee0561713076915794ce51",
+    "luals.json": "433a4ec93b61837cb6ddb185b8bea39ff7cf48f87ad2ad9b8e5f288d6e1ec70d",
+    "reference.json": "d718a67130aadbf74e11ead7716a44ae728d9282021b63f6b5828d2b781e1006",
+    "stability-check.json": "ac93ca5407a3e3d8337fc36b49bd139e1be248c831ea0ec9ea5f8636a94d56b0",
+    "supply-geometry.json": "89c3d982cb838aefe1bba8a747b1c82675f6f7597c0f6088dbd83431a5d887e0",
+    "supply-gui.json": "400fd6366e1f3d53748a5d4ada983164c9eb74431635ad23ccf098af4ba5f78f",
+    "upgrade-046.json": "66f92268c944f9ccfa912bfd6bb6323f054dfcb1ca1e6d47c35e278454968445"
+  },
+  "build": "python tools/build_047.py"
+}

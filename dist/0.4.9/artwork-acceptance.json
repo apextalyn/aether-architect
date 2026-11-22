@@ -1,0 +1,63 @@
+{
+  "status": "passed",
+  "engine": "2.1.24",
+  "space_age": "2.1.24",
+  "scenario": "base/sandbox",
+  "package_sha256": "e8cdbdb3bb7e6c5abb2521cf6b1cb344d3317310ca69a70af731058724277c90",
+  "assets": [
+    {
+      "asset": "assets/AA-logo.png",
+      "resource": "thumbnail.png",
+      "sha256": "c14437fd034a93dcd1f3157595c53278bdfe9c3cd3818003a1f75ca3d8076f8e",
+      "size": [
+        144,
+        144
+      ],
+      "format": "RGBA8",
+      "transparent_pixels": 9140,
+      "opaque_pixels": 314,
+      "partial_alpha_pixels": 11282,
+      "observed_in": "Mods"
+    },
+    {
+      "asset": "assets/AA-shortcut.png",
+      "resource": "graphics/shortcut.png",
+      "sha256": "f75acb6546b31269b70039b3685cd3811b02110d8b836f17ae032e6ff411b4a8",
+      "size": [
+        64,
+        64
+      ],
+      "format": "RGBA8",
+      "transparent_pixels": 643,
+      "opaque_pixels": 190,
+      "partial_alpha_pixels": 3263,
+      "observed_in": "shortcut bar"
+    },
+    {
+      "asset": "assets/AA-shortcut-small.png",
+      "resource": "graphics/shortcut-small.png",
+      "sha256": "8535f55a34276640d265e64a5896f9666dfbd31a753d7fca9ba2a9babe31d417",
+      "size": [
+        32,
+        32
+      ],
+      "format": "RGBA8",
+      "transparent_pixels": 143,
+      "opaque_pixels": 91,
+      "partial_alpha_pixels": 790,
+      "observed_in": "shortcut selection popup"
+    }
+  ],
+  "planner_opened_via_shortcut": true,
+  "popup": {
+    "ui_scales_checked_percent": [
+      75,
+      100
+    ],
+    "probe_small_icons_scale": 0.5,
+    "probe_ui_scale_percent": 75,
+    "compared_pixels": 380,
+    "differing_pixels": 0,
+    "result": "Approved 32x32 PNG retained. Fine lines are softened at 75% and more legible at 100%. Prototype scale probe did not change the popup rendering."
+  }
+}

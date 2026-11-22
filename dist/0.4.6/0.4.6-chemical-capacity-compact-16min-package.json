@@ -1,0 +1,5926 @@
+{
+  "status": "passed",
+  "engine": "2.1.24",
+  "original": false,
+  "scenarios": [
+    {
+      "name": "chemical-capacity-compact",
+      "target": "chemical-science-pack",
+      "requested": 220,
+      "mode": "compact",
+      "objects": 3177,
+      "machines": 91,
+      "area": 9211.16015625,
+      "width": 31.6875,
+      "height": 290.6875,
+      "belts": 2243,
+      "underground_endpoints": 302,
+      "counts": {
+        "display-panel": 26,
+        "transport-belt": 2243,
+        "underground-belt": 302,
+        "pipe-to-ground": 8,
+        "splitter": 64,
+        "pipe": 5,
+        "medium-electric-pole": 137,
+        "long-handed-inserter": 79,
+        "fast-inserter": 222,
+        "assembling-machine-3": 71,
+        "electromagnetic-plant": 19,
+        "cryogenic-plant": 1
+      },
+      "raw": {
+        "item/copper-plate": 9.777777777777777,
+        "item/iron-plate": 19.555555555555554,
+        "item/plastic-bar": 7.333333333333333,
+        "item/steel-plate": 3.6666666666666665,
+        "fluid/petroleum-gas": 27.5,
+        "fluid/water": 27.5
+      },
+      "steps": [
+        {
+          "recipe": "chemical-science-pack",
+          "machine": "assembling-machine-3",
+          "count": 36,
+          "crafts_per_sec": 1.8333333333333333,
+          "crafts_per_machine": 0.05208333333333334,
+          "item": "item/chemical-science-pack",
+          "di": "C",
+          "di_from": "engine-unit",
+          "di_item": "engine-unit"
+        },
+        {
+          "recipe": "sulfur",
+          "machine": "cryogenic-plant",
+          "count": 1,
+          "crafts_per_sec": 0.9166666666666666,
+          "crafts_per_machine": 2,
+          "item": "item/sulfur"
+        },
+        {
+          "recipe": "engine-unit",
+          "machine": "assembling-machine-3",
+          "count": 30,
+          "crafts_per_sec": 3.6666666666666665,
+          "crafts_per_machine": 0.125,
+          "item": "item/engine-unit",
+          "di": "P",
+          "di_into": "chemical-science-pack"
+        },
+        {
+          "recipe": "pipe",
+          "machine": "assembling-machine-3",
+          "count": 3,
+          "crafts_per_sec": 7.333333333333333,
+          "crafts_per_machine": 2.5,
+          "item": "item/pipe"
+        },
+        {
+          "recipe": "iron-gear-wheel",
+          "machine": "assembling-machine-3",
+          "count": 2,
+          "crafts_per_sec": 3.6666666666666665,
+          "crafts_per_machine": 2.5,
+          "item": "item/iron-gear-wheel"
+        },
+        {
+          "recipe": "advanced-circuit",
+          "machine": "electromagnetic-plant",
+          "count": 11,
+          "crafts_per_sec": 3.6666666666666665,
+          "crafts_per_machine": 0.3333333333333333,
+          "item": "item/advanced-circuit",
+          "di": "C",
+          "di_from": "electronic-circuit",
+          "di_item": "electronic-circuit"
+        },
+        {
+          "recipe": "electronic-circuit",
+          "machine": "electromagnetic-plant",
+          "count": 2,
+          "crafts_per_sec": 4.888888888888888,
+          "crafts_per_machine": 3.1999999999999997,
+          "item": "item/electronic-circuit",
+          "di": "P",
+          "di_into": "advanced-circuit"
+        },
+        {
+          "recipe": "copper-cable",
+          "machine": "electromagnetic-plant",
+          "count": 5,
+          "crafts_per_sec": 9.777777777777777,
+          "crafts_per_machine": 2,
+          "item": "item/copper-cable"
+        }
+      ],
+      "blueprint_export_import": true,
+      "supply_points": 24,
+      "fluid_supply_points": 2,
+      "ports": [
+        {
+          "type": "fluid",
+          "name": "water",
+          "direction": 4,
+          "position": {
+            "y": 88.5,
+            "x": -14.5
+          }
+        },
+        {
+          "type": "item",
+          "name": "copper-plate",
+          "rate": 2,
+          "direction": 4,
+          "position": {
+            "y": -143.5,
+            "x": -13.5
+          }
+        },
+        {
+          "type": "item",
+          "name": "copper-plate",
+          "rate": 2,
+          "direction": 4,
+          "position": {
+            "y": -135.5,
+            "x": -13.5
+          }
+        },
+        {
+          "type": "item",
+          "name": "copper-plate",
+          "rate": 1.6666666666666663,
+          "direction": 4,
+          "position": {
+            "y": -127.5,
+            "x": -13.5
+          }
+        },
+        {
+          "type": "item",
+          "name": "copper-plate",
+          "rate": 1.6666666666666663,
+          "direction": 4,
+          "position": {
+            "y": -119.5,
+            "x": -13.5
+          }
+        },
+        {
+          "type": "item",
+          "name": "copper-plate",
+          "rate": 1.222222222222222,
+          "direction": 4,
+          "position": {
+            "y": -111.5,
+            "x": -13.5
+          }
+        },
+        {
+          "type": "item",
+          "name": "copper-plate",
+          "rate": 1.222222222222222,
+          "direction": 4,
+          "position": {
+            "y": -103.5,
+            "x": -13.5
+          }
+        },
+        {
+          "type": "item",
+          "name": "iron-plate",
+          "rate": 2.444444444444444,
+          "direction": 4,
+          "position": {
+            "y": -94.5,
+            "x": -13.5
+          }
+        },
+        {
+          "type": "item",
+          "name": "iron-plate",
+          "rate": 2.444444444444444,
+          "direction": 4,
+          "position": {
+            "y": -85.5,
+            "x": -13.5
+          }
+        },
+        {
+          "type": "item",
+          "name": "plastic-bar",
+          "rate": 2,
+          "direction": 4,
+          "position": {
+            "y": -74.5,
+            "x": -13.5
+          }
+        },
+        {
+          "type": "item",
+          "name": "plastic-bar",
+          "rate": 2,
+          "direction": 4,
+          "position": {
+            "y": -63.5,
+            "x": -13.5
+          }
+        },
+        {
+          "type": "item",
+          "name": "plastic-bar",
+          "rate": 2,
+          "direction": 4,
+          "position": {
+            "y": -52.5,
+            "x": -13.5
+          }
+        },
+        {
+          "type": "item",
+          "name": "plastic-bar",
+          "rate": 1.3333333333333333,
+          "direction": 4,
+          "position": {
+            "y": -41.5,
+            "x": -13.5
+          }
+        },
+        {
+          "type": "item",
+          "name": "iron-plate",
+          "rate": 7.333333333333333,
+          "direction": 4,
+          "position": {
+            "y": -31.5,
+            "x": -13.5
+          }
+        },
+        {
+          "type": "item",
+          "name": "iron-plate",
+          "rate": 2.444444444444444,
+          "direction": 4,
+          "position": {
+            "y": -23.5,
+            "x": -13.5
+          }
+        },
+        {
+          "type": "item",
+          "name": "iron-plate",
+          "rate": 2.444444444444444,
+          "direction": 4,
+          "position": {
+            "y": -16.5,
+            "x": -13.5
+          }
+        },
+        {
+          "type": "item",
+          "name": "iron-plate",
+          "rate": 2.444444444444444,
+          "direction": 4,
+          "position": {
+            "y": -9.5,
+            "x": -13.5
+          }
+        },
+        {
+          "type": "item",
+          "name": "steel-plate",
+          "rate": 0.4888888888888888,
+          "direction": 4,
+          "position": {
+            "y": -0.5,
+            "x": -13.5
+          }
+        },
+        {
+          "type": "item",
+          "name": "steel-plate",
+          "rate": 0.4888888888888888,
+          "direction": 4,
+          "position": {
+            "y": 9.5,
+            "x": -13.5
+          }
+        },
+        {
+          "type": "item",
+          "name": "steel-plate",
+          "rate": 0.4888888888888888,
+          "direction": 4,
+          "position": {
+            "y": 19.5,
+            "x": -13.5
+          }
+        },
+        {
+          "type": "item",
+          "name": "steel-plate",
+          "rate": 0.4888888888888888,
+          "direction": 4,
+          "position": {
+            "y": 29.5,
+            "x": -13.5
+          }
+        },
+        {
+          "type": "item",
+          "name": "steel-plate",
+          "rate": 0.4888888888888888,
+          "direction": 4,
+          "position": {
+            "y": 39.5,
+            "x": -13.5
+          }
+        },
+        {
+          "type": "item",
+          "name": "steel-plate",
+          "rate": 0.4888888888888888,
+          "direction": 4,
+          "position": {
+            "y": 49.5,
+            "x": -13.5
+          }
+        },
+        {
+          "type": "item",
+          "name": "steel-plate",
+          "rate": 0.36666666666666664,
+          "direction": 4,
+          "position": {
+            "y": 59.5,
+            "x": -13.5
+          }
+        },
+        {
+          "type": "item",
+          "name": "steel-plate",
+          "rate": 0.36666666666666664,
+          "direction": 4,
+          "position": {
+            "y": 69.5,
+            "x": -13.5
+          }
+        },
+        {
+          "type": "fluid",
+          "name": "petroleum-gas",
+          "direction": 4,
+          "position": {
+            "y": 89.5,
+            "x": -9.5
+          }
+        }
+      ],
+      "compact": {
+        "mode": "engine",
+        "repairs": [
+          {
+            "from": "i20|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S1|L0|D0|U0",
+            "to": "i20|w6|e8|c:auto[3.1=4,3.3=4,5.1=4,6.1=4,6.3=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S1|L0|D0|U0",
+            "why": [
+              "route.unrouted=94",
+              "route.unmerged=12",
+              "belts.sinks_unfed=94",
+              "belts.stranded_sources=7",
+              "belts.extra_exits=4",
+              "feeds.unfed_ingredients=161"
+            ],
+            "acts": [
+              "chan 3.1=4",
+              "chan 3.3=4",
+              "chan 5.1=4",
+              "chan 6.1=4",
+              "chan 6.3=4",
+              "east=8"
+            ]
+          },
+          {
+            "from": "i20|w6|e8|c:auto[3.1=4,3.3=4,5.1=4,6.1=4,6.3=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S1|L0|D0|U0",
+            "to": "i20|w7|e9|c:auto[3.1=4,3.3=4,3.5=4,5.1=4,6.1=4,6.3=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S1|L0|D0|U0",
+            "why": [
+              "route.unrouted=76",
+              "route.unmerged=12",
+              "belts.sinks_unfed=76",
+              "belts.stranded_sources=7",
+              "belts.extra_exits=4",
+              "feeds.unfed_ingredients=137"
+            ],
+            "acts": [
+              "chan 3.5=4",
+              "west=7",
+              "east=9"
+            ]
+          },
+          {
+            "from": "i20|w7|e9|c:auto[3.1=4,3.3=4,3.5=4,5.1=4,6.1=4,6.3=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S1|L0|D0|U0",
+            "to": "i20|w8|e10|c:auto[3.1=4,3.3=4,3.5=4,3.7=4,5.1=4,6.1=4,6.3=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S1|L0|D0|U0",
+            "why": [
+              "route.unrouted=75",
+              "route.unmerged=12",
+              "belts.sinks_unfed=75",
+              "belts.stranded_sources=7",
+              "belts.extra_exits=4",
+              "feeds.unfed_ingredients=136"
+            ],
+            "acts": [
+              "chan 3.7=4",
+              "west=8",
+              "east=10"
+            ]
+          },
+          {
+            "from": "i20|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S1|L0|D0|U0",
+            "to": "i20|w6|e8|c:auto[3.3=4,3.5=4,5.1=4,6.1=4,6.3=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S1|L0|D0|U0",
+            "why": [
+              "route.unrouted=86",
+              "route.unmerged=12",
+              "belts.sinks_unfed=86",
+              "belts.stranded_sources=7",
+              "belts.extra_exits=4",
+              "feeds.unfed_ingredients=147"
+            ],
+            "acts": [
+              "chan 3.3=4",
+              "chan 3.5=4",
+              "chan 5.1=4",
+              "chan 6.1=4",
+              "chan 6.3=4",
+              "east=8"
+            ]
+          },
+          {
+            "from": "i20|w6|e8|c:auto[3.3=4,3.5=4,5.1=4,6.1=4,6.3=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S1|L0|D0|U0",
+            "to": "i20|w7|e9|c:auto[3.3=4,3.5=4,3.7=4,5.1=4,6.1=4,6.3=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S1|L0|D0|U0",
+            "why": [
+              "route.unrouted=70",
+              "route.unmerged=12",
+              "belts.sinks_unfed=70",
+              "belts.stranded_sources=7",
+              "belts.extra_exits=4",
+              "feeds.unfed_ingredients=128"
+            ],
+            "acts": [
+              "chan 3.7=4",
+              "west=7",
+              "east=9"
+            ]
+          },
+          {
+            "from": "i15|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S1|L0|D0|U0",
+            "to": "i15|w7|e8|c:auto[3.1=4,3.3=4,3.5=4,6.1=4,6.3=4,6.5=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S1|L0|D0|U0",
+            "why": [
+              "route.unrouted=96",
+              "route.unmerged=19",
+              "belts.sinks_unfed=96",
+              "belts.stranded_sources=9",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=158",
+              "compact.flow_short=3"
+            ],
+            "acts": [
+              "chan 3.1=4",
+              "chan 3.3=4",
+              "chan 3.5=4",
+              "chan 6.1=4",
+              "chan 6.3=4",
+              "chan 6.5=4",
+              "west=7",
+              "east=8"
+            ]
+          },
+          {
+            "from": "i15|w7|e8|c:auto[3.1=4,3.3=4,3.5=4,6.1=4,6.3=4,6.5=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S1|L0|D0|U0",
+            "to": "i15|w8|e9|c:auto[3.1=4,3.3=4,3.5=4,3.7=4,3.9=4,6.1=4,6.3=4,6.5=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S1|L0|D0|U0",
+            "why": [
+              "route.unrouted=80",
+              "route.unmerged=19",
+              "belts.sinks_unfed=80",
+              "belts.stranded_sources=9",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=134",
+              "compact.flow_short=3"
+            ],
+            "acts": [
+              "chan 3.7=4",
+              "chan 3.9=4",
+              "west=8",
+              "east=9"
+            ]
+          },
+          {
+            "from": "i15|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S1|L0|D0|U0",
+            "to": "i15|w7|e8|c:auto[3.3=4,3.5=4,5.1=4,6.1=4,6.3=4,6.5=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S1|L0|D0|U0",
+            "why": [
+              "route.unrouted=94",
+              "route.unmerged=19",
+              "belts.sinks_unfed=94",
+              "belts.stranded_sources=10",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=150",
+              "compact.flow_short=5"
+            ],
+            "acts": [
+              "chan 3.3=4",
+              "chan 3.5=4",
+              "chan 5.1=4",
+              "chan 6.1=4",
+              "chan 6.3=4",
+              "chan 6.5=4",
+              "west=7",
+              "east=8"
+            ]
+          },
+          {
+            "from": "i15|w7|e8|c:auto[3.3=4,3.5=4,5.1=4,6.1=4,6.3=4,6.5=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S1|L0|D0|U0",
+            "to": "i15|w8|e9|c:auto[3.3=4,3.5=4,3.7=4,3.9=4,5.1=4,6.1=4,6.3=4,6.5=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S1|L0|D0|U0",
+            "why": [
+              "route.unrouted=75",
+              "route.unmerged=19",
+              "belts.sinks_unfed=75",
+              "belts.stranded_sources=10",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=127",
+              "compact.flow_short=5"
+            ],
+            "acts": [
+              "chan 3.7=4",
+              "chan 3.9=4",
+              "west=8",
+              "east=9"
+            ]
+          },
+          {
+            "from": "i15|w8|e9|c:auto[3.3=4,3.5=4,3.7=4,3.9=4,5.1=4,6.1=4,6.3=4,6.5=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S1|L0|D0|U0",
+            "to": "i15|w9|e10|c:auto[1.1=4,2.1=4,3.3=4,3.5=4,3.7=4,3.9=4,5.1=4,6.1=4,6.3=4,6.5=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S1|L0|D0|U0",
+            "why": [
+              "route.unrouted=66",
+              "route.unmerged=19",
+              "belts.sinks_unfed=66",
+              "belts.stranded_sources=10",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=114",
+              "compact.flow_short=5"
+            ],
+            "acts": [
+              "chan 1.1=4",
+              "chan 2.1=4",
+              "west=9",
+              "east=10"
+            ]
+          },
+          {
+            "from": "i18|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S1|L0|D0|U0",
+            "to": "i18|w6|e8|c:auto[3.1=4,3.3=4,5.1=4,6.1=4,6.3=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S1|L0|D0|U0",
+            "why": [
+              "route.unrouted=100",
+              "route.unmerged=15",
+              "belts.sinks_unfed=100",
+              "belts.stranded_sources=8",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=160"
+            ],
+            "acts": [
+              "chan 3.1=4",
+              "chan 3.3=4",
+              "chan 5.1=4",
+              "chan 6.1=4",
+              "chan 6.3=4",
+              "east=8"
+            ]
+          },
+          {
+            "from": "i18|w6|e8|c:auto[3.1=4,3.3=4,5.1=4,6.1=4,6.3=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S1|L0|D0|U0",
+            "to": "i18|w7|e9|c:auto[3.1=4,3.3=4,3.5=4,3.7=4,5.1=4,6.1=4,6.3=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S1|L0|D0|U0",
+            "why": [
+              "route.unrouted=88",
+              "route.unmerged=15",
+              "belts.sinks_unfed=88",
+              "belts.stranded_sources=8",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=146"
+            ],
+            "acts": [
+              "chan 3.5=4",
+              "chan 3.7=4",
+              "west=7",
+              "east=9"
+            ]
+          },
+          {
+            "from": "i18|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S1|L0|D0|U0",
+            "to": "i18|w6|e8|c:auto[3.3=4,3.5=4,5.1=4,6.1=4,6.3=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S1|L0|D0|U0",
+            "why": [
+              "route.unrouted=97",
+              "route.unmerged=15",
+              "belts.sinks_unfed=97",
+              "belts.stranded_sources=8",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=155"
+            ],
+            "acts": [
+              "chan 3.3=4",
+              "chan 3.5=4",
+              "chan 5.1=4",
+              "chan 6.1=4",
+              "chan 6.3=4",
+              "east=8"
+            ]
+          },
+          {
+            "from": "i18|w6|e8|c:auto[3.3=4,3.5=4,5.1=4,6.1=4,6.3=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S1|L0|D0|U0",
+            "to": "i18|w7|e9|c:auto[3.3=4,3.5=4,3.7=4,3.9=4,5.1=4,6.1=4,6.3=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S1|L0|D0|U0",
+            "why": [
+              "route.unrouted=79",
+              "route.unmerged=15",
+              "belts.sinks_unfed=79",
+              "belts.stranded_sources=8",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=133"
+            ],
+            "acts": [
+              "chan 3.7=4",
+              "chan 3.9=4",
+              "west=7",
+              "east=9"
+            ]
+          },
+          {
+            "from": "i20|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L0|D0|U0",
+            "to": "i20|w6|e8|c:auto[3.1=4,3.2=4,3.3=4,6.1=4,6.2=4,6.3=4,6.4=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L0|D0|U0",
+            "why": [
+              "route.unrouted=93",
+              "route.unmerged=28",
+              "belts.sinks_unfed=93",
+              "belts.stranded_sources=13",
+              "belts.extra_exits=8",
+              "feeds.unfed_ingredients=160"
+            ],
+            "acts": [
+              "chan 3.1=4",
+              "chan 3.2=4",
+              "chan 3.3=4",
+              "chan 6.1=4",
+              "chan 6.2=4",
+              "chan 6.3=4",
+              "chan 6.4=4",
+              "east=8"
+            ]
+          },
+          {
+            "from": "i20|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L0|D0|U1",
+            "to": "i20|w6|e8|c:auto[3.1=4,3.2=4,3.3=4,6.1=4,6.2=4,6.3=4,6.4=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L0|D0|U1",
+            "why": [
+              "route.unrouted=93",
+              "route.unmerged=28",
+              "belts.sinks_unfed=93",
+              "belts.stranded_sources=13",
+              "belts.extra_exits=8",
+              "feeds.unfed_ingredients=160"
+            ],
+            "acts": [
+              "chan 3.1=4",
+              "chan 3.2=4",
+              "chan 3.3=4",
+              "chan 6.1=4",
+              "chan 6.2=4",
+              "chan 6.3=4",
+              "chan 6.4=4",
+              "east=8"
+            ]
+          },
+          {
+            "from": "i20|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L0|D0|U0",
+            "to": "i20|w6|e8|c:auto[3.2=4,3.3=4,3.4=4,6.1=4,6.2=4,6.3=4,6.4=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L0|D0|U0",
+            "why": [
+              "route.unrouted=89",
+              "route.unmerged=28",
+              "belts.sinks_unfed=89",
+              "belts.stranded_sources=13",
+              "belts.extra_exits=8",
+              "feeds.unfed_ingredients=153"
+            ],
+            "acts": [
+              "chan 3.2=4",
+              "chan 3.3=4",
+              "chan 3.4=4",
+              "chan 6.1=4",
+              "chan 6.2=4",
+              "chan 6.3=4",
+              "chan 6.4=4",
+              "east=8"
+            ]
+          },
+          {
+            "from": "i20|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L0|D0|U1",
+            "to": "i20|w6|e8|c:auto[3.2=4,3.3=4,3.4=4,6.1=4,6.2=4,6.3=4,6.4=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L0|D0|U1",
+            "why": [
+              "route.unrouted=89",
+              "route.unmerged=28",
+              "belts.sinks_unfed=89",
+              "belts.stranded_sources=13",
+              "belts.extra_exits=8",
+              "feeds.unfed_ingredients=153"
+            ],
+            "acts": [
+              "chan 3.2=4",
+              "chan 3.3=4",
+              "chan 3.4=4",
+              "chan 6.1=4",
+              "chan 6.2=4",
+              "chan 6.3=4",
+              "chan 6.4=4",
+              "east=8"
+            ]
+          },
+          {
+            "from": "i15|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L0|D0|U1",
+            "to": "i15|w7|e8|c:auto[3.1=4,3.2=4,3.3=4,3.4=4,3.5=4,3.6=4,6.1=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L0|D0|U1",
+            "why": [
+              "route.unrouted=87",
+              "route.unmerged=41",
+              "belts.sinks_unfed=87",
+              "belts.stranded_sources=17",
+              "belts.extra_exits=11",
+              "feeds.unfed_ingredients=145",
+              "compact.flow_short=3"
+            ],
+            "acts": [
+              "chan 3.1=4",
+              "chan 3.2=4",
+              "chan 3.3=4",
+              "chan 3.4=4",
+              "chan 3.5=4",
+              "chan 3.6=4",
+              "chan 6.1=4",
+              "west=7",
+              "east=8"
+            ]
+          },
+          {
+            "from": "i15|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L0|D0|U1",
+            "to": "i15|w7|e8|c:auto[3.2=4,3.3=4,3.4=4,3.5=4,3.6=4,6.1=4,6.2=4,6.3=4,6.4=4,6.5=4,6.6=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L0|D0|U1",
+            "why": [
+              "route.unrouted=89",
+              "route.unmerged=41",
+              "belts.sinks_unfed=89",
+              "belts.stranded_sources=18",
+              "belts.extra_exits=11",
+              "feeds.unfed_ingredients=143",
+              "compact.flow_short=4"
+            ],
+            "acts": [
+              "chan 3.2=4",
+              "chan 3.3=4",
+              "chan 3.4=4",
+              "chan 3.5=4",
+              "chan 3.6=4",
+              "chan 6.1=4",
+              "chan 6.2=4",
+              "chan 6.3=4",
+              "chan 6.4=4",
+              "chan 6.5=4",
+              "chan 6.6=4",
+              "west=7",
+              "east=8"
+            ]
+          },
+          {
+            "from": "i15|w7|e8|c:auto[3.2=4,3.3=4,3.4=4,3.5=4,3.6=4,6.1=4,6.2=4,6.3=4,6.4=4,6.5=4,6.6=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L0|D0|U1",
+            "to": "i15|w8|e9|c:auto[3.2=4,3.3=4,3.4=4,3.5=4,3.6=4,3.7=4,6.1=4,6.2=4,6.3=4,6.4=4,6.5=4,6.6=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L0|D0|U1",
+            "why": [
+              "route.unrouted=82",
+              "route.unmerged=41",
+              "belts.sinks_unfed=82",
+              "belts.stranded_sources=18",
+              "belts.extra_exits=11",
+              "feeds.unfed_ingredients=138",
+              "compact.flow_short=4"
+            ],
+            "acts": [
+              "chan 3.7=4",
+              "west=8",
+              "east=9"
+            ]
+          },
+          {
+            "from": "i30|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L0|D0|U1|d:6:balanced,7:balanced",
+            "to": "i30|w6|e8|c:auto[3.1=4,3.2=4,6.1=4,6.2=4,6.3=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L0|D0|U1|d:6:balanced,7:balanced",
+            "why": [
+              "route.unrouted=85",
+              "route.unmerged=19",
+              "belts.sinks_unfed=85",
+              "belts.stranded_sources=9",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=160",
+              "compact.flow_short=2"
+            ],
+            "acts": [
+              "chan 3.1=4",
+              "chan 3.2=4",
+              "chan 6.1=4",
+              "chan 6.2=4",
+              "chan 6.3=4",
+              "east=8"
+            ]
+          },
+          {
+            "from": "i20|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L1|D0|U0",
+            "to": "i20|w6|e8|c:auto[3.1=4,3.2=4,3.3=4,6.1=4,6.2=4,6.3=4,6.4=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L1|D0|U0",
+            "why": [
+              "route.unrouted=54",
+              "route.unmerged=25",
+              "belts.sinks_unfed=60",
+              "belts.stranded_sources=13",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=154"
+            ],
+            "acts": [
+              "chan 3.1=4",
+              "chan 3.2=4",
+              "chan 3.3=4",
+              "chan 6.1=4",
+              "chan 6.2=4",
+              "chan 6.3=4",
+              "chan 6.4=4",
+              "east=8"
+            ]
+          },
+          {
+            "from": "i20|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L1|D0|U0",
+            "to": "i20|w6|e8|c:auto[3.2=4,3.3=4,3.4=4,6.1=4,6.2=4,6.3=4,6.4=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L1|D0|U0",
+            "why": [
+              "route.unrouted=50",
+              "route.unmerged=25",
+              "belts.sinks_unfed=56",
+              "belts.stranded_sources=13",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=147"
+            ],
+            "acts": [
+              "chan 3.2=4",
+              "chan 3.3=4",
+              "chan 3.4=4",
+              "chan 6.1=4",
+              "chan 6.2=4",
+              "chan 6.3=4",
+              "chan 6.4=4",
+              "east=8"
+            ]
+          },
+          {
+            "from": "i18|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L1|D0|U0",
+            "to": "i18|w6|e8|c:auto[3.1=4,3.2=4,3.3=4,3.4=4,3.5=4,6.1=4,6.2=4,6.3=4,6.4=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L1|D0|U0",
+            "why": [
+              "route.unrouted=51",
+              "route.unmerged=29",
+              "belts.sinks_unfed=57",
+              "belts.stranded_sources=15",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=149"
+            ],
+            "acts": [
+              "chan 3.1=4",
+              "chan 3.2=4",
+              "chan 3.3=4",
+              "chan 3.4=4",
+              "chan 3.5=4",
+              "chan 6.1=4",
+              "chan 6.2=4",
+              "chan 6.3=4",
+              "chan 6.4=4",
+              "east=8"
+            ]
+          },
+          {
+            "from": "i18|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L1|D0|U0",
+            "to": "i18|w6|e8|c:auto[3.2=4,3.3=4,3.4=4,3.5=4,3.6=4,3.7=4,6.1=4,6.2=4,6.3=4,6.4=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L1|D0|U0",
+            "why": [
+              "route.unrouted=44",
+              "route.unmerged=29",
+              "belts.sinks_unfed=50",
+              "belts.stranded_sources=15",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=138"
+            ],
+            "acts": [
+              "chan 3.2=4",
+              "chan 3.3=4",
+              "chan 3.4=4",
+              "chan 3.5=4",
+              "chan 3.6=4",
+              "chan 3.7=4",
+              "chan 6.1=4",
+              "chan 6.2=4",
+              "chan 6.3=4",
+              "chan 6.4=4",
+              "east=8"
+            ]
+          },
+          {
+            "from": "i15|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L1|D0|U0",
+            "to": "i15|w7|e8|c:auto[3.1=4,3.2=4,3.3=4,3.4=4,3.5=4,3.6=4,3.7=4,6.1=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L1|D0|U0",
+            "why": [
+              "route.unrouted=48",
+              "route.unmerged=37",
+              "belts.sinks_unfed=56",
+              "belts.stranded_sources=17",
+              "belts.extra_exits=7",
+              "feeds.unfed_ingredients=140",
+              "compact.flow_short=3"
+            ],
+            "acts": [
+              "chan 3.1=4",
+              "chan 3.2=4",
+              "chan 3.3=4",
+              "chan 3.4=4",
+              "chan 3.5=4",
+              "chan 3.6=4",
+              "chan 3.7=4",
+              "chan 6.1=4",
+              "west=7",
+              "east=8"
+            ]
+          },
+          {
+            "from": "i18|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L1|D0|U0|R1",
+            "to": "i18|w6|e7|c:auto[3.3=4,3.4=4,3.5=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L1|D0|U0|R1",
+            "why": [
+              "route.unrouted=3",
+              "belts.sinks_unfed=3",
+              "feeds.unfed_ingredients=3"
+            ],
+            "acts": [
+              "chan 3.3=4",
+              "chan 3.4=4",
+              "chan 3.5=4"
+            ]
+          },
+          {
+            "from": "i20|w6|e8|c:auto[3.1=4,3.2=4,3.3=4,6.1=4,6.2=4,6.3=4,6.4=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L1|D0|U0|R1",
+            "to": "i20|w7|e8|c:auto[3.1=4,3.2=4,3.3=4,3.8=4,6.1=4,6.2=4,6.3=4,6.4=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L1|D0|U0|R1",
+            "why": [
+              "route.unrouted=4",
+              "belts.sinks_unfed=4",
+              "feeds.unfed_ingredients=9"
+            ],
+            "acts": [
+              "chan 3.8=4",
+              "west=7"
+            ]
+          }
+        ],
+        "rejected": [
+          {
+            "key": "classic",
+            "failures": [
+              "compact.lane_slack=8"
+            ]
+          },
+          {
+            "key": "i20|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S1|L0|D0|U0",
+            "failures": [
+              "route.unrouted=94",
+              "route.unmerged=12",
+              "belts.sinks_unfed=94",
+              "belts.stranded_sources=7",
+              "belts.extra_exits=4",
+              "feeds.unfed_ingredients=161"
+            ]
+          },
+          {
+            "key": "i20|w6|e8|c:auto[3.1=4,3.3=4,5.1=4,6.1=4,6.3=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S1|L0|D0|U0",
+            "failures": [
+              "route.unrouted=76",
+              "route.unmerged=12",
+              "belts.sinks_unfed=76",
+              "belts.stranded_sources=7",
+              "belts.extra_exits=4",
+              "feeds.unfed_ingredients=137"
+            ]
+          },
+          {
+            "key": "i20|w7|e9|c:auto[3.1=4,3.3=4,3.5=4,5.1=4,6.1=4,6.3=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S1|L0|D0|U0",
+            "failures": [
+              "route.unrouted=75",
+              "route.unmerged=12",
+              "belts.sinks_unfed=75",
+              "belts.stranded_sources=7",
+              "belts.extra_exits=4",
+              "feeds.unfed_ingredients=136"
+            ]
+          },
+          {
+            "key": "i20|w8|e10|c:auto[3.1=4,3.3=4,3.5=4,3.7=4,5.1=4,6.1=4,6.3=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S1|L0|D0|U0",
+            "failures": [
+              "route.unrouted=88",
+              "route.unmerged=12",
+              "belts.sinks_unfed=88",
+              "belts.stranded_sources=7",
+              "belts.extra_exits=4",
+              "feeds.unfed_ingredients=158"
+            ]
+          },
+          {
+            "key": "i20|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S1|L0|D0|U0",
+            "failures": [
+              "route.unrouted=86",
+              "route.unmerged=12",
+              "belts.sinks_unfed=86",
+              "belts.stranded_sources=7",
+              "belts.extra_exits=4",
+              "feeds.unfed_ingredients=147"
+            ]
+          },
+          {
+            "key": "i20|w6|e8|c:auto[3.3=4,3.5=4,5.1=4,6.1=4,6.3=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S1|L0|D0|U0",
+            "failures": [
+              "route.unrouted=70",
+              "route.unmerged=12",
+              "belts.sinks_unfed=70",
+              "belts.stranded_sources=7",
+              "belts.extra_exits=4",
+              "feeds.unfed_ingredients=128"
+            ]
+          },
+          {
+            "key": "i20|w7|e9|c:auto[3.3=4,3.5=4,3.7=4,5.1=4,6.1=4,6.3=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S1|L0|D0|U0",
+            "failures": [
+              "route.unrouted=70",
+              "route.unmerged=12",
+              "belts.sinks_unfed=70",
+              "belts.stranded_sources=7",
+              "belts.extra_exits=4",
+              "feeds.unfed_ingredients=128"
+            ]
+          },
+          {
+            "key": "i15|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S1|L0|D0|U0",
+            "failures": [
+              "route.unrouted=96",
+              "route.unmerged=19",
+              "belts.sinks_unfed=96",
+              "belts.stranded_sources=9",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=158",
+              "compact.flow_short=3"
+            ]
+          },
+          {
+            "key": "i15|w7|e8|c:auto[3.1=4,3.3=4,3.5=4,6.1=4,6.3=4,6.5=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S1|L0|D0|U0",
+            "failures": [
+              "route.unrouted=80",
+              "route.unmerged=19",
+              "belts.sinks_unfed=80",
+              "belts.stranded_sources=9",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=134",
+              "compact.flow_short=3"
+            ]
+          },
+          {
+            "key": "i15|w8|e9|c:auto[3.1=4,3.3=4,3.5=4,3.7=4,3.9=4,6.1=4,6.3=4,6.5=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S1|L0|D0|U0",
+            "failures": [
+              "route.unrouted=82",
+              "route.unmerged=19",
+              "belts.sinks_unfed=82",
+              "belts.stranded_sources=9",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=138",
+              "compact.flow_short=3"
+            ]
+          },
+          {
+            "key": "i15|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S1|L0|D0|U0",
+            "failures": [
+              "route.unrouted=94",
+              "route.unmerged=19",
+              "belts.sinks_unfed=94",
+              "belts.stranded_sources=10",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=150",
+              "compact.flow_short=5"
+            ]
+          },
+          {
+            "key": "i15|w7|e8|c:auto[3.3=4,3.5=4,5.1=4,6.1=4,6.3=4,6.5=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S1|L0|D0|U0",
+            "failures": [
+              "route.unrouted=75",
+              "route.unmerged=19",
+              "belts.sinks_unfed=75",
+              "belts.stranded_sources=10",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=127",
+              "compact.flow_short=5"
+            ]
+          },
+          {
+            "key": "i15|w8|e9|c:auto[3.3=4,3.5=4,3.7=4,3.9=4,5.1=4,6.1=4,6.3=4,6.5=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S1|L0|D0|U0",
+            "failures": [
+              "route.unrouted=66",
+              "route.unmerged=19",
+              "belts.sinks_unfed=66",
+              "belts.stranded_sources=10",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=114",
+              "compact.flow_short=5"
+            ]
+          },
+          {
+            "key": "i15|w9|e10|c:auto[1.1=4,2.1=4,3.3=4,3.5=4,3.7=4,3.9=4,5.1=4,6.1=4,6.3=4,6.5=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S1|L0|D0|U0",
+            "failures": [
+              "route.unrouted=66",
+              "route.unmerged=19",
+              "belts.sinks_unfed=66",
+              "belts.stranded_sources=10",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=114",
+              "compact.flow_short=5"
+            ]
+          },
+          {
+            "key": "i18|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S1|L0|D0|U0",
+            "failures": [
+              "route.unrouted=100",
+              "route.unmerged=15",
+              "belts.sinks_unfed=100",
+              "belts.stranded_sources=8",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=160"
+            ]
+          },
+          {
+            "key": "i18|w6|e8|c:auto[3.1=4,3.3=4,5.1=4,6.1=4,6.3=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S1|L0|D0|U0",
+            "failures": [
+              "route.unrouted=88",
+              "route.unmerged=15",
+              "belts.sinks_unfed=88",
+              "belts.stranded_sources=8",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=146"
+            ]
+          },
+          {
+            "key": "i18|w7|e9|c:auto[3.1=4,3.3=4,3.5=4,3.7=4,5.1=4,6.1=4,6.3=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S1|L0|D0|U0",
+            "failures": [
+              "route.unrouted=90",
+              "route.unmerged=15",
+              "belts.sinks_unfed=90",
+              "belts.stranded_sources=8",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=150"
+            ]
+          },
+          {
+            "key": "i18|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S1|L0|D0|U0",
+            "failures": [
+              "route.unrouted=97",
+              "route.unmerged=15",
+              "belts.sinks_unfed=97",
+              "belts.stranded_sources=8",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=155"
+            ]
+          },
+          {
+            "key": "i18|w6|e8|c:auto[3.3=4,3.5=4,5.1=4,6.1=4,6.3=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S1|L0|D0|U0",
+            "failures": [
+              "route.unrouted=79",
+              "route.unmerged=15",
+              "belts.sinks_unfed=79",
+              "belts.stranded_sources=8",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=133"
+            ]
+          },
+          {
+            "key": "i18|w7|e9|c:auto[3.3=4,3.5=4,3.7=4,3.9=4,5.1=4,6.1=4,6.3=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S1|L0|D0|U0",
+            "failures": [
+              "route.unrouted=74",
+              "route.unmerged=15",
+              "belts.sinks_unfed=74",
+              "belts.stranded_sources=8",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=126"
+            ]
+          },
+          {
+            "key": "i20|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L0|D0|U0",
+            "failures": [
+              "route.unrouted=93",
+              "route.unmerged=28",
+              "belts.sinks_unfed=93",
+              "belts.stranded_sources=13",
+              "belts.extra_exits=8",
+              "feeds.unfed_ingredients=160"
+            ]
+          },
+          {
+            "key": "i20|w6|e8|c:auto[3.1=4,3.2=4,3.3=4,6.1=4,6.2=4,6.3=4,6.4=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L0|D0|U0",
+            "failures": [
+              "route.unrouted=89",
+              "route.unmerged=28",
+              "belts.sinks_unfed=89",
+              "belts.stranded_sources=13",
+              "belts.extra_exits=8",
+              "feeds.unfed_ingredients=159"
+            ]
+          },
+          {
+            "key": "i20|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L0|D0|U1",
+            "failures": [
+              "route.unrouted=93",
+              "route.unmerged=28",
+              "belts.sinks_unfed=93",
+              "belts.stranded_sources=13",
+              "belts.extra_exits=8",
+              "feeds.unfed_ingredients=160"
+            ]
+          },
+          {
+            "key": "i20|w6|e8|c:auto[3.1=4,3.2=4,3.3=4,6.1=4,6.2=4,6.3=4,6.4=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L0|D0|U1",
+            "failures": [
+              "route.unrouted=89",
+              "route.unmerged=28",
+              "belts.sinks_unfed=89",
+              "belts.stranded_sources=13",
+              "belts.extra_exits=8",
+              "feeds.unfed_ingredients=159"
+            ]
+          },
+          {
+            "key": "i20|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L0|D0|U0",
+            "failures": [
+              "route.unrouted=89",
+              "route.unmerged=28",
+              "belts.sinks_unfed=89",
+              "belts.stranded_sources=13",
+              "belts.extra_exits=8",
+              "feeds.unfed_ingredients=153"
+            ]
+          },
+          {
+            "key": "i20|w6|e8|c:auto[3.2=4,3.3=4,3.4=4,6.1=4,6.2=4,6.3=4,6.4=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L0|D0|U0",
+            "failures": [
+              "route.unrouted=84",
+              "route.unmerged=28",
+              "belts.sinks_unfed=84",
+              "belts.stranded_sources=13",
+              "belts.extra_exits=8",
+              "feeds.unfed_ingredients=151"
+            ]
+          },
+          {
+            "key": "i20|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L0|D0|U1",
+            "failures": [
+              "route.unrouted=89",
+              "route.unmerged=28",
+              "belts.sinks_unfed=89",
+              "belts.stranded_sources=13",
+              "belts.extra_exits=8",
+              "feeds.unfed_ingredients=153"
+            ]
+          },
+          {
+            "key": "i20|w6|e8|c:auto[3.2=4,3.3=4,3.4=4,6.1=4,6.2=4,6.3=4,6.4=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L0|D0|U1",
+            "failures": [
+              "route.unrouted=84",
+              "route.unmerged=28",
+              "belts.sinks_unfed=84",
+              "belts.stranded_sources=13",
+              "belts.extra_exits=8",
+              "feeds.unfed_ingredients=151"
+            ]
+          },
+          {
+            "key": "i15|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L0|D0|U1",
+            "failures": [
+              "route.unrouted=87",
+              "route.unmerged=41",
+              "belts.sinks_unfed=87",
+              "belts.stranded_sources=17",
+              "belts.extra_exits=11",
+              "feeds.unfed_ingredients=145",
+              "compact.flow_short=3"
+            ]
+          },
+          {
+            "key": "i15|w7|e8|c:auto[3.1=4,3.2=4,3.3=4,3.4=4,3.5=4,3.6=4,6.1=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L0|D0|U1",
+            "failures": [
+              "route.unrouted=90",
+              "route.unmerged=41",
+              "belts.sinks_unfed=90",
+              "belts.stranded_sources=17",
+              "belts.extra_exits=11",
+              "feeds.unfed_ingredients=150",
+              "compact.flow_short=3"
+            ]
+          },
+          {
+            "key": "i15|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L0|D0|U1",
+            "failures": [
+              "route.unrouted=89",
+              "route.unmerged=41",
+              "belts.sinks_unfed=89",
+              "belts.stranded_sources=18",
+              "belts.extra_exits=11",
+              "feeds.unfed_ingredients=143",
+              "compact.flow_short=4"
+            ]
+          },
+          {
+            "key": "i15|w7|e8|c:auto[3.2=4,3.3=4,3.4=4,3.5=4,3.6=4,6.1=4,6.2=4,6.3=4,6.4=4,6.5=4,6.6=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L0|D0|U1",
+            "failures": [
+              "route.unrouted=82",
+              "route.unmerged=41",
+              "belts.sinks_unfed=82",
+              "belts.stranded_sources=18",
+              "belts.extra_exits=11",
+              "feeds.unfed_ingredients=138",
+              "compact.flow_short=4"
+            ]
+          },
+          {
+            "key": "i15|w8|e9|c:auto[3.2=4,3.3=4,3.4=4,3.5=4,3.6=4,3.7=4,6.1=4,6.2=4,6.3=4,6.4=4,6.5=4,6.6=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L0|D0|U1",
+            "failures": [
+              "route.unrouted=82",
+              "route.unmerged=41",
+              "belts.sinks_unfed=82",
+              "belts.stranded_sources=18",
+              "belts.extra_exits=11",
+              "feeds.unfed_ingredients=138",
+              "compact.flow_short=4"
+            ]
+          },
+          {
+            "key": "i30|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L0|D0|U1|d:6:balanced,7:balanced",
+            "failures": [
+              "route.unrouted=85",
+              "route.unmerged=19",
+              "belts.sinks_unfed=85",
+              "belts.stranded_sources=9",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=160",
+              "compact.flow_short=2"
+            ]
+          },
+          {
+            "key": "i30|w6|e8|c:auto[3.1=4,3.2=4,6.1=4,6.2=4,6.3=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L0|D0|U1|d:6:balanced,7:balanced",
+            "failures": [
+              "route.unrouted=86",
+              "route.unmerged=19",
+              "belts.sinks_unfed=86",
+              "belts.stranded_sources=10",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=166",
+              "compact.flow_short=2"
+            ]
+          },
+          {
+            "key": "i20|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L1|D0|U0",
+            "failures": [
+              "route.unrouted=54",
+              "route.unmerged=25",
+              "belts.sinks_unfed=60",
+              "belts.stranded_sources=13",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=154"
+            ]
+          },
+          {
+            "key": "i20|w6|e8|c:auto[3.1=4,3.2=4,3.3=4,6.1=4,6.2=4,6.3=4,6.4=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L1|D0|U0",
+            "failures": [
+              "route.unrouted=53",
+              "route.unmerged=25",
+              "belts.sinks_unfed=59",
+              "belts.stranded_sources=13",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=159"
+            ]
+          },
+          {
+            "key": "i20|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L1|D0|U0",
+            "failures": [
+              "route.unrouted=50",
+              "route.unmerged=25",
+              "belts.sinks_unfed=56",
+              "belts.stranded_sources=13",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=147"
+            ]
+          },
+          {
+            "key": "i20|w6|e8|c:auto[3.2=4,3.3=4,3.4=4,6.1=4,6.2=4,6.3=4,6.4=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L1|D0|U0",
+            "failures": [
+              "route.unrouted=48",
+              "route.unmerged=25",
+              "belts.sinks_unfed=54",
+              "belts.stranded_sources=13",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=151"
+            ]
+          },
+          {
+            "key": "i18|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L1|D0|U0",
+            "failures": [
+              "route.unrouted=51",
+              "route.unmerged=29",
+              "belts.sinks_unfed=57",
+              "belts.stranded_sources=15",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=149"
+            ]
+          },
+          {
+            "key": "i18|w6|e8|c:auto[3.1=4,3.2=4,3.3=4,3.4=4,3.5=4,6.1=4,6.2=4,6.3=4,6.4=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L1|D0|U0",
+            "failures": [
+              "route.unrouted=53",
+              "route.unmerged=29",
+              "belts.sinks_unfed=59",
+              "belts.stranded_sources=15",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=157"
+            ]
+          },
+          {
+            "key": "i18|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L1|D0|U0",
+            "failures": [
+              "route.unrouted=44",
+              "route.unmerged=29",
+              "belts.sinks_unfed=50",
+              "belts.stranded_sources=15",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=138"
+            ]
+          },
+          {
+            "key": "i18|w6|e8|c:auto[3.2=4,3.3=4,3.4=4,3.5=4,3.6=4,3.7=4,6.1=4,6.2=4,6.3=4,6.4=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L1|D0|U0",
+            "failures": [
+              "route.unrouted=45",
+              "route.unmerged=29",
+              "belts.sinks_unfed=51",
+              "belts.stranded_sources=15",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=145"
+            ]
+          },
+          {
+            "key": "i15|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L1|D0|U0",
+            "failures": [
+              "route.unrouted=48",
+              "route.unmerged=37",
+              "belts.sinks_unfed=56",
+              "belts.stranded_sources=17",
+              "belts.extra_exits=7",
+              "feeds.unfed_ingredients=140",
+              "compact.flow_short=3"
+            ]
+          },
+          {
+            "key": "i15|w7|e8|c:auto[3.1=4,3.2=4,3.3=4,3.4=4,3.5=4,3.6=4,3.7=4,6.1=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L1|D0|U0",
+            "failures": [
+              "route.unrouted=51",
+              "route.unmerged=37",
+              "belts.sinks_unfed=59",
+              "belts.stranded_sources=17",
+              "belts.extra_exits=7",
+              "feeds.unfed_ingredients=145",
+              "compact.flow_short=3"
+            ]
+          },
+          {
+            "key": "i15|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L1|D0|U0",
+            "failures": [
+              "route.unrouted=53",
+              "route.unmerged=37",
+              "belts.sinks_unfed=61",
+              "belts.stranded_sources=18",
+              "belts.extra_exits=7",
+              "feeds.unfed_ingredients=143",
+              "compact.flow_short=4"
+            ]
+          },
+          {
+            "key": "i18|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L1|D0|U0|R1",
+            "failures": [
+              "route.unrouted=3",
+              "belts.sinks_unfed=3",
+              "feeds.unfed_ingredients=3"
+            ]
+          },
+          {
+            "key": "i20|w6|e8|c:auto[3.1=4,3.2=4,3.3=4,6.1=4,6.2=4,6.3=4,6.4=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L1|D0|U0|R1",
+            "failures": [
+              "route.unrouted=4",
+              "belts.sinks_unfed=4",
+              "feeds.unfed_ingredients=9"
+            ]
+          },
+          {
+            "key": "i20|w7|e8|c:auto[3.1=4,3.2=4,3.3=4,3.8=4,6.1=4,6.2=4,6.3=4,6.4=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L1|D0|U0|R1",
+            "failures": [
+              "route.unrouted=1",
+              "belts.sinks_unfed=1",
+              "feeds.unfed_ingredients=4"
+            ]
+          },
+          {
+            "key": "i20|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L1|D0|U0|R1",
+            "failures": [
+              "route.unrouted=65",
+              "route.unmerged=25",
+              "belts.sinks_unfed=71",
+              "belts.stranded_sources=14",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=174"
+            ]
+          }
+        ],
+        "candidates": [
+          {
+            "key": "classic",
+            "ok": false,
+            "A": 18643,
+            "T": 48.02,
+            "W": 110,
+            "H": 183,
+            "real_w": 103,
+            "real_h": 181,
+            "lane_worst": 1.0292,
+            "expansions": 901649,
+            "failures": [
+              "compact.lane_slack=8"
+            ],
+            "unmerged": {},
+            "lane_slack_at": [
+              {
+                "kind": "trunk",
+                "what": "item/copper-cable#1:L",
+                "load": 7.333,
+                "cap": 7.125
+              },
+              {
+                "kind": "trunk",
+                "what": "item/copper-cable#1:R",
+                "load": 7.333,
+                "cap": 7.125
+              },
+              {
+                "kind": "trunk",
+                "what": "item/copper-cable#2:L",
+                "load": 7.333,
+                "cap": 7.125
+              },
+              {
+                "kind": "trunk",
+                "what": "item/copper-cable#2:R",
+                "load": 7.333,
+                "cap": 7.125
+              },
+              {
+                "kind": "row",
+                "what": "item/electronic-circuit#1:R",
+                "load": 7.333,
+                "cap": 7.125
+              },
+              {
+                "kind": "row",
+                "what": "item/pipe#1:R",
+                "load": 7.333,
+                "cap": 7.125
+              },
+              {
+                "kind": "sink",
+                "what": "item/copper-cable@1",
+                "load": 14.667,
+                "cap": 14.25
+              },
+              {
+                "kind": "sink",
+                "what": "item/copper-cable@2",
+                "load": 14.667,
+                "cap": 14.25
+              }
+            ]
+          },
+          {
+            "key": "i20|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S1|L0|D0|U0",
+            "ok": false,
+            "A": 8642,
+            "T": 59.35,
+            "W": 33,
+            "H": 299,
+            "real_w": 29,
+            "real_h": 298,
+            "lane_worst": 0.8421,
+            "expansions": 246706,
+            "failures": [
+              "route.unrouted=94",
+              "route.unmerged=12",
+              "belts.sinks_unfed=94",
+              "belts.stranded_sources=7",
+              "belts.extra_exits=4",
+              "feeds.unfed_ingredients=161"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/engine-unit"
+            ],
+            "seed": 1,
+            "round": 0,
+            "pred": 9768,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 179,
+              "fills": 0,
+              "relays": 2,
+              "pruned": 43,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:spur",
+              "2:internal_untracked",
+              "3:spur",
+              "4:internal_untracked",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked",
+              "8:internal_untracked"
+            ]
+          },
+          {
+            "key": "i20|w6|e8|c:auto[3.1=4,3.3=4,5.1=4,6.1=4,6.3=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S1|L0|D0|U0",
+            "ok": false,
+            "A": 8932,
+            "T": 59.72,
+            "W": 34,
+            "H": 309,
+            "real_w": 29,
+            "real_h": 308,
+            "lane_worst": 0.8421,
+            "expansions": 246698,
+            "failures": [
+              "route.unrouted=76",
+              "route.unmerged=12",
+              "belts.sinks_unfed=76",
+              "belts.stranded_sources=7",
+              "belts.extra_exits=4",
+              "feeds.unfed_ingredients=137"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/engine-unit"
+            ],
+            "seed": 1,
+            "round": 1,
+            "pred": 9768,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 179,
+              "fills": 0,
+              "relays": 2,
+              "pruned": 43,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:spur",
+              "2:internal_untracked",
+              "3:spur",
+              "4:internal_untracked",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked",
+              "8:internal_untracked"
+            ]
+          },
+          {
+            "key": "i20|w7|e9|c:auto[3.1=4,3.3=4,3.5=4,5.1=4,6.1=4,6.3=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S1|L0|D0|U0",
+            "ok": false,
+            "A": 9300,
+            "T": 59.89,
+            "W": 36,
+            "H": 311,
+            "real_w": 30,
+            "real_h": 310,
+            "lane_worst": 0.8421,
+            "expansions": 246697,
+            "failures": [
+              "route.unrouted=75",
+              "route.unmerged=12",
+              "belts.sinks_unfed=75",
+              "belts.stranded_sources=7",
+              "belts.extra_exits=4",
+              "feeds.unfed_ingredients=136"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/engine-unit"
+            ],
+            "seed": 1,
+            "round": 2,
+            "pred": 9768,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 179,
+              "fills": 0,
+              "relays": 2,
+              "pruned": 43,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:spur",
+              "2:internal_untracked",
+              "3:spur",
+              "4:internal_untracked",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked",
+              "8:internal_untracked"
+            ]
+          },
+          {
+            "key": "i20|w8|e10|c:auto[3.1=4,3.3=4,3.5=4,3.7=4,5.1=4,6.1=4,6.3=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S1|L0|D0|U0",
+            "ok": false,
+            "A": 9672,
+            "T": 59.89,
+            "W": 38,
+            "H": 313,
+            "real_w": 31,
+            "real_h": 312,
+            "lane_worst": 0.8421,
+            "expansions": 246711,
+            "failures": [
+              "route.unrouted=88",
+              "route.unmerged=12",
+              "belts.sinks_unfed=88",
+              "belts.stranded_sources=7",
+              "belts.extra_exits=4",
+              "feeds.unfed_ingredients=158"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/engine-unit"
+            ],
+            "seed": 1,
+            "round": 3,
+            "pred": 9768,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 179,
+              "fills": 0,
+              "relays": 2,
+              "pruned": 43,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:spur",
+              "2:internal_untracked",
+              "3:spur",
+              "4:internal_untracked",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked",
+              "8:internal_untracked"
+            ]
+          },
+          {
+            "key": "i20|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S1|L0|D0|U0",
+            "ok": false,
+            "A": 8642,
+            "T": 58.24,
+            "W": 33,
+            "H": 299,
+            "real_w": 29,
+            "real_h": 298,
+            "lane_worst": 0.8421,
+            "expansions": 246705,
+            "failures": [
+              "route.unrouted=86",
+              "route.unmerged=12",
+              "belts.sinks_unfed=86",
+              "belts.stranded_sources=7",
+              "belts.extra_exits=4",
+              "feeds.unfed_ingredients=147"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/engine-unit"
+            ],
+            "seed": 2,
+            "round": 0,
+            "pred": 9768,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 179,
+              "fills": 0,
+              "relays": 2,
+              "pruned": 43,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:spur",
+              "2:internal_untracked",
+              "3:spur",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked"
+            ]
+          },
+          {
+            "key": "i20|w6|e8|c:auto[3.3=4,3.5=4,5.1=4,6.1=4,6.3=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S1|L0|D0|U0",
+            "ok": false,
+            "A": 8932,
+            "T": 59.81,
+            "W": 34,
+            "H": 309,
+            "real_w": 29,
+            "real_h": 308,
+            "lane_worst": 0.8421,
+            "expansions": 246700,
+            "failures": [
+              "route.unrouted=70",
+              "route.unmerged=12",
+              "belts.sinks_unfed=70",
+              "belts.stranded_sources=7",
+              "belts.extra_exits=4",
+              "feeds.unfed_ingredients=128"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/engine-unit"
+            ],
+            "seed": 2,
+            "round": 1,
+            "pred": 9768,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 179,
+              "fills": 0,
+              "relays": 2,
+              "pruned": 43,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:spur",
+              "2:internal_untracked",
+              "3:spur",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked"
+            ]
+          },
+          {
+            "key": "i20|w7|e9|c:auto[3.3=4,3.5=4,3.7=4,5.1=4,6.1=4,6.3=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S1|L0|D0|U0",
+            "ok": false,
+            "A": 9300,
+            "T": 59.49,
+            "W": 36,
+            "H": 311,
+            "real_w": 30,
+            "real_h": 310,
+            "lane_worst": 0.8421,
+            "expansions": 246700,
+            "failures": [
+              "route.unrouted=70",
+              "route.unmerged=12",
+              "belts.sinks_unfed=70",
+              "belts.stranded_sources=7",
+              "belts.extra_exits=4",
+              "feeds.unfed_ingredients=128"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/engine-unit"
+            ],
+            "seed": 2,
+            "round": 2,
+            "pred": 9768,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 179,
+              "fills": 0,
+              "relays": 2,
+              "pruned": 43,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:spur",
+              "2:internal_untracked",
+              "3:spur",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked"
+            ]
+          },
+          {
+            "key": "i15|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S1|L0|D0|U0",
+            "ok": false,
+            "A": 8928,
+            "T": 56.46,
+            "W": 28,
+            "H": 375,
+            "real_w": 24,
+            "real_h": 372,
+            "lane_worst": 0.9357,
+            "expansions": 246756,
+            "failures": [
+              "route.unrouted=96",
+              "route.unmerged=19",
+              "belts.sinks_unfed=96",
+              "belts.stranded_sources=9",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=158",
+              "compact.flow_short=3"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/copper-cable",
+              "item/engine-unit"
+            ],
+            "seed": 3,
+            "round": 0,
+            "pred": 10416,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 183,
+              "fills": 0,
+              "relays": 2,
+              "pruned": 47,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:spur",
+              "2:internal_untracked",
+              "3:spur",
+              "4:internal_untracked",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked",
+              "8:internal_untracked"
+            ]
+          },
+          {
+            "key": "i15|w7|e8|c:auto[3.1=4,3.3=4,3.5=4,6.1=4,6.3=4,6.5=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S1|L0|D0|U0",
+            "ok": false,
+            "A": 9600,
+            "T": 56.53,
+            "W": 30,
+            "H": 387,
+            "real_w": 25,
+            "real_h": 384,
+            "lane_worst": 0.9357,
+            "expansions": 246740,
+            "failures": [
+              "route.unrouted=80",
+              "route.unmerged=19",
+              "belts.sinks_unfed=80",
+              "belts.stranded_sources=9",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=134",
+              "compact.flow_short=3"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/copper-cable",
+              "item/engine-unit"
+            ],
+            "seed": 3,
+            "round": 1,
+            "pred": 10416,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 183,
+              "fills": 0,
+              "relays": 2,
+              "pruned": 47,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:spur",
+              "2:internal_untracked",
+              "3:spur",
+              "4:internal_untracked",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked",
+              "8:internal_untracked"
+            ]
+          },
+          {
+            "key": "i15|w8|e9|c:auto[3.1=4,3.3=4,3.5=4,3.7=4,3.9=4,6.1=4,6.3=4,6.5=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S1|L0|D0|U0",
+            "ok": false,
+            "A": 10088,
+            "T": 56.54,
+            "W": 32,
+            "H": 391,
+            "real_w": 26,
+            "real_h": 388,
+            "lane_worst": 0.9357,
+            "expansions": 246743,
+            "failures": [
+              "route.unrouted=82",
+              "route.unmerged=19",
+              "belts.sinks_unfed=82",
+              "belts.stranded_sources=9",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=138",
+              "compact.flow_short=3"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/copper-cable",
+              "item/engine-unit"
+            ],
+            "seed": 3,
+            "round": 2,
+            "pred": 10416,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 183,
+              "fills": 0,
+              "relays": 2,
+              "pruned": 47,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:spur",
+              "2:internal_untracked",
+              "3:spur",
+              "4:internal_untracked",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked",
+              "8:internal_untracked"
+            ]
+          },
+          {
+            "key": "i15|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S1|L0|D0|U0",
+            "ok": false,
+            "A": 8928,
+            "T": 55.06,
+            "W": 28,
+            "H": 375,
+            "real_w": 24,
+            "real_h": 372,
+            "lane_worst": 0.9357,
+            "expansions": 246753,
+            "failures": [
+              "route.unrouted=94",
+              "route.unmerged=19",
+              "belts.sinks_unfed=94",
+              "belts.stranded_sources=10",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=150",
+              "compact.flow_short=5"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/copper-cable",
+              "item/engine-unit"
+            ],
+            "seed": 4,
+            "round": 0,
+            "pred": 10416,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 183,
+              "fills": 0,
+              "relays": 2,
+              "pruned": 47,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:spur",
+              "2:internal_untracked",
+              "3:spur",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked"
+            ]
+          },
+          {
+            "key": "i15|w7|e8|c:auto[3.3=4,3.5=4,5.1=4,6.1=4,6.3=4,6.5=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S1|L0|D0|U0",
+            "ok": false,
+            "A": 9600,
+            "T": 55.34,
+            "W": 30,
+            "H": 387,
+            "real_w": 25,
+            "real_h": 384,
+            "lane_worst": 0.9357,
+            "expansions": 246745,
+            "failures": [
+              "route.unrouted=75",
+              "route.unmerged=19",
+              "belts.sinks_unfed=75",
+              "belts.stranded_sources=10",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=127",
+              "compact.flow_short=5"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/copper-cable",
+              "item/engine-unit"
+            ],
+            "seed": 4,
+            "round": 1,
+            "pred": 10416,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 183,
+              "fills": 0,
+              "relays": 2,
+              "pruned": 47,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:spur",
+              "2:internal_untracked",
+              "3:spur",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked"
+            ]
+          },
+          {
+            "key": "i15|w8|e9|c:auto[3.3=4,3.5=4,3.7=4,3.9=4,5.1=4,6.1=4,6.3=4,6.5=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S1|L0|D0|U0",
+            "ok": false,
+            "A": 10088,
+            "T": 55.36,
+            "W": 32,
+            "H": 391,
+            "real_w": 26,
+            "real_h": 388,
+            "lane_worst": 0.9357,
+            "expansions": 246737,
+            "failures": [
+              "route.unrouted=66",
+              "route.unmerged=19",
+              "belts.sinks_unfed=66",
+              "belts.stranded_sources=10",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=114",
+              "compact.flow_short=5"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/copper-cable",
+              "item/engine-unit"
+            ],
+            "seed": 4,
+            "round": 2,
+            "pred": 10416,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 183,
+              "fills": 0,
+              "relays": 2,
+              "pruned": 47,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:spur",
+              "2:internal_untracked",
+              "3:spur",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked"
+            ]
+          },
+          {
+            "key": "i15|w9|e10|c:auto[1.1=4,2.1=4,3.3=4,3.5=4,3.7=4,3.9=4,5.1=4,6.1=4,6.3=4,6.5=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S1|L0|D0|U0",
+            "ok": false,
+            "A": 10584,
+            "T": 55.1,
+            "W": 34,
+            "H": 395,
+            "real_w": 27,
+            "real_h": 392,
+            "lane_worst": 0.9357,
+            "expansions": 246737,
+            "failures": [
+              "route.unrouted=66",
+              "route.unmerged=19",
+              "belts.sinks_unfed=66",
+              "belts.stranded_sources=10",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=114",
+              "compact.flow_short=5"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/copper-cable",
+              "item/engine-unit"
+            ],
+            "seed": 4,
+            "round": 3,
+            "pred": 10416,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 183,
+              "fills": 0,
+              "relays": 2,
+              "pruned": 47,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:spur",
+              "2:internal_untracked",
+              "3:spur",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked"
+            ]
+          },
+          {
+            "key": "i18|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S1|L0|D0|U0",
+            "ok": false,
+            "A": 8762,
+            "T": 58.39,
+            "W": 31,
+            "H": 340,
+            "real_w": 26,
+            "real_h": 337,
+            "lane_worst": 0.8421,
+            "expansions": 246739,
+            "failures": [
+              "route.unrouted=100",
+              "route.unmerged=15",
+              "belts.sinks_unfed=100",
+              "belts.stranded_sources=8",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=160"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/engine-unit"
+            ],
+            "seed": 5,
+            "round": 0,
+            "pred": 10447,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 179,
+              "fills": 0,
+              "relays": 2,
+              "pruned": 45,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:spur",
+              "2:internal_untracked",
+              "3:spur",
+              "4:internal_untracked",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked",
+              "8:internal_untracked"
+            ]
+          },
+          {
+            "key": "i18|w6|e8|c:auto[3.1=4,3.3=4,5.1=4,6.1=4,6.3=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S1|L0|D0|U0",
+            "ok": false,
+            "A": 9022,
+            "T": 58.71,
+            "W": 32,
+            "H": 350,
+            "real_w": 26,
+            "real_h": 347,
+            "lane_worst": 0.8421,
+            "expansions": 246736,
+            "failures": [
+              "route.unrouted=88",
+              "route.unmerged=15",
+              "belts.sinks_unfed=88",
+              "belts.stranded_sources=8",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=146"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/engine-unit"
+            ],
+            "seed": 5,
+            "round": 1,
+            "pred": 10447,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 179,
+              "fills": 0,
+              "relays": 2,
+              "pruned": 45,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:spur",
+              "2:internal_untracked",
+              "3:spur",
+              "4:internal_untracked",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked",
+              "8:internal_untracked"
+            ]
+          },
+          {
+            "key": "i18|w7|e9|c:auto[3.1=4,3.3=4,3.5=4,3.7=4,5.1=4,6.1=4,6.3=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S1|L0|D0|U0",
+            "ok": false,
+            "A": 9477,
+            "T": 58.48,
+            "W": 34,
+            "H": 354,
+            "real_w": 27,
+            "real_h": 351,
+            "lane_worst": 0.8421,
+            "expansions": 246739,
+            "failures": [
+              "route.unrouted=90",
+              "route.unmerged=15",
+              "belts.sinks_unfed=90",
+              "belts.stranded_sources=8",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=150"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/engine-unit"
+            ],
+            "seed": 5,
+            "round": 2,
+            "pred": 10447,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 179,
+              "fills": 0,
+              "relays": 2,
+              "pruned": 45,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:spur",
+              "2:internal_untracked",
+              "3:spur",
+              "4:internal_untracked",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked",
+              "8:internal_untracked"
+            ]
+          },
+          {
+            "key": "i18|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S1|L0|D0|U0",
+            "ok": false,
+            "A": 8762,
+            "T": 57.02,
+            "W": 31,
+            "H": 340,
+            "real_w": 26,
+            "real_h": 337,
+            "lane_worst": 0.8421,
+            "expansions": 246745,
+            "failures": [
+              "route.unrouted=97",
+              "route.unmerged=15",
+              "belts.sinks_unfed=97",
+              "belts.stranded_sources=8",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=155"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/engine-unit"
+            ],
+            "seed": 6,
+            "round": 0,
+            "pred": 10447,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 179,
+              "fills": 0,
+              "relays": 2,
+              "pruned": 45,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:spur",
+              "2:internal_untracked",
+              "3:spur",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked"
+            ]
+          },
+          {
+            "key": "i18|w6|e8|c:auto[3.3=4,3.5=4,5.1=4,6.1=4,6.3=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S1|L0|D0|U0",
+            "ok": false,
+            "A": 9022,
+            "T": 57.68,
+            "W": 32,
+            "H": 350,
+            "real_w": 26,
+            "real_h": 347,
+            "lane_worst": 0.8421,
+            "expansions": 246737,
+            "failures": [
+              "route.unrouted=79",
+              "route.unmerged=15",
+              "belts.sinks_unfed=79",
+              "belts.stranded_sources=8",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=133"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/engine-unit"
+            ],
+            "seed": 6,
+            "round": 1,
+            "pred": 10447,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 179,
+              "fills": 0,
+              "relays": 2,
+              "pruned": 45,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:spur",
+              "2:internal_untracked",
+              "3:spur",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked"
+            ]
+          },
+          {
+            "key": "i18|w7|e9|c:auto[3.3=4,3.5=4,3.7=4,3.9=4,5.1=4,6.1=4,6.3=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S1|L0|D0|U0",
+            "ok": false,
+            "A": 9477,
+            "T": 57.8,
+            "W": 34,
+            "H": 354,
+            "real_w": 27,
+            "real_h": 351,
+            "lane_worst": 0.8421,
+            "expansions": 246733,
+            "failures": [
+              "route.unrouted=74",
+              "route.unmerged=15",
+              "belts.sinks_unfed=74",
+              "belts.stranded_sources=8",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=126"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/engine-unit"
+            ],
+            "seed": 6,
+            "round": 2,
+            "pred": 10447,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 179,
+              "fills": 0,
+              "relays": 2,
+              "pruned": 45,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:spur",
+              "2:internal_untracked",
+              "3:spur",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked"
+            ]
+          },
+          {
+            "key": "i20|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L0|D0|U0",
+            "ok": false,
+            "A": 9454,
+            "T": 50.94,
+            "W": 33,
+            "H": 327,
+            "real_w": 29,
+            "real_h": 326,
+            "lane_worst": 0.8421,
+            "expansions": 246702,
+            "failures": [
+              "route.unrouted=93",
+              "route.unmerged=28",
+              "belts.sinks_unfed=93",
+              "belts.stranded_sources=13",
+              "belts.extra_exits=8",
+              "feeds.unfed_ingredients=160"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/engine-unit"
+            ],
+            "seed": 7,
+            "round": 0,
+            "pred": 10692,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 179,
+              "fills": 0,
+              "relays": 2,
+              "pruned": 7,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:spur",
+              "2:internal_untracked",
+              "3:spur",
+              "4:internal_untracked",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked",
+              "8:internal_untracked"
+            ]
+          },
+          {
+            "key": "i20|w6|e8|c:auto[3.1=4,3.2=4,3.3=4,6.1=4,6.2=4,6.3=4,6.4=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L0|D0|U0",
+            "ok": false,
+            "A": 9860,
+            "T": 50.42,
+            "W": 34,
+            "H": 341,
+            "real_w": 29,
+            "real_h": 340,
+            "lane_worst": 0.8421,
+            "expansions": 246707,
+            "failures": [
+              "route.unrouted=89",
+              "route.unmerged=28",
+              "belts.sinks_unfed=89",
+              "belts.stranded_sources=13",
+              "belts.extra_exits=8",
+              "feeds.unfed_ingredients=159"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/engine-unit"
+            ],
+            "seed": 7,
+            "round": 1,
+            "pred": 10692,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 179,
+              "fills": 0,
+              "relays": 2,
+              "pruned": 7,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:spur",
+              "2:internal_untracked",
+              "3:spur",
+              "4:internal_untracked",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked",
+              "8:internal_untracked"
+            ]
+          },
+          {
+            "key": "i20|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L0|D0|U1",
+            "ok": false,
+            "A": 9454,
+            "T": 50.94,
+            "W": 33,
+            "H": 327,
+            "real_w": 29,
+            "real_h": 326,
+            "lane_worst": 0.8421,
+            "expansions": 246702,
+            "failures": [
+              "route.unrouted=93",
+              "route.unmerged=28",
+              "belts.sinks_unfed=93",
+              "belts.stranded_sources=13",
+              "belts.extra_exits=8",
+              "feeds.unfed_ingredients=160"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/engine-unit"
+            ],
+            "seed": 8,
+            "round": 0,
+            "pred": 10692,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 179,
+              "fills": 0,
+              "relays": 2,
+              "pruned": 7,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:spur",
+              "2:internal_untracked",
+              "3:spur",
+              "4:internal_untracked",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked",
+              "8:internal_untracked"
+            ],
+            "bulk_n": 90,
+            "bulk_fused": true
+          },
+          {
+            "key": "i20|w6|e8|c:auto[3.1=4,3.2=4,3.3=4,6.1=4,6.2=4,6.3=4,6.4=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L0|D0|U1",
+            "ok": false,
+            "A": 9860,
+            "T": 50.42,
+            "W": 34,
+            "H": 341,
+            "real_w": 29,
+            "real_h": 340,
+            "lane_worst": 0.8421,
+            "expansions": 246707,
+            "failures": [
+              "route.unrouted=89",
+              "route.unmerged=28",
+              "belts.sinks_unfed=89",
+              "belts.stranded_sources=13",
+              "belts.extra_exits=8",
+              "feeds.unfed_ingredients=159"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/engine-unit"
+            ],
+            "seed": 8,
+            "round": 1,
+            "pred": 10692,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 179,
+              "fills": 0,
+              "relays": 2,
+              "pruned": 7,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:spur",
+              "2:internal_untracked",
+              "3:spur",
+              "4:internal_untracked",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked",
+              "8:internal_untracked"
+            ],
+            "bulk_n": 90,
+            "bulk_fused": true
+          },
+          {
+            "key": "i20|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L0|D0|U0",
+            "ok": false,
+            "A": 9780,
+            "T": 49.79,
+            "W": 33,
+            "H": 327,
+            "real_w": 30,
+            "real_h": 326,
+            "lane_worst": 0.8421,
+            "expansions": 246705,
+            "failures": [
+              "route.unrouted=89",
+              "route.unmerged=28",
+              "belts.sinks_unfed=89",
+              "belts.stranded_sources=13",
+              "belts.extra_exits=8",
+              "feeds.unfed_ingredients=153"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/engine-unit"
+            ],
+            "seed": 9,
+            "round": 0,
+            "pred": 10692,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 179,
+              "fills": 0,
+              "relays": 2,
+              "pruned": 7,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:spur",
+              "2:internal_untracked",
+              "3:spur",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked"
+            ]
+          },
+          {
+            "key": "i20|w6|e8|c:auto[3.2=4,3.3=4,3.4=4,6.1=4,6.2=4,6.3=4,6.4=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L0|D0|U0",
+            "ok": false,
+            "A": 9860,
+            "T": 49.71,
+            "W": 34,
+            "H": 341,
+            "real_w": 29,
+            "real_h": 340,
+            "lane_worst": 0.8421,
+            "expansions": 246710,
+            "failures": [
+              "route.unrouted=84",
+              "route.unmerged=28",
+              "belts.sinks_unfed=84",
+              "belts.stranded_sources=13",
+              "belts.extra_exits=8",
+              "feeds.unfed_ingredients=151"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/engine-unit"
+            ],
+            "seed": 9,
+            "round": 1,
+            "pred": 10692,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 179,
+              "fills": 0,
+              "relays": 2,
+              "pruned": 7,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:spur",
+              "2:internal_untracked",
+              "3:spur",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked"
+            ]
+          },
+          {
+            "key": "i20|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L0|D0|U1",
+            "ok": false,
+            "A": 9780,
+            "T": 49.79,
+            "W": 33,
+            "H": 327,
+            "real_w": 30,
+            "real_h": 326,
+            "lane_worst": 0.8421,
+            "expansions": 246705,
+            "failures": [
+              "route.unrouted=89",
+              "route.unmerged=28",
+              "belts.sinks_unfed=89",
+              "belts.stranded_sources=13",
+              "belts.extra_exits=8",
+              "feeds.unfed_ingredients=153"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/engine-unit"
+            ],
+            "seed": 10,
+            "round": 0,
+            "pred": 10692,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 179,
+              "fills": 0,
+              "relays": 2,
+              "pruned": 7,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:spur",
+              "2:internal_untracked",
+              "3:spur",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked"
+            ],
+            "bulk_n": 90,
+            "bulk_fused": true
+          },
+          {
+            "key": "i20|w6|e8|c:auto[3.2=4,3.3=4,3.4=4,6.1=4,6.2=4,6.3=4,6.4=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L0|D0|U1",
+            "ok": false,
+            "A": 9860,
+            "T": 49.71,
+            "W": 34,
+            "H": 341,
+            "real_w": 29,
+            "real_h": 340,
+            "lane_worst": 0.8421,
+            "expansions": 246710,
+            "failures": [
+              "route.unrouted=84",
+              "route.unmerged=28",
+              "belts.sinks_unfed=84",
+              "belts.stranded_sources=13",
+              "belts.extra_exits=8",
+              "feeds.unfed_ingredients=151"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/engine-unit"
+            ],
+            "seed": 10,
+            "round": 1,
+            "pred": 10692,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 179,
+              "fills": 0,
+              "relays": 2,
+              "pruned": 7,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:spur",
+              "2:internal_untracked",
+              "3:spur",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked"
+            ],
+            "bulk_n": 90,
+            "bulk_fused": true
+          },
+          {
+            "key": "i15|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L0|D0|U1",
+            "ok": false,
+            "A": 10350,
+            "T": 47.03,
+            "W": 28,
+            "H": 415,
+            "real_w": 25,
+            "real_h": 414,
+            "lane_worst": 0.9357,
+            "expansions": 246743,
+            "failures": [
+              "route.unrouted=87",
+              "route.unmerged=41",
+              "belts.sinks_unfed=87",
+              "belts.stranded_sources=17",
+              "belts.extra_exits=11",
+              "feeds.unfed_ingredients=145",
+              "compact.flow_short=3"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/copper-cable",
+              "item/engine-unit"
+            ],
+            "seed": 12,
+            "round": 0,
+            "pred": 11536,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 183,
+              "fills": 0,
+              "relays": 2,
+              "pruned": 9,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:spur",
+              "2:internal_untracked",
+              "3:spur",
+              "4:internal_untracked",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked",
+              "8:internal_untracked"
+            ],
+            "bulk_n": 92,
+            "bulk_fused": true
+          },
+          {
+            "key": "i15|w7|e8|c:auto[3.1=4,3.2=4,3.3=4,3.4=4,3.5=4,3.6=4,6.1=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L0|D0|U1",
+            "ok": false,
+            "A": 10700,
+            "T": 46.5,
+            "W": 30,
+            "H": 429,
+            "real_w": 25,
+            "real_h": 428,
+            "lane_worst": 0.9357,
+            "expansions": 246747,
+            "failures": [
+              "route.unrouted=90",
+              "route.unmerged=41",
+              "belts.sinks_unfed=90",
+              "belts.stranded_sources=17",
+              "belts.extra_exits=11",
+              "feeds.unfed_ingredients=150",
+              "compact.flow_short=3"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/copper-cable",
+              "item/engine-unit"
+            ],
+            "seed": 12,
+            "round": 1,
+            "pred": 11536,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 183,
+              "fills": 0,
+              "relays": 2,
+              "pruned": 9,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:spur",
+              "2:internal_untracked",
+              "3:spur",
+              "4:internal_untracked",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked",
+              "8:internal_untracked"
+            ],
+            "bulk_n": 92,
+            "bulk_fused": true
+          },
+          {
+            "key": "i15|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L0|D0|U1",
+            "ok": false,
+            "A": 10350,
+            "T": 45.96,
+            "W": 28,
+            "H": 415,
+            "real_w": 25,
+            "real_h": 414,
+            "lane_worst": 0.9357,
+            "expansions": 246745,
+            "failures": [
+              "route.unrouted=89",
+              "route.unmerged=41",
+              "belts.sinks_unfed=89",
+              "belts.stranded_sources=18",
+              "belts.extra_exits=11",
+              "feeds.unfed_ingredients=143",
+              "compact.flow_short=4"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/copper-cable",
+              "item/engine-unit"
+            ],
+            "seed": 14,
+            "round": 0,
+            "pred": 11536,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 183,
+              "fills": 0,
+              "relays": 2,
+              "pruned": 9,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:spur",
+              "2:internal_untracked",
+              "3:spur",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked"
+            ],
+            "bulk_n": 92,
+            "bulk_fused": true
+          },
+          {
+            "key": "i15|w7|e8|c:auto[3.2=4,3.3=4,3.4=4,3.5=4,3.6=4,6.1=4,6.2=4,6.3=4,6.4=4,6.5=4,6.6=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L0|D0|U1",
+            "ok": false,
+            "A": 10900,
+            "T": 44.53,
+            "W": 30,
+            "H": 437,
+            "real_w": 25,
+            "real_h": 436,
+            "lane_worst": 0.9357,
+            "expansions": 246749,
+            "failures": [
+              "route.unrouted=82",
+              "route.unmerged=41",
+              "belts.sinks_unfed=82",
+              "belts.stranded_sources=18",
+              "belts.extra_exits=11",
+              "feeds.unfed_ingredients=138",
+              "compact.flow_short=4"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/copper-cable",
+              "item/engine-unit"
+            ],
+            "seed": 14,
+            "round": 1,
+            "pred": 11536,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 183,
+              "fills": 0,
+              "relays": 2,
+              "pruned": 9,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:spur",
+              "2:internal_untracked",
+              "3:spur",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked"
+            ],
+            "bulk_n": 92,
+            "bulk_fused": true
+          },
+          {
+            "key": "i15|w8|e9|c:auto[3.2=4,3.3=4,3.4=4,3.5=4,3.6=4,3.7=4,6.1=4,6.2=4,6.3=4,6.4=4,6.5=4,6.6=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L0|D0|U1",
+            "ok": false,
+            "A": 11388,
+            "T": 44.24,
+            "W": 32,
+            "H": 439,
+            "real_w": 26,
+            "real_h": 438,
+            "lane_worst": 0.9357,
+            "expansions": 246749,
+            "failures": [
+              "route.unrouted=82",
+              "route.unmerged=41",
+              "belts.sinks_unfed=82",
+              "belts.stranded_sources=18",
+              "belts.extra_exits=11",
+              "feeds.unfed_ingredients=138",
+              "compact.flow_short=4"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/copper-cable",
+              "item/engine-unit"
+            ],
+            "seed": 14,
+            "round": 2,
+            "pred": 11536,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 183,
+              "fills": 0,
+              "relays": 2,
+              "pruned": 9,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:spur",
+              "2:internal_untracked",
+              "3:spur",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked"
+            ],
+            "bulk_n": 92,
+            "bulk_fused": true
+          },
+          {
+            "key": "i30|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L0|D0|U1|d:6:balanced,7:balanced",
+            "ok": false,
+            "A": 10569,
+            "T": 55.19,
+            "W": 43,
+            "H": 272,
+            "real_w": 39,
+            "real_h": 271,
+            "lane_worst": 0.9357,
+            "expansions": 246668,
+            "failures": [
+              "route.unrouted=85",
+              "route.unmerged=19",
+              "belts.sinks_unfed=85",
+              "belts.stranded_sources=9",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=160",
+              "compact.flow_short=2"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/copper-cable",
+              "item/engine-unit"
+            ],
+            "seed": 16,
+            "round": 0,
+            "pred": 11567,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 183,
+              "fills": 0,
+              "relays": 2,
+              "pruned": 9,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:spur",
+              "2:internal_untracked",
+              "3:spur",
+              "4:internal_untracked",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked",
+              "8:internal_untracked"
+            ],
+            "bulk_n": 92,
+            "bulk_fused": true
+          },
+          {
+            "key": "i30|w6|e8|c:auto[3.1=4,3.2=4,6.1=4,6.2=4,6.3=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L0|D0|U1|d:6:balanced,7:balanced",
+            "ok": false,
+            "A": 10959,
+            "T": 53.92,
+            "W": 44,
+            "H": 282,
+            "real_w": 39,
+            "real_h": 281,
+            "lane_worst": 0.9357,
+            "expansions": 246679,
+            "failures": [
+              "route.unrouted=86",
+              "route.unmerged=19",
+              "belts.sinks_unfed=86",
+              "belts.stranded_sources=10",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=166",
+              "compact.flow_short=2"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/copper-cable",
+              "item/engine-unit"
+            ],
+            "seed": 16,
+            "round": 1,
+            "pred": 11567,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 183,
+              "fills": 0,
+              "relays": 2,
+              "pruned": 9,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:spur",
+              "2:internal_untracked",
+              "3:spur",
+              "4:internal_untracked",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked",
+              "8:internal_untracked"
+            ],
+            "bulk_n": 92,
+            "bulk_fused": true
+          },
+          {
+            "key": "i20|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L1|D0|U0",
+            "ok": false,
+            "A": 8700,
+            "T": 53.98,
+            "W": 33,
+            "H": 291,
+            "real_w": 30,
+            "real_h": 290,
+            "lane_worst": 0.8421,
+            "expansions": 246736,
+            "failures": [
+              "route.unrouted=54",
+              "route.unmerged=25",
+              "belts.sinks_unfed=60",
+              "belts.stranded_sources=13",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=154"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/engine-unit"
+            ],
+            "seed": 20,
+            "round": 0,
+            "pred": 9504,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 143,
+              "fills": 0,
+              "relays": 1,
+              "pruned": 7,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:lane2",
+              "2:internal_untracked",
+              "3:spur",
+              "4:internal_untracked",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked",
+              "8:internal_untracked"
+            ]
+          },
+          {
+            "key": "i20|w6|e8|c:auto[3.1=4,3.2=4,3.3=4,6.1=4,6.2=4,6.3=4,6.4=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L1|D0|U0",
+            "ok": false,
+            "A": 8512,
+            "T": 54.24,
+            "W": 34,
+            "H": 305,
+            "real_w": 28,
+            "real_h": 304,
+            "lane_worst": 0.8421,
+            "expansions": 246745,
+            "failures": [
+              "route.unrouted=53",
+              "route.unmerged=25",
+              "belts.sinks_unfed=59",
+              "belts.stranded_sources=13",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=159"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/engine-unit"
+            ],
+            "seed": 20,
+            "round": 1,
+            "pred": 9504,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 143,
+              "fills": 0,
+              "relays": 1,
+              "pruned": 7,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:lane2",
+              "2:internal_untracked",
+              "3:spur",
+              "4:internal_untracked",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked",
+              "8:internal_untracked"
+            ]
+          },
+          {
+            "key": "i20|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L1|D0|U0",
+            "ok": false,
+            "A": 8990,
+            "T": 53.75,
+            "W": 34,
+            "H": 291,
+            "real_w": 31,
+            "real_h": 290,
+            "lane_worst": 0.8421,
+            "expansions": 246765,
+            "failures": [
+              "route.unrouted=50",
+              "route.unmerged=25",
+              "belts.sinks_unfed=56",
+              "belts.stranded_sources=13",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=147"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/engine-unit"
+            ],
+            "seed": 21,
+            "round": 0,
+            "pred": 9504,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 143,
+              "fills": 0,
+              "relays": 1,
+              "pruned": 7,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:lane2",
+              "3:spur",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked"
+            ]
+          },
+          {
+            "key": "i20|w6|e8|c:auto[3.2=4,3.3=4,3.4=4,6.1=4,6.2=4,6.3=4,6.4=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L1|D0|U0",
+            "ok": false,
+            "A": 8816,
+            "T": 53.22,
+            "W": 35,
+            "H": 305,
+            "real_w": 29,
+            "real_h": 304,
+            "lane_worst": 0.8421,
+            "expansions": 246774,
+            "failures": [
+              "route.unrouted=48",
+              "route.unmerged=25",
+              "belts.sinks_unfed=54",
+              "belts.stranded_sources=13",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=151"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/engine-unit"
+            ],
+            "seed": 21,
+            "round": 1,
+            "pred": 9504,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 143,
+              "fills": 0,
+              "relays": 1,
+              "pruned": 7,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:lane2",
+              "3:spur",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked"
+            ]
+          },
+          {
+            "key": "i18|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L1|D0|U0",
+            "ok": false,
+            "A": 8370,
+            "T": 53.45,
+            "W": 31,
+            "H": 311,
+            "real_w": 27,
+            "real_h": 310,
+            "lane_worst": 0.8421,
+            "expansions": 246749,
+            "failures": [
+              "route.unrouted=51",
+              "route.unmerged=29",
+              "belts.sinks_unfed=57",
+              "belts.stranded_sources=15",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=149"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/engine-unit"
+            ],
+            "seed": 22,
+            "round": 0,
+            "pred": 9548,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 143,
+              "fills": 0,
+              "relays": 1,
+              "pruned": 7,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:lane2",
+              "2:internal_untracked",
+              "3:spur",
+              "4:internal_untracked",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked",
+              "8:internal_untracked"
+            ]
+          },
+          {
+            "key": "i18|w6|e8|c:auto[3.1=4,3.2=4,3.3=4,3.4=4,3.5=4,6.1=4,6.2=4,6.3=4,6.4=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L1|D0|U0",
+            "ok": false,
+            "A": 8856,
+            "T": 52.56,
+            "W": 32,
+            "H": 329,
+            "real_w": 27,
+            "real_h": 328,
+            "lane_worst": 0.8421,
+            "expansions": 246761,
+            "failures": [
+              "route.unrouted=53",
+              "route.unmerged=29",
+              "belts.sinks_unfed=59",
+              "belts.stranded_sources=15",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=157"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/engine-unit"
+            ],
+            "seed": 22,
+            "round": 1,
+            "pred": 9548,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 143,
+              "fills": 0,
+              "relays": 1,
+              "pruned": 7,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:lane2",
+              "2:internal_untracked",
+              "3:spur",
+              "4:internal_untracked",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked",
+              "8:internal_untracked"
+            ]
+          },
+          {
+            "key": "i18|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L1|D0|U0",
+            "ok": false,
+            "A": 8680,
+            "T": 53.33,
+            "W": 32,
+            "H": 311,
+            "real_w": 28,
+            "real_h": 310,
+            "lane_worst": 0.8421,
+            "expansions": 246779,
+            "failures": [
+              "route.unrouted=44",
+              "route.unmerged=29",
+              "belts.sinks_unfed=50",
+              "belts.stranded_sources=15",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=138"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/engine-unit"
+            ],
+            "seed": 23,
+            "round": 0,
+            "pred": 9548,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 143,
+              "fills": 0,
+              "relays": 1,
+              "pruned": 7,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:lane2",
+              "3:spur",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked"
+            ]
+          },
+          {
+            "key": "i18|w6|e8|c:auto[3.2=4,3.3=4,3.4=4,3.5=4,3.6=4,3.7=4,6.1=4,6.2=4,6.3=4,6.4=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L1|D0|U0",
+            "ok": false,
+            "A": 9240,
+            "T": 51.81,
+            "W": 33,
+            "H": 331,
+            "real_w": 28,
+            "real_h": 330,
+            "lane_worst": 0.8421,
+            "expansions": 246791,
+            "failures": [
+              "route.unrouted=45",
+              "route.unmerged=29",
+              "belts.sinks_unfed=51",
+              "belts.stranded_sources=15",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=145"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/engine-unit"
+            ],
+            "seed": 23,
+            "round": 1,
+            "pred": 9548,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 143,
+              "fills": 0,
+              "relays": 1,
+              "pruned": 7,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:lane2",
+              "3:spur",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked"
+            ]
+          },
+          {
+            "key": "i15|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L1|D0|U0",
+            "ok": false,
+            "A": 9150,
+            "T": 50.67,
+            "W": 28,
+            "H": 367,
+            "real_w": 25,
+            "real_h": 366,
+            "lane_worst": 0.9357,
+            "expansions": 246801,
+            "failures": [
+              "route.unrouted=48",
+              "route.unmerged=37",
+              "belts.sinks_unfed=56",
+              "belts.stranded_sources=17",
+              "belts.extra_exits=7",
+              "feeds.unfed_ingredients=140",
+              "compact.flow_short=3"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/copper-cable",
+              "item/engine-unit"
+            ],
+            "seed": 24,
+            "round": 0,
+            "pred": 10192,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 151,
+              "fills": 0,
+              "relays": 1,
+              "pruned": 9,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:lane2",
+              "2:internal_untracked",
+              "3:spur",
+              "4:internal_untracked",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked",
+              "8:internal_untracked"
+            ]
+          },
+          {
+            "key": "i15|w7|e8|c:auto[3.1=4,3.2=4,3.3=4,3.4=4,3.5=4,3.6=4,3.7=4,6.1=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L1|D0|U0",
+            "ok": false,
+            "A": 9168,
+            "T": 49.81,
+            "W": 30,
+            "H": 383,
+            "real_w": 24,
+            "real_h": 382,
+            "lane_worst": 0.9357,
+            "expansions": 246805,
+            "failures": [
+              "route.unrouted=51",
+              "route.unmerged=37",
+              "belts.sinks_unfed=59",
+              "belts.stranded_sources=17",
+              "belts.extra_exits=7",
+              "feeds.unfed_ingredients=145",
+              "compact.flow_short=3"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/copper-cable",
+              "item/engine-unit"
+            ],
+            "seed": 24,
+            "round": 1,
+            "pred": 10192,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 151,
+              "fills": 0,
+              "relays": 1,
+              "pruned": 9,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:lane2",
+              "2:internal_untracked",
+              "3:spur",
+              "4:internal_untracked",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked",
+              "8:internal_untracked"
+            ]
+          },
+          {
+            "key": "i15|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L1|D0|U0",
+            "ok": false,
+            "A": 9516,
+            "T": 48.79,
+            "W": 29,
+            "H": 367,
+            "real_w": 26,
+            "real_h": 366,
+            "lane_worst": 0.9357,
+            "expansions": 246841,
+            "failures": [
+              "route.unrouted=53",
+              "route.unmerged=37",
+              "belts.sinks_unfed=61",
+              "belts.stranded_sources=18",
+              "belts.extra_exits=7",
+              "feeds.unfed_ingredients=143",
+              "compact.flow_short=4"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/copper-cable",
+              "item/engine-unit"
+            ],
+            "seed": 25,
+            "round": 0,
+            "pred": 10192,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 151,
+              "fills": 0,
+              "relays": 1,
+              "pruned": 9,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:lane2",
+              "3:spur",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked"
+            ]
+          },
+          {
+            "key": "i18|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L1|D0|U0|R1",
+            "ok": false,
+            "A": 9610,
+            "T": 57.08,
+            "W": 32,
+            "H": 311,
+            "real_w": 31,
+            "real_h": 310,
+            "lane_worst": 0.8421,
+            "expansions": 1478865,
+            "failures": [
+              "route.unrouted=3",
+              "belts.sinks_unfed=3",
+              "feeds.unfed_ingredients=3"
+            ],
+            "unmerged": {},
+            "seed": 26,
+            "round": 0,
+            "pred": 9548,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 143,
+              "fills": 0,
+              "relays": 1,
+              "pruned": 7,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:lane2",
+              "3:spur",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked"
+            ]
+          },
+          {
+            "key": "i18|w6|e7|c:auto[3.3=4,3.4=4,3.5=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L1|D0|U0|R1",
+            "ok": true,
+            "A": 9796,
+            "T": 58.39,
+            "W": 32,
+            "H": 317,
+            "real_w": 31,
+            "real_h": 316,
+            "lane_worst": 0.8421,
+            "expansions": 1354015,
+            "failures": {},
+            "unmerged": {},
+            "seed": 26,
+            "round": 1,
+            "pred": 9548,
+            "pole_plan": {
+              "block": 143,
+              "fills": 0,
+              "relays": 1,
+              "pruned": 7,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:lane2",
+              "3:spur",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked"
+            ]
+          },
+          {
+            "key": "i20|w6|e8|c:auto[3.2=4,3.3=4,3.4=4,6.1=4,6.2=4,6.3=4,6.4=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L1|D0|U0|R1",
+            "ok": true,
+            "A": 9424,
+            "T": 59.66,
+            "W": 35,
+            "H": 305,
+            "real_w": 31,
+            "real_h": 304,
+            "lane_worst": 0.8421,
+            "expansions": 1078508,
+            "failures": {},
+            "unmerged": {},
+            "seed": 27,
+            "round": 0,
+            "pred": 9504,
+            "pole_plan": {
+              "block": 143,
+              "fills": 0,
+              "relays": 1,
+              "pruned": 7,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:lane2",
+              "3:spur",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked"
+            ]
+          },
+          {
+            "key": "i18|w6|e8|c:auto[3.2=4,3.3=4,3.4=4,3.5=4,3.6=4,3.7=4,6.1=4,6.2=4,6.3=4,6.4=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L1|D0|U0|R1",
+            "ok": true,
+            "A": 10230,
+            "T": 58.25,
+            "W": 33,
+            "H": 331,
+            "real_w": 31,
+            "real_h": 330,
+            "lane_worst": 0.8421,
+            "expansions": 891656,
+            "failures": {},
+            "unmerged": {},
+            "seed": 28,
+            "round": 0,
+            "pred": 9548,
+            "pole_plan": {
+              "block": 143,
+              "fills": 0,
+              "relays": 1,
+              "pruned": 7,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:lane2",
+              "3:spur",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked"
+            ]
+          },
+          {
+            "key": "i20|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L1|D0|U0|R1",
+            "ok": true,
+            "A": 8990,
+            "T": 58.44,
+            "W": 34,
+            "H": 291,
+            "real_w": 31,
+            "real_h": 290,
+            "lane_worst": 0.8421,
+            "expansions": 1052915,
+            "failures": {},
+            "unmerged": {},
+            "seed": 29,
+            "round": 0,
+            "pred": 9504,
+            "pole_plan": {
+              "block": 143,
+              "fills": 0,
+              "relays": 1,
+              "pruned": 7,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:lane2",
+              "3:spur",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked"
+            ]
+          },
+          {
+            "key": "i20|w6|e8|c:auto[3.1=4,3.2=4,3.3=4,6.1=4,6.2=4,6.3=4,6.4=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L1|D0|U0|R1",
+            "ok": false,
+            "A": 9728,
+            "T": 59.25,
+            "W": 34,
+            "H": 305,
+            "real_w": 32,
+            "real_h": 304,
+            "lane_worst": 0.8421,
+            "expansions": 1478970,
+            "failures": [
+              "route.unrouted=4",
+              "belts.sinks_unfed=4",
+              "feeds.unfed_ingredients=9"
+            ],
+            "unmerged": {},
+            "seed": 30,
+            "round": 0,
+            "pred": 9504,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 143,
+              "fills": 0,
+              "relays": 1,
+              "pruned": 7,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:lane2",
+              "2:internal_untracked",
+              "3:spur",
+              "4:internal_untracked",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked",
+              "8:internal_untracked"
+            ]
+          },
+          {
+            "key": "i20|w7|e8|c:auto[3.1=4,3.2=4,3.3=4,3.8=4,6.1=4,6.2=4,6.3=4,6.4=4]|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L1|D0|U0|R1",
+            "ok": false,
+            "A": 9180,
+            "T": 61.12,
+            "W": 35,
+            "H": 307,
+            "real_w": 30,
+            "real_h": 306,
+            "lane_worst": 0.8421,
+            "expansions": 1478965,
+            "failures": [
+              "route.unrouted=1",
+              "belts.sinks_unfed=1",
+              "feeds.unfed_ingredients=4"
+            ],
+            "unmerged": {},
+            "seed": 30,
+            "round": 1,
+            "pred": 9504,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 143,
+              "fills": 0,
+              "relays": 1,
+              "pruned": 7,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:lane2",
+              "2:internal_untracked",
+              "3:spur",
+              "4:internal_untracked",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked",
+              "8:internal_untracked"
+            ]
+          },
+          {
+            "key": "i20|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L1|D0|U0|R1",
+            "ok": false,
+            "A": 8120,
+            "T": 53.96,
+            "W": 33,
+            "H": 291,
+            "real_w": 28,
+            "real_h": 290,
+            "lane_worst": 0.8421,
+            "expansions": 58258,
+            "failures": [
+              "route.unrouted=65",
+              "route.unmerged=25",
+              "belts.sinks_unfed=71",
+              "belts.stranded_sources=14",
+              "belts.extra_exits=5",
+              "feeds.unfed_ingredients=174"
+            ],
+            "unmerged": [
+              "item/advanced-circuit",
+              "item/chemical-science-pack",
+              "item/engine-unit"
+            ],
+            "seed": 31,
+            "round": 0,
+            "pred": 9504,
+            "budget_exhausted": true,
+            "pole_plan": {
+              "block": 143,
+              "fills": 0,
+              "relays": 1,
+              "pruned": 7,
+              "wires": 0
+            },
+            "west_excluded": [
+              "1:lane2",
+              "2:internal_untracked",
+              "3:spur",
+              "4:internal_untracked",
+              "5:internal_untracked",
+              "6:spur",
+              "7:internal_untracked",
+              "8:internal_untracked"
+            ]
+          }
+        ],
+        "A_classic": 18643,
+        "T_classic": 48.02,
+        "ok_classic": false,
+        "epsilon": 0,
+        "lane_u": 0.95,
+        "machines": 90,
+        "budget": {
+          "evals": 56,
+          "expansions": 100984688,
+          "per_eval": 246440
+        },
+        "skipped": [
+          {
+            "key": "i15|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L0|D0|U0",
+            "why": "budget"
+          },
+          {
+            "key": "i15|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L0|D0|U0",
+            "why": "budget"
+          },
+          {
+            "key": "i30|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L0|D0|U0|d:6:balanced,7:balanced",
+            "why": "budget"
+          },
+          {
+            "key": "i30|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L0|D0|U0|d:6:balanced,7:balanced",
+            "why": "budget"
+          },
+          {
+            "key": "i30|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L0|D0|U1|d:6:balanced,7:balanced",
+            "why": "budget"
+          },
+          {
+            "key": "i20|w*|e*|c:classic|u0.95|B1000|p:classic|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L0|D0|U0",
+            "why": "budget"
+          },
+          {
+            "key": "i18|w6|e7|c:auto[3.3=4,3.4=4,3.5=4]|u0.95|B1111|p:exact|h:free|r:classic|b:free|P1|fW|t1|mF0|S0|L1|D0|U0|R1",
+            "why": "budget (P3)"
+          },
+          {
+            "key": "i20|w6|e8|c:auto[3.2=4,3.3=4,3.4=4,6.1=4,6.2=4,6.3=4,6.4=4]|u0.95|B1111|p:exact|h:free|r:classic|b:free|P1|fW|t1|mF0|S0|L1|D0|U0|R1",
+            "why": "budget (P3)"
+          },
+          {
+            "key": "i18|w6|e8|c:auto[3.2=4,3.3=4,3.4=4,3.5=4,3.6=4,3.7=4,6.1=4,6.2=4,6.3=4,6.4=4]|u0.95|B1111|p:exact|h:free|r:classic|b:free|P1|fW|t1|mF0|S0|L1|D0|U0|R1",
+            "why": "budget (P3)"
+          },
+          {
+            "key": "i20|w6|e7|c:auto|u0.95|B1111|p:exact|h:aligned|r:tidy2|b:aligned|P1|fW|t1|mF0|S0|L1|D0|U0|R1",
+            "why": "budget (P3)"
+          }
+        ],
+        "seeds": [
+          {
+            "key": "i20|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S1|L0|D0|U0",
+            "pred": 9768,
+            "W": 33,
+            "H": 299
+          },
+          {
+            "key": "i20|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S1|L0|D0|U0",
+            "pred": 9768,
+            "W": 33,
+            "H": 299
+          },
+          {
+            "key": "i15|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S1|L0|D0|U0",
+            "pred": 10416,
+            "W": 28,
+            "H": 375
+          },
+          {
+            "key": "i15|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S1|L0|D0|U0",
+            "pred": 10416,
+            "W": 28,
+            "H": 375
+          },
+          {
+            "key": "i18|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S1|L0|D0|U0",
+            "pred": 10447,
+            "W": 31,
+            "H": 340
+          },
+          {
+            "key": "i18|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S1|L0|D0|U0",
+            "pred": 10447,
+            "W": 31,
+            "H": 340
+          },
+          {
+            "key": "i20|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L0|D0|U0",
+            "pred": 10692,
+            "W": 33,
+            "H": 327
+          },
+          {
+            "key": "i20|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L0|D0|U1",
+            "pred": 10692,
+            "W": 33,
+            "H": 327
+          },
+          {
+            "key": "i20|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L0|D0|U0",
+            "pred": 10692,
+            "W": 33,
+            "H": 327
+          },
+          {
+            "key": "i20|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L0|D0|U1",
+            "pred": 10692,
+            "W": 33,
+            "H": 327
+          },
+          {
+            "key": "i15|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L0|D0|U0",
+            "pred": 11536,
+            "W": 28,
+            "H": 415
+          },
+          {
+            "key": "i15|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L0|D0|U1",
+            "pred": 11536,
+            "W": 28,
+            "H": 415
+          },
+          {
+            "key": "i15|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L0|D0|U0",
+            "pred": 11536,
+            "W": 28,
+            "H": 415
+          },
+          {
+            "key": "i15|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L0|D0|U1",
+            "pred": 11536,
+            "W": 28,
+            "H": 415
+          },
+          {
+            "key": "i30|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L0|D0|U0|d:6:balanced,7:balanced",
+            "pred": 11567,
+            "W": 43,
+            "H": 272
+          },
+          {
+            "key": "i30|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L0|D0|U1|d:6:balanced,7:balanced",
+            "pred": 11567,
+            "W": 43,
+            "H": 272
+          },
+          {
+            "key": "i30|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L0|D0|U0|d:6:balanced,7:balanced",
+            "pred": 11567,
+            "W": 43,
+            "H": 272
+          },
+          {
+            "key": "i30|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L0|D0|U1|d:6:balanced,7:balanced",
+            "pred": 11567,
+            "W": 43,
+            "H": 272
+          },
+          {
+            "key": "i20|w*|e*|c:classic|u0.95|B1000|p:classic|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L0|D0|U0",
+            "pred": 13760,
+            "W": 40,
+            "H": 350,
+            "safe": true
+          },
+          {
+            "key": "i20|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L1|D0|U0",
+            "pred": 9504,
+            "W": 33,
+            "H": 291
+          },
+          {
+            "key": "i20|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L1|D0|U0",
+            "pred": 9504,
+            "W": 33,
+            "H": 291
+          },
+          {
+            "key": "i18|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L1|D0|U0",
+            "pred": 9548,
+            "W": 31,
+            "H": 311
+          },
+          {
+            "key": "i18|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L1|D0|U0",
+            "pred": 9548,
+            "W": 31,
+            "H": 311
+          },
+          {
+            "key": "i15|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t0|mF0|S0|L1|D0|U0",
+            "pred": 10192,
+            "W": 28,
+            "H": 367
+          },
+          {
+            "key": "i15|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L1|D0|U0",
+            "pred": 10192,
+            "W": 28,
+            "H": 367
+          }
+        ],
+        "widths": [
+          6,
+          10,
+          12,
+          15,
+          18,
+          20,
+          24,
+          25,
+          30,
+          36,
+          40,
+          45,
+          50,
+          60,
+          75,
+          90
+        ],
+        "enumerated": 384,
+        "margins": {
+          "west": 6,
+          "east": 7,
+          "cap": 12,
+          "classic": 10
+        },
+        "band": 1,
+        "A_min": 8990,
+        "winner": "compact",
+        "key": "i20|w6|e7|c:auto|u0.95|B1111|p:exact|h:free|r:tidy|b:free|P1|fW|t1|mF0|S0|L1|D0|U0|R1",
+        "reason": "smallest verified layout",
+        "T": 58.44,
+        "A": 8990,
+        "real_h": 290,
+        "real_w": 31,
+        "final": {
+          "ok": true,
+          "pass": {
+            "plan": true,
+            "route": true,
+            "belts": true,
+            "feeds": true,
+            "geometry": true,
+            "power": true,
+            "fluids": true,
+            "compact": true
+          },
+          "failures": {}
+        },
+        "evals": 56,
+        "budget_left": {
+          "evals": 8,
+          "expansions": 88733207
+        },
+        "l2": {
+          "evals": 11,
+          "expansions": 2714547,
+          "cap": 12,
+          "exp_cap": 21639576
+        },
+        "di": {
+          "evals": 0,
+          "expansions": 0,
+          "rejected": "P-two"
+        },
+        "bulk": {
+          "evals": 11,
+          "expansions": 2713904,
+          "cap": 12,
+          "exp_cap": 21639576
+        },
+        "rescue": {
+          "evals": 8,
+          "expansions": 8872152,
+          "cap": 16,
+          "exp_cap": 8871840
+        }
+      },
+      "routes": {
+        "total": 73,
+        "passive": 6,
+        "routed": 73,
+        "unrouted": {},
+        "merged": 21,
+        "unmerged": 0,
+        "passes": 5,
+        "chest_fed": 0,
+        "lane_overloads": 0,
+        "lane_loads": [
+          {
+            "item": "item/advanced-circuit",
+            "trunk": 1,
+            "L": 4.5,
+            "R": 1
+          },
+          {
+            "item": "item/chemical-science-pack",
+            "trunk": 1,
+            "L": 3.0555555555555554,
+            "R": 0.611111111111111
+          },
+          {
+            "item": "item/copper-cable",
+            "trunk": 1,
+            "L": 6,
+            "R": 6
+          },
+          {
+            "item": "item/copper-cable",
+            "trunk": 2,
+            "L": 4.999999999999999,
+            "R": 4.999999999999999
+          },
+          {
+            "item": "item/copper-cable",
+            "trunk": 3,
+            "L": 3.666666666666666,
+            "R": 3.666666666666666
+          },
+          {
+            "item": "item/electronic-circuit",
+            "trunk": 1,
+            "L": 3.666666666666666,
+            "R": 3.666666666666666
+          },
+          {
+            "item": "item/engine-unit",
+            "trunk": 1,
+            "L": 3.3,
+            "R": 0.36666666666666664
+          },
+          {
+            "item": "item/pipe",
+            "trunk": 1,
+            "L": 2.444444444444444,
+            "R": 4.888888888888888
+          }
+        ],
+        "trunk_cover": [
+          {
+            "item": "item/copper-cable",
+            "trunk": 1,
+            "demand": 12,
+            "supply": 12,
+            "capacity": 12
+          },
+          {
+            "item": "item/copper-cable",
+            "trunk": 2,
+            "demand": 9.999999999999998,
+            "supply": 9.999999999999998,
+            "capacity": 12
+          },
+          {
+            "item": "item/copper-cable",
+            "trunk": 3,
+            "demand": 7.333333333333332,
+            "supply": 7.333333333333332,
+            "capacity": 12
+          }
+        ],
+        "failed_sinks": {},
+        "unmerged_items": {},
+        "costs": "tidy",
+        "pass_expansions": 41954,
+        "build_failed": 0,
+        "expansions": 1052915,
+        "attempted_passes": 5
+      },
+      "pipes": {
+        "piped": 0,
+        "unpiped": {},
+        "failed": 0,
+        "costs": "tidy"
+      },
+      "generation_profile": "[LuaProfiler]",
+      "prefs": {
+        "unit": "min",
+        "belt": "transport-belt",
+        "inserter": "fast-inserter",
+        "surplus": "off",
+        "external": {
+          "item/iron-plate": true,
+          "item/copper-plate": true,
+          "item/steel-plate": true,
+          "item/stone-brick": true,
+          "item/plastic-bar": true,
+          "fluid/water": true
+        }
+      },
+      "failed_placements": 0,
+      "verification": {
+        "ok": true,
+        "pass": {
+          "plan": true,
+          "route": true,
+          "belts": true,
+          "feeds": true,
+          "geometry": true,
+          "power": true,
+          "fluids": true,
+          "compact": true
+        },
+        "failures": {}
+      },
+      "warmup_ticks": 72000,
+      "measurement_ticks": 57600,
+      "delivered_per_minute": 224.875,
+      "produced_per_minute": 224.75,
+      "delivered_per_minute_samples": [
+        225,
+        224.375,
+        225,
+        225,
+        225
+      ],
+      "item_production": {
+        "chemical-science-pack": 224.75,
+        "sulfur": 112.875,
+        "engine-unit": 225,
+        "pipe": 450,
+        "iron-gear-wheel": 225,
+        "advanced-circuit": 330,
+        "electronic-circuit": 440,
+        "copper-cable": 1759.75
+      },
+      "consumers": [
+        {
+          "recipe": "iron-gear-wheel",
+          "finished": 2340,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "iron-plate": 6
+          },
+          "position": {
+            "y": -28.5,
+            "x": -6.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "pipe",
+          "finished": 2400,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "iron-plate": 4
+          },
+          "position": {
+            "y": -20.5,
+            "x": -6.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "pipe",
+          "finished": 2400,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "iron-plate": 4
+          },
+          "position": {
+            "y": -13.5,
+            "x": -6.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "pipe",
+          "finished": 2400,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "iron-plate": 4
+          },
+          "position": {
+            "y": -6.5,
+            "x": -6.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "engine-unit",
+          "finished": 120,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "steel-plate": 2,
+            "iron-gear-wheel": 4,
+            "pipe": 7
+          },
+          "position": {
+            "y": 3.5,
+            "x": -6.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "engine-unit",
+          "finished": 120,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "steel-plate": 2,
+            "iron-gear-wheel": 4,
+            "pipe": 7
+          },
+          "position": {
+            "y": 13.5,
+            "x": -6.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "engine-unit",
+          "finished": 120,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "steel-plate": 4,
+            "iron-gear-wheel": 4,
+            "pipe": 6
+          },
+          "position": {
+            "y": 23.5,
+            "x": -6.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "engine-unit",
+          "finished": 120,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "steel-plate": 4,
+            "iron-gear-wheel": 5,
+            "pipe": 4
+          },
+          "position": {
+            "y": 33.5,
+            "x": -6.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "engine-unit",
+          "finished": 120,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "steel-plate": 2,
+            "iron-gear-wheel": 3,
+            "pipe": 6
+          },
+          "position": {
+            "y": 43.5,
+            "x": -6.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "engine-unit",
+          "finished": 120,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "steel-plate": 3,
+            "iron-gear-wheel": 3,
+            "pipe": 4
+          },
+          "position": {
+            "y": 53.5,
+            "x": -6.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "engine-unit",
+          "finished": 120,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "steel-plate": 3,
+            "iron-gear-wheel": 4,
+            "pipe": 4
+          },
+          "position": {
+            "y": 63.5,
+            "x": -6.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "engine-unit",
+          "finished": 120,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "steel-plate": 4,
+            "iron-gear-wheel": 5,
+            "pipe": 6
+          },
+          "position": {
+            "y": 73.5,
+            "x": -6.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "chemical-science-pack",
+          "finished": 50,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "sulfur": 3,
+            "advanced-circuit": 9,
+            "engine-unit": 7
+          },
+          "position": {
+            "y": 95.5,
+            "x": -6.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "chemical-science-pack",
+          "finished": 50,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "sulfur": 2,
+            "advanced-circuit": 7,
+            "engine-unit": 7
+          },
+          "position": {
+            "y": 104.5,
+            "x": -6.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "chemical-science-pack",
+          "finished": 50,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "sulfur": 3,
+            "advanced-circuit": 9,
+            "engine-unit": 6
+          },
+          "position": {
+            "y": 113.5,
+            "x": -6.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "chemical-science-pack",
+          "finished": 50,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "sulfur": 5,
+            "advanced-circuit": 6,
+            "engine-unit": 6
+          },
+          "position": {
+            "y": 122.5,
+            "x": -6.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "chemical-science-pack",
+          "finished": 50,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "sulfur": 5,
+            "advanced-circuit": 6,
+            "engine-unit": 4
+          },
+          "position": {
+            "y": 131.5,
+            "x": -6.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "chemical-science-pack",
+          "finished": 50,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "sulfur": 2,
+            "advanced-circuit": 7,
+            "engine-unit": 4
+          },
+          "position": {
+            "y": 140.5,
+            "x": -6.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "copper-cable",
+          "finished": 2880,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "copper-plate": 3
+          },
+          "position": {
+            "y": -140,
+            "x": -6
+          },
+          "productivity": 0.5
+        },
+        {
+          "recipe": "copper-cable",
+          "finished": 2880,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "copper-plate": 3
+          },
+          "position": {
+            "y": -132,
+            "x": -6
+          },
+          "productivity": 0.5
+        },
+        {
+          "recipe": "copper-cable",
+          "finished": 2880,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "copper-plate": 3
+          },
+          "position": {
+            "y": -124,
+            "x": -6
+          },
+          "productivity": 0.5
+        },
+        {
+          "recipe": "copper-cable",
+          "finished": 1598,
+          "powered": true,
+          "status": 32,
+          "stock": {
+            "copper-plate": 0
+          },
+          "position": {
+            "y": -116,
+            "x": -6
+          },
+          "productivity": 0.5
+        },
+        {
+          "recipe": "copper-cable",
+          "finished": 2880,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "copper-plate": 3
+          },
+          "position": {
+            "y": -108,
+            "x": -6
+          },
+          "productivity": 0.5
+        },
+        {
+          "recipe": "copper-cable",
+          "finished": 960,
+          "powered": true,
+          "status": 32,
+          "stock": {
+            "copper-plate": 0
+          },
+          "position": {
+            "y": -100,
+            "x": -6
+          },
+          "productivity": 0.5
+        },
+        {
+          "recipe": "electronic-circuit",
+          "finished": 3200,
+          "powered": true,
+          "status": 31,
+          "stock": {
+            "iron-plate": 6,
+            "copper-cable": 1
+          },
+          "position": {
+            "y": -90,
+            "x": -6
+          },
+          "productivity": 0.5
+        },
+        {
+          "recipe": "electronic-circuit",
+          "finished": 3840,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "iron-plate": 6,
+            "copper-cable": 2
+          },
+          "position": {
+            "y": -81,
+            "x": -6
+          },
+          "productivity": 0.5
+        },
+        {
+          "recipe": "advanced-circuit",
+          "finished": 480,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "plastic-bar": 6,
+            "copper-cable": 9,
+            "electronic-circuit": 7
+          },
+          "position": {
+            "y": -70,
+            "x": -6
+          },
+          "productivity": 0.5
+        },
+        {
+          "recipe": "advanced-circuit",
+          "finished": 480,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "plastic-bar": 6,
+            "copper-cable": 10,
+            "electronic-circuit": 6
+          },
+          "position": {
+            "y": -59,
+            "x": -6
+          },
+          "productivity": 0.5
+        },
+        {
+          "recipe": "advanced-circuit",
+          "finished": 480,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "plastic-bar": 4,
+            "copper-cable": 4,
+            "electronic-circuit": 5
+          },
+          "position": {
+            "y": -48,
+            "x": -6
+          },
+          "productivity": 0.5
+        },
+        {
+          "recipe": "advanced-circuit",
+          "finished": 480,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "plastic-bar": 6,
+            "copper-cable": 11,
+            "electronic-circuit": 4
+          },
+          "position": {
+            "y": -37,
+            "x": -6
+          },
+          "productivity": 0.5
+        },
+        {
+          "recipe": "sulfur",
+          "finished": 903,
+          "powered": true,
+          "status": 32,
+          "stock": {},
+          "position": {
+            "y": 82.5,
+            "x": -5.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "iron-gear-wheel",
+          "finished": 1260,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "iron-plate": 8
+          },
+          "position": {
+            "y": -28.5,
+            "x": -3.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "chemical-science-pack",
+          "finished": 50,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "sulfur": 3,
+            "advanced-circuit": 9,
+            "engine-unit": 4
+          },
+          "position": {
+            "y": 95.5,
+            "x": -3.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "chemical-science-pack",
+          "finished": 50,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "sulfur": 3,
+            "advanced-circuit": 9,
+            "engine-unit": 5
+          },
+          "position": {
+            "y": 104.5,
+            "x": -3.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "chemical-science-pack",
+          "finished": 50,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "sulfur": 4,
+            "advanced-circuit": 6,
+            "engine-unit": 4
+          },
+          "position": {
+            "y": 113.5,
+            "x": -3.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "chemical-science-pack",
+          "finished": 50,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "sulfur": 4,
+            "advanced-circuit": 8,
+            "engine-unit": 6
+          },
+          "position": {
+            "y": 122.5,
+            "x": -3.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "chemical-science-pack",
+          "finished": 50,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "sulfur": 5,
+            "advanced-circuit": 7,
+            "engine-unit": 2
+          },
+          "position": {
+            "y": 131.5,
+            "x": -3.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "chemical-science-pack",
+          "finished": 50,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "sulfur": 5,
+            "advanced-circuit": 9,
+            "engine-unit": 4
+          },
+          "position": {
+            "y": 140.5,
+            "x": -3.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "engine-unit",
+          "finished": 120,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "steel-plate": 5,
+            "iron-gear-wheel": 4,
+            "pipe": 4
+          },
+          "position": {
+            "y": 3.5,
+            "x": -1.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "engine-unit",
+          "finished": 120,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "steel-plate": 5,
+            "iron-gear-wheel": 4,
+            "pipe": 5
+          },
+          "position": {
+            "y": 13.5,
+            "x": -1.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "engine-unit",
+          "finished": 120,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "steel-plate": 4,
+            "iron-gear-wheel": 5,
+            "pipe": 4
+          },
+          "position": {
+            "y": 23.5,
+            "x": -1.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "engine-unit",
+          "finished": 120,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "steel-plate": 2,
+            "iron-gear-wheel": 3,
+            "pipe": 4
+          },
+          "position": {
+            "y": 33.5,
+            "x": -1.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "engine-unit",
+          "finished": 120,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "steel-plate": 3,
+            "iron-gear-wheel": 3,
+            "pipe": 6
+          },
+          "position": {
+            "y": 43.5,
+            "x": -1.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "engine-unit",
+          "finished": 120,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "steel-plate": 2,
+            "iron-gear-wheel": 3,
+            "pipe": 4
+          },
+          "position": {
+            "y": 53.5,
+            "x": -1.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "engine-unit",
+          "finished": 120,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "steel-plate": 3,
+            "iron-gear-wheel": 2,
+            "pipe": 5
+          },
+          "position": {
+            "y": 63.5,
+            "x": -1.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "engine-unit",
+          "finished": 120,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "steel-plate": 4,
+            "iron-gear-wheel": 2,
+            "pipe": 4
+          },
+          "position": {
+            "y": 73.5,
+            "x": -1.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "chemical-science-pack",
+          "finished": 50,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "sulfur": 4,
+            "advanced-circuit": 9,
+            "engine-unit": 4
+          },
+          "position": {
+            "y": 95.5,
+            "x": -0.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "chemical-science-pack",
+          "finished": 50,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "sulfur": 4,
+            "advanced-circuit": 7,
+            "engine-unit": 6
+          },
+          "position": {
+            "y": 104.5,
+            "x": -0.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "chemical-science-pack",
+          "finished": 50,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "sulfur": 2,
+            "advanced-circuit": 7,
+            "engine-unit": 5
+          },
+          "position": {
+            "y": 113.5,
+            "x": -0.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "chemical-science-pack",
+          "finished": 50,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "sulfur": 5,
+            "advanced-circuit": 9,
+            "engine-unit": 6
+          },
+          "position": {
+            "y": 122.5,
+            "x": -0.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "chemical-science-pack",
+          "finished": 50,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "sulfur": 2,
+            "advanced-circuit": 9,
+            "engine-unit": 5
+          },
+          "position": {
+            "y": 131.5,
+            "x": -0.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "chemical-science-pack",
+          "finished": 50,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "sulfur": 2,
+            "advanced-circuit": 9,
+            "engine-unit": 5
+          },
+          "position": {
+            "y": 140.5,
+            "x": -0.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "advanced-circuit",
+          "finished": 480,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "plastic-bar": 4,
+            "copper-cable": 9,
+            "electronic-circuit": 4
+          },
+          "position": {
+            "y": -70,
+            "x": 0
+          },
+          "productivity": 0.5
+        },
+        {
+          "recipe": "advanced-circuit",
+          "finished": 480,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "plastic-bar": 4,
+            "copper-cable": 8,
+            "electronic-circuit": 6
+          },
+          "position": {
+            "y": -59,
+            "x": 0
+          },
+          "productivity": 0.5
+        },
+        {
+          "recipe": "advanced-circuit",
+          "finished": 480,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "plastic-bar": 4,
+            "copper-cable": 9,
+            "electronic-circuit": 6
+          },
+          "position": {
+            "y": -48,
+            "x": 0
+          },
+          "productivity": 0.5
+        },
+        {
+          "recipe": "advanced-circuit",
+          "finished": 480,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "plastic-bar": 4,
+            "copper-cable": 8,
+            "electronic-circuit": 6
+          },
+          "position": {
+            "y": -37,
+            "x": 0
+          },
+          "productivity": 0.5
+        },
+        {
+          "recipe": "chemical-science-pack",
+          "finished": 50,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "sulfur": 3,
+            "advanced-circuit": 8,
+            "engine-unit": 7
+          },
+          "position": {
+            "y": 95.5,
+            "x": 2.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "chemical-science-pack",
+          "finished": 50,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "sulfur": 5,
+            "advanced-circuit": 6,
+            "engine-unit": 5
+          },
+          "position": {
+            "y": 104.5,
+            "x": 2.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "chemical-science-pack",
+          "finished": 50,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "sulfur": 5,
+            "advanced-circuit": 8,
+            "engine-unit": 4
+          },
+          "position": {
+            "y": 113.5,
+            "x": 2.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "chemical-science-pack",
+          "finished": 50,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "sulfur": 4,
+            "advanced-circuit": 6,
+            "engine-unit": 6
+          },
+          "position": {
+            "y": 122.5,
+            "x": 2.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "chemical-science-pack",
+          "finished": 50,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "sulfur": 5,
+            "advanced-circuit": 7,
+            "engine-unit": 6
+          },
+          "position": {
+            "y": 131.5,
+            "x": 2.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "chemical-science-pack",
+          "finished": 50,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "sulfur": 4,
+            "advanced-circuit": 8,
+            "engine-unit": 6
+          },
+          "position": {
+            "y": 140.5,
+            "x": 2.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "engine-unit",
+          "finished": 120,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "steel-plate": 5,
+            "iron-gear-wheel": 4,
+            "pipe": 6
+          },
+          "position": {
+            "y": 3.5,
+            "x": 3.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "engine-unit",
+          "finished": 120,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "steel-plate": 4,
+            "iron-gear-wheel": 4,
+            "pipe": 6
+          },
+          "position": {
+            "y": 13.5,
+            "x": 3.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "engine-unit",
+          "finished": 120,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "steel-plate": 4,
+            "iron-gear-wheel": 5,
+            "pipe": 7
+          },
+          "position": {
+            "y": 23.5,
+            "x": 3.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "engine-unit",
+          "finished": 120,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "steel-plate": 2,
+            "iron-gear-wheel": 3,
+            "pipe": 5
+          },
+          "position": {
+            "y": 33.5,
+            "x": 3.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "engine-unit",
+          "finished": 120,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "steel-plate": 3,
+            "iron-gear-wheel": 3,
+            "pipe": 4
+          },
+          "position": {
+            "y": 43.5,
+            "x": 3.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "engine-unit",
+          "finished": 120,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "steel-plate": 2,
+            "iron-gear-wheel": 3,
+            "pipe": 5
+          },
+          "position": {
+            "y": 53.5,
+            "x": 3.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "engine-unit",
+          "finished": 120,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "steel-plate": 5,
+            "iron-gear-wheel": 3,
+            "pipe": 1
+          },
+          "position": {
+            "y": 63.5,
+            "x": 3.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "engine-unit",
+          "finished": 120,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "steel-plate": 4,
+            "iron-gear-wheel": 5,
+            "pipe": 4
+          },
+          "position": {
+            "y": 73.5,
+            "x": 3.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "chemical-science-pack",
+          "finished": 50,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "sulfur": 5,
+            "advanced-circuit": 9,
+            "engine-unit": 4
+          },
+          "position": {
+            "y": 95.5,
+            "x": 5.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "chemical-science-pack",
+          "finished": 50,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "sulfur": 2,
+            "advanced-circuit": 9,
+            "engine-unit": 6
+          },
+          "position": {
+            "y": 104.5,
+            "x": 5.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "chemical-science-pack",
+          "finished": 50,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "sulfur": 3,
+            "advanced-circuit": 9,
+            "engine-unit": 6
+          },
+          "position": {
+            "y": 113.5,
+            "x": 5.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "chemical-science-pack",
+          "finished": 50,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "sulfur": 2,
+            "advanced-circuit": 6,
+            "engine-unit": 6
+          },
+          "position": {
+            "y": 122.5,
+            "x": 5.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "chemical-science-pack",
+          "finished": 50,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "sulfur": 3,
+            "advanced-circuit": 9,
+            "engine-unit": 6
+          },
+          "position": {
+            "y": 131.5,
+            "x": 5.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "chemical-science-pack",
+          "finished": 50,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "sulfur": 4,
+            "advanced-circuit": 8,
+            "engine-unit": 3
+          },
+          "position": {
+            "y": 140.5,
+            "x": 5.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "advanced-circuit",
+          "finished": 480,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "plastic-bar": 4,
+            "copper-cable": 9,
+            "electronic-circuit": 4
+          },
+          "position": {
+            "y": -70,
+            "x": 6
+          },
+          "productivity": 0.5
+        },
+        {
+          "recipe": "advanced-circuit",
+          "finished": 480,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "plastic-bar": 4,
+            "copper-cable": 7,
+            "electronic-circuit": 4
+          },
+          "position": {
+            "y": -59,
+            "x": 6
+          },
+          "productivity": 0.5
+        },
+        {
+          "recipe": "advanced-circuit",
+          "finished": 480,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "plastic-bar": 6,
+            "copper-cable": 9,
+            "electronic-circuit": 4
+          },
+          "position": {
+            "y": -48,
+            "x": 6
+          },
+          "productivity": 0.5
+        },
+        {
+          "recipe": "engine-unit",
+          "finished": 120,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "steel-plate": 2,
+            "iron-gear-wheel": 5,
+            "pipe": 5
+          },
+          "position": {
+            "y": 3.5,
+            "x": 8.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "engine-unit",
+          "finished": 120,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "steel-plate": 3,
+            "iron-gear-wheel": 3,
+            "pipe": 4
+          },
+          "position": {
+            "y": 13.5,
+            "x": 8.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "engine-unit",
+          "finished": 120,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "steel-plate": 4,
+            "iron-gear-wheel": 4,
+            "pipe": 4
+          },
+          "position": {
+            "y": 23.5,
+            "x": 8.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "engine-unit",
+          "finished": 120,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "steel-plate": 5,
+            "iron-gear-wheel": 5,
+            "pipe": 7
+          },
+          "position": {
+            "y": 33.5,
+            "x": 8.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "engine-unit",
+          "finished": 120,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "steel-plate": 2,
+            "iron-gear-wheel": 4,
+            "pipe": 6
+          },
+          "position": {
+            "y": 43.5,
+            "x": 8.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "engine-unit",
+          "finished": 120,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "steel-plate": 3,
+            "iron-gear-wheel": 5,
+            "pipe": 5
+          },
+          "position": {
+            "y": 53.5,
+            "x": 8.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "chemical-science-pack",
+          "finished": 50,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "sulfur": 4,
+            "advanced-circuit": 7,
+            "engine-unit": 4
+          },
+          "position": {
+            "y": 95.5,
+            "x": 8.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "chemical-science-pack",
+          "finished": 50,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "sulfur": 3,
+            "advanced-circuit": 7,
+            "engine-unit": 6
+          },
+          "position": {
+            "y": 104.5,
+            "x": 8.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "chemical-science-pack",
+          "finished": 50,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "sulfur": 3,
+            "advanced-circuit": 9,
+            "engine-unit": 5
+          },
+          "position": {
+            "y": 113.5,
+            "x": 8.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "chemical-science-pack",
+          "finished": 50,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "sulfur": 1,
+            "advanced-circuit": 7,
+            "engine-unit": 2
+          },
+          "position": {
+            "y": 122.5,
+            "x": 8.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "chemical-science-pack",
+          "finished": 49,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "sulfur": 5,
+            "advanced-circuit": 7,
+            "engine-unit": 4
+          },
+          "position": {
+            "y": 131.5,
+            "x": 8.5
+          },
+          "productivity": 0
+        },
+        {
+          "recipe": "chemical-science-pack",
+          "finished": 49,
+          "powered": true,
+          "status": 1,
+          "stock": {
+            "sulfur": 4,
+            "advanced-circuit": 8,
+            "engine-unit": 4
+          },
+          "position": {
+            "y": 140.5,
+            "x": 8.5
+          },
+          "productivity": 0
+        }
+      ],
+      "ok": true,
+      "timing": {
+        "slices": 3652,
+        "total_ms": 336303.6088,
+        "maximum_ms": 211.4872
+      },
+      "blueprint_sha256": "2d280f5c57c503b258abf42c1e368eb4b16d14eabc562b446d3dfed86cb512c6"
+    }
+  ],
+  "selection_checks": true,
+  "fluid_isolation": {
+    "passed": true,
+    "underground_fallback": true
+  },
+  "wall_seconds": 487.54,
+  "source_save_unchanged": true,
+  "package_sha256": "03dbbd97e034e2145903b70f4ce44ac8ca7e9828fa69b5337c35185ab0e05210",
+  "tested_sha256": {
+    "LICENSE": "60adcaa2419b361733de1a2c397c8176d8891b93e0a6d7043cd2b5014f94be55",
+    "README.md": "b66cbe99c8d236c3515f2328079a146252b60f54c77d327f26ede30f55d8720f",
+    "README_AETHER_RU.md": "f71ca76e5d9a003c4644f39c26f8291097448c09a8511f64f351d0230bf93b9e",
+    "UPSTREAM.json": "0a07a0ddd2f5b9294d7bc9e890f3e317c120bfb1ea6603a3abb502a9c9eadc53",
+    "changelog.txt": "5bad7cb959121fbe3ec1d63ace109e8a774724eb72d9f2931712f3ef63655e39",
+    "control.lua": "20875563357f71c6f4d70c9a441cfe85c6c255c85f2c129e1b40af3428e7a726",
+    "data.lua": "1e536344e83e73257a659b4f48988516279a3b35ce79303f60d7b61631a6f2d2",
+    "info.json": "0e7cffedf336b2dcf39d188fea180c7b3eef2fb5e17ff8cbf6110b9d8cbb167e",
+    "locale/en/info.cfg": "d0abf572479b3a6549ba7a72037139f20cc37f36751ffee30d7b428c40fbbf30",
+    "locale/en/strings.cfg": "89146478b7fac933bf0b6a9256cde3aa6e596ee07e8ff34cb88b3a8bbfb7ca7e",
+    "locale/ru/info.cfg": "d3e994eac0603f432a4660059350a0cd74eb31c3bface668e445de385aa91c24",
+    "locale/ru/strings.cfg": "9b43e8d34716b271d7c65ae39e6a2727b5c1c5f63c2a05c3018f5615b3d3ac1e",
+    "scripts/anatomy.lua": "e7ce98b50e84da819d7d368a1395c9006f98112fad5ec233c782ac2ee9a17c4f",
+    "scripts/compact.lua": "ccdf7d0a3160d23c7865e880003b78844f051ce411337a55f48214654e3194d6",
+    "scripts/gui.lua": "52ca06a1f4ada183eb8e82844e49207e254a36d6af8b1101659e07b83da50da7",
+    "scripts/jobs.lua": "a30e4d8e15593a2b1e6a65df26d2df0238037b7a08efe5ad8857ea48ebc531d4",
+    "scripts/layout.lua": "b0d30d14f8908da50254c08656533047d163db2f8128ca4d5626fba465b0ebc4",
+    "scripts/metrics.lua": "9e74dbfa08d683c497a81eee49bd3c7e1950a429a4090ccbdc08ea8b3210d156",
+    "scripts/miner.lua": "86d571e34814735910b0e7409d317913a175ad1192270acf1e56a00bf9db48c8",
+    "scripts/pipeline.lua": "dd41eee28e27e2f385f71f17274adb26a88171fabffc1ce4958e057b8fd643cf",
+    "scripts/piper.lua": "b74eff3129377664964458acc79a55fe73981c37fc234d2bdcb3cd5587fa9c42",
+    "scripts/protos.lua": "97122ad3e980be5ea72c6e8df1af06db172d80995f1c7dc50522a80bf618c0ac",
+    "scripts/router.lua": "c834e7c74caef6355994f2c7f56bc5d7ca6b0c1f9b9926c400e7d8b56535b4ff",
+    "scripts/solver.lua": "265758fa4eaa7dea71813b63c9d6a84883de2dc7f6a836aae3110a438a5305e5",
+    "scripts/supply.lua": "84584915cf8f15e4684a9dcf4208119080a6181f9d6ff532235498114108a044",
+    "scripts/verify.lua": "daffb659f60f541ef626b8a45b4b1a36b3abb84323d9ee6135d25a336f64d910",
+    "thumbnail.png": "7d9228b151b493e2026c7c5f54bd6bd3b00a78f92356e0407d97116b018bb5a3"
+  },
+  "source_matches_tested_lua": true
+}

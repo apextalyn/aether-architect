@@ -1,0 +1,11 @@
+{
+  "status": "passed",
+  "factorio_api": "2.1.24",
+  "baseline": "0.4.8",
+  "current": "0.4.9",
+  "package_sha256": "e8cdbdb3bb7e6c5abb2521cf6b1cb344d3317310ca69a70af731058724277c90",
+  "baseline_diagnostics": 72,
+  "current_diagnostics": 72,
+  "added": [],
+  "removed": []
+}

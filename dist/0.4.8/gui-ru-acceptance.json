@@ -1,0 +1,726 @@
+{
+  "status": "passed",
+  "engine": "2.1.24",
+  "cases": [
+    {
+      "name": "gui-mining",
+      "gui_delivery": true,
+      "blueprint_export_import": true,
+      "drills": 1,
+      "belts": 13,
+      "label": "Aether Architect: 60/мин [item=iron-ore]",
+      "description": "Aether Architect: подведите ресурсы к отмеченным входам конвейеров и труб, подайте питание и отведите продукцию."
+    },
+    {
+      "name": "gui-chemical-classic",
+      "objects": 1466,
+      "machines": 43,
+      "ports": [
+        {
+          "id": "512:12:4:item:copper-plate",
+          "port": {
+            "type": "item",
+            "name": "copper-plate",
+            "x": 512,
+            "y": 12,
+            "direction": 4,
+            "rate": 1.4814814814814816,
+            "display": {
+              "x": 512,
+              "y": 11
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "512:22:4:item:copper-plate",
+          "port": {
+            "type": "item",
+            "name": "copper-plate",
+            "x": 512,
+            "y": 22,
+            "direction": 4,
+            "rate": 1.4814814814814816,
+            "display": {
+              "x": 512,
+              "y": 21
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "512:2:4:item:copper-plate",
+          "port": {
+            "type": "item",
+            "name": "copper-plate",
+            "x": 512,
+            "y": 2,
+            "direction": 4,
+            "rate": 1.4814814814814816,
+            "display": {
+              "x": 512,
+              "y": 1
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "512:32:4:item:iron-plate",
+          "port": {
+            "type": "item",
+            "name": "iron-plate",
+            "x": 512,
+            "y": 32,
+            "direction": 4,
+            "rate": 2.2222222222222223,
+            "display": {
+              "x": 512,
+              "y": 31
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "512:43:4:item:plastic-bar",
+          "port": {
+            "type": "item",
+            "name": "plastic-bar",
+            "x": 512,
+            "y": 43,
+            "direction": 4,
+            "rate": 3.333333333333334,
+            "display": {
+              "x": 512,
+              "y": 42
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "512:54:4:item:iron-plate",
+          "port": {
+            "type": "item",
+            "name": "iron-plate",
+            "x": 512,
+            "y": 54,
+            "direction": 4,
+            "rate": 3.3333333333333335,
+            "display": {
+              "x": 512,
+              "y": 53
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "512:63:4:item:iron-plate",
+          "port": {
+            "type": "item",
+            "name": "iron-plate",
+            "x": 512,
+            "y": 63,
+            "direction": 4,
+            "rate": 3.3333333333333335,
+            "display": {
+              "x": 512,
+              "y": 62
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "512:72:4:item:steel-plate",
+          "port": {
+            "type": "item",
+            "name": "steel-plate",
+            "x": 512,
+            "y": 72,
+            "direction": 4,
+            "rate": 1.6666666666666667,
+            "display": {
+              "x": 512,
+              "y": 71
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "523:86:8:fluid:petroleum-gas",
+          "port": {
+            "type": "fluid",
+            "name": "petroleum-gas",
+            "x": 523,
+            "y": 86,
+            "direction": 8,
+            "approach": {
+              "x": 523,
+              "y": 85
+            },
+            "display": {
+              "x": 524,
+              "y": 86
+            }
+          },
+          "dx": 1,
+          "dy": 0,
+          "adjacent": true,
+          "entity": "pipe"
+        },
+        {
+          "id": "523:88:12:fluid:water",
+          "port": {
+            "type": "fluid",
+            "name": "water",
+            "x": 523,
+            "y": 88,
+            "direction": 12,
+            "approach": {
+              "x": 524,
+              "y": 88
+            },
+            "display": {
+              "x": 523,
+              "y": 89
+            }
+          },
+          "dx": 0,
+          "dy": 1,
+          "adjacent": true,
+          "entity": "pipe"
+        }
+      ],
+      "fallbacks": 0,
+      "geometry_errors": {},
+      "gui_delivery": true,
+      "label": "Aether Architect: 100/мин [item=chemical-science-pack]",
+      "description": "Aether Architect: подведите ресурсы к отмеченным входам конвейеров и труб, подайте питание и отведите продукцию.",
+      "extensions_verified": true
+    },
+    {
+      "name": "gui-items-compact",
+      "objects": 69,
+      "machines": 4,
+      "ports": [
+        {
+          "id": "512:0:4:item:iron-plate",
+          "port": {
+            "type": "item",
+            "name": "iron-plate",
+            "x": 512,
+            "y": 0,
+            "direction": 4,
+            "rate": 1.5,
+            "display": {
+              "x": 512,
+              "y": -1
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "512:9:4:item:copper-plate",
+          "port": {
+            "type": "item",
+            "name": "copper-plate",
+            "x": 512,
+            "y": 9,
+            "direction": 4,
+            "rate": 0.75,
+            "display": {
+              "x": 512,
+              "y": 8
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        }
+      ],
+      "fallbacks": 0,
+      "geometry_errors": {},
+      "gui_delivery": true,
+      "label": "Aether Architect: 45/мин [item=automation-science-pack] [компактно]",
+      "description": "Aether Architect: подведите ресурсы к отмеченным входам конвейеров и труб, подайте питание и отведите продукцию.",
+      "extensions_verified": true
+    },
+    {
+      "name": "gui-large-classic",
+      "objects": 3344,
+      "machines": 93,
+      "ports": [
+        {
+          "id": "512:104:4:item:iron-plate",
+          "port": {
+            "type": "item",
+            "name": "iron-plate",
+            "x": 512,
+            "y": 104,
+            "direction": 4,
+            "rate": 7.333333333333333,
+            "display": {
+              "x": 512,
+              "y": 103
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "512:113:4:item:iron-plate",
+          "port": {
+            "type": "item",
+            "name": "iron-plate",
+            "x": 512,
+            "y": 113,
+            "direction": 4,
+            "rate": 7.333333333333332,
+            "display": {
+              "x": 512,
+              "y": 112
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "512:124:4:item:steel-plate",
+          "port": {
+            "type": "item",
+            "name": "steel-plate",
+            "x": 512,
+            "y": 124,
+            "direction": 4,
+            "rate": 2.1999999999999997,
+            "display": {
+              "x": 512,
+              "y": 123
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "512:12:4:item:copper-plate",
+          "port": {
+            "type": "item",
+            "name": "copper-plate",
+            "x": 512,
+            "y": 12,
+            "direction": 4,
+            "rate": 1.222222222222222,
+            "display": {
+              "x": 512,
+              "y": 11
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "512:136:4:item:steel-plate",
+          "port": {
+            "type": "item",
+            "name": "steel-plate",
+            "x": 512,
+            "y": 136,
+            "direction": 4,
+            "rate": 1.4666666666666666,
+            "display": {
+              "x": 512,
+              "y": 135
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "512:22:4:item:copper-plate",
+          "port": {
+            "type": "item",
+            "name": "copper-plate",
+            "x": 512,
+            "y": 22,
+            "direction": 4,
+            "rate": 1.222222222222222,
+            "display": {
+              "x": 512,
+              "y": 21
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "512:2:4:item:copper-plate",
+          "port": {
+            "type": "item",
+            "name": "copper-plate",
+            "x": 512,
+            "y": 2,
+            "direction": 4,
+            "rate": 1.222222222222222,
+            "display": {
+              "x": 512,
+              "y": 1
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "512:32:4:item:copper-plate",
+          "port": {
+            "type": "item",
+            "name": "copper-plate",
+            "x": 512,
+            "y": 32,
+            "direction": 4,
+            "rate": 1.222222222222222,
+            "display": {
+              "x": 512,
+              "y": 31
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "512:42:4:item:copper-plate",
+          "port": {
+            "type": "item",
+            "name": "copper-plate",
+            "x": 512,
+            "y": 42,
+            "direction": 4,
+            "rate": 1.222222222222222,
+            "display": {
+              "x": 512,
+              "y": 41
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "512:52:4:item:copper-plate",
+          "port": {
+            "type": "item",
+            "name": "copper-plate",
+            "x": 512,
+            "y": 52,
+            "direction": 4,
+            "rate": 1.222222222222222,
+            "display": {
+              "x": 512,
+              "y": 51
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "512:62:4:item:copper-plate",
+          "port": {
+            "type": "item",
+            "name": "copper-plate",
+            "x": 512,
+            "y": 62,
+            "direction": 4,
+            "rate": 1.222222222222222,
+            "display": {
+              "x": 512,
+              "y": 61
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "512:72:4:item:copper-plate",
+          "port": {
+            "type": "item",
+            "name": "copper-plate",
+            "x": 512,
+            "y": 72,
+            "direction": 4,
+            "rate": 1.222222222222222,
+            "display": {
+              "x": 512,
+              "y": 71
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "512:82:4:item:iron-plate",
+          "port": {
+            "type": "item",
+            "name": "iron-plate",
+            "x": 512,
+            "y": 82,
+            "direction": 4,
+            "rate": 4.888888888888888,
+            "display": {
+              "x": 512,
+              "y": 81
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "512:93:4:item:plastic-bar",
+          "port": {
+            "type": "item",
+            "name": "plastic-bar",
+            "x": 512,
+            "y": 93,
+            "direction": 4,
+            "rate": 7.333333333333333,
+            "display": {
+              "x": 512,
+              "y": 92
+            }
+          },
+          "dx": 0,
+          "dy": -1,
+          "adjacent": true,
+          "entity": "transport-belt"
+        },
+        {
+          "id": "527:150:8:fluid:petroleum-gas",
+          "port": {
+            "type": "fluid",
+            "name": "petroleum-gas",
+            "x": 527,
+            "y": 150,
+            "direction": 8,
+            "approach": {
+              "x": 527,
+              "y": 149
+            },
+            "display": {
+              "x": 528,
+              "y": 150
+            }
+          },
+          "dx": 1,
+          "dy": 0,
+          "adjacent": true,
+          "entity": "pipe"
+        },
+        {
+          "id": "527:152:12:fluid:water",
+          "port": {
+            "type": "fluid",
+            "name": "water",
+            "x": 527,
+            "y": 152,
+            "direction": 12,
+            "approach": {
+              "x": 528,
+              "y": 152
+            },
+            "display": {
+              "x": 527,
+              "y": 153
+            }
+          },
+          "dx": 0,
+          "dy": 1,
+          "adjacent": true,
+          "entity": "pipe"
+        }
+      ],
+      "fallbacks": 0,
+      "geometry_errors": {},
+      "gui_delivery": true,
+      "label": "Aether Architect: 220/мин [item=chemical-science-pack]",
+      "description": "Aether Architect: подведите ресурсы к отмеченным входам конвейеров и труб, подайте питание и отведите продукцию.",
+      "extensions_verified": true
+    }
+  ],
+  "space_age": "2.1.24",
+  "locale": "ru",
+  "wall_seconds": 63.28,
+  "scenario": "base/sandbox",
+  "translations": [
+    "+ Добавить продукт",
+    "/мин",
+    "/с",
+    "1 %",
+    "1 × [entity=assembling-machine-3]  [recipe=iron-gear-wheel]  (0.75 цикл./с)",
+    "1 × [entity=assembling-machine-3]  [recipe=iron-gear-wheel]  (1.667 цикл./с)",
+    "1 × [entity=big-mining-drill]  [item=iron-ore]  (1/с)",
+    "1 × [entity=cryogenic-plant]  [recipe=sulfur]  (0.4167 цикл./с)",
+    "1 × [entity=cryogenic-plant]  [recipe=sulfur]  (0.9167 цикл./с)",
+    "1 × [entity=electromagnetic-plant]  [recipe=electronic-circuit]  (2.222 цикл./с)",
+    "11 × [entity=electromagnetic-plant]  [recipe=advanced-circuit]  (3.667 цикл./с)",
+    "14 × [entity=assembling-machine-3]  [recipe=engine-unit]  (1.667 цикл./с)",
+    "16 × [entity=assembling-machine-3]  [recipe=chemical-science-pack]  (0.8333 цикл./с)",
+    "2 %",
+    "2 × [entity=assembling-machine-3]  [recipe=iron-gear-wheel]  (3.667 цикл./с)",
+    "2 × [entity=assembling-machine-3]  [recipe=pipe]  (3.333 цикл./с)",
+    "2 × [entity=electromagnetic-plant]  [recipe=electronic-circuit]  (4.889 цикл./с)",
+    "3 × [entity=assembling-machine-3]  [recipe=automation-science-pack]  (0.75 цикл./с)",
+    "3 × [entity=assembling-machine-3]  [recipe=pipe]  (7.333 цикл./с)",
+    "3 × [entity=electromagnetic-plant]  [recipe=copper-cable]  (4.444 цикл./с)",
+    "30 × [entity=assembling-machine-3]  [recipe=engine-unit]  (3.667 цикл./с)",
+    "36 × [entity=assembling-machine-3]  [recipe=chemical-science-pack]  (1.833 цикл./с)",
+    "5 %",
+    "5 × [entity=electromagnetic-plant]  [recipe=advanced-circuit]  (1.667 цикл./с)",
+    "5 × [entity=electromagnetic-plant]  [recipe=copper-cable]  (9.778 цикл./с)",
+    "Aether Architect",
+    "Aether Architect: 1 × [entity=big-mining-drill]. Добыча: 3.25/с. Разместите чертёж на месторождении. Выходных конвейеров с восточной стороны: 1.",
+    "Aether Architect: большая схема собрана. Шагов: 763.",
+    "Aether Architect: внешних входов конвейеров: 14. Подведите ресурсы, указанные на дисплеях.",
+    "Aether Architect: внешних входов конвейеров: 2. Подведите ресурсы, указанные на дисплеях.",
+    "Aether Architect: внешних входов конвейеров: 8. Подведите ресурсы, указанные на дисплеях.",
+    "Aether Architect: компактная компоновка — 12×16 клеток (64 % от обычной площади), аккуратность 47/100.",
+    "Aether Architect: подключений для жидкостей: 2. Подведите жидкости к отмеченным трубам.",
+    "Aether Architect: проложено 1 из 1 конвейерных связей.",
+    "Aether Architect: проложено 40 из 40 конвейерных связей.",
+    "Aether Architect: проложено 85 из 85 конвейерных связей.",
+    "Aether Architect: сначала добавьте хотя бы один продукт с производительностью.",
+    "Aether Architect: чертёж готов. Объектов: 1466. Размер: 92×105 клеток.",
+    "Aether Architect: чертёж готов. Объектов: 17. Размер: 14×12 клеток.",
+    "Aether Architect: чертёж готов. Объектов: 3344. Размер: 110×183 клеток.",
+    "Aether Architect: чертёж готов. Объектов: 69. Размер: 15×17 клеток.",
+    "[entity=assembling-machine-1] Сборочный автомат 1",
+    "[entity=assembling-machine-2] Сборочный автомат 2",
+    "[entity=assembling-machine-3] Сборочный автомат 3",
+    "[entity=big-mining-drill] Большой бур",
+    "[entity=bulk-inserter] Массовый манипулятор",
+    "[entity=chemical-plant] Химический завод",
+    "[entity=cryogenic-plant] Криогенный завод",
+    "[entity=electric-mining-drill] Электрический бур",
+    "[entity=electromagnetic-plant] Электромагнитный завод",
+    "[entity=express-transport-belt] Экспресс-конвейер",
+    "[entity=fast-inserter] Быстрый манипулятор",
+    "[entity=fast-transport-belt] Быстрый конвейер",
+    "[entity=inserter] Манипулятор",
+    "[entity=stack-inserter] Пакетный манипулятор",
+    "[entity=transport-belt] Конвейер",
+    "[entity=turbo-transport-belt] Турбо-конвейер",
+    "[item=copper-plate] 0.75/с — нет производителя; в чертёж добавлен внешний вход.",
+    "[item=copper-plate] 4.444/с — нет производителя; в чертёж добавлен внешний вход.",
+    "[item=copper-plate] 9.778/с — нет производителя; в чертёж добавлен внешний вход.",
+    "[item=iron-plate] 1.5/с — нет производителя; в чертёж добавлен внешний вход.",
+    "[item=iron-plate] 19.56/с — нет производителя; в чертёж добавлен внешний вход.",
+    "[item=iron-plate] 8.889/с — нет производителя; в чертёж добавлен внешний вход.",
+    "[item=plastic-bar] 3.333/с — нет производителя; в чертёж добавлен внешний вход.",
+    "[item=plastic-bar] 7.333/с — нет производителя; в чертёж добавлен внешний вход.",
+    "[item=steel-plate] 1.667/с — нет производителя; в чертёж добавлен внешний вход.",
+    "[item=steel-plate] 3.667/с — нет производителя; в чертёж добавлен внешний вход.",
+    "[recipe=advanced-circuit] Продвинутая схема",
+    "[recipe=bioplastic] Биопластик",
+    "[recipe=biosulfur] Биосера",
+    "[recipe=casting-copper-cable] Литьё медных кабелей",
+    "[recipe=casting-copper] Литьё меди",
+    "[recipe=casting-iron-gear-wheel] Литьё железных шестерён",
+    "[recipe=casting-iron] Литьё железа",
+    "[recipe=casting-pipe] Литьё труб",
+    "[recipe=casting-steel] Литьё стали",
+    "[recipe=copper-cable] Медный кабель",
+    "[recipe=copper-plate] Медная плита",
+    "[recipe=iron-gear-wheel] Железная шестерня",
+    "[recipe=iron-plate] Железная плита",
+    "[recipe=pipe] Труба",
+    "[recipe=plastic-bar] Пластмассовый брусок",
+    "[recipe=scrap-recycling] Переработка металлолома",
+    "[recipe=steel-plate] Стальная балка",
+    "[recipe=sulfur] Сера",
+    "Авто",
+    "Выкл.",
+    "Запас",
+    "Ищет компоновку меньшей площади с работающим снабжением и питанием. Перебирает ширину и отступы рядов, размещение маршрутов, подачу по двум полосам конвейера, прямую передачу предметов между машинами и применение массовых манипуляторов. Каждый вариант проверяется. Если улучшить схему не удалось, планировщик выдаёт обычную компоновку. Для нужной пропускной способности могут понадобиться дополнительные машины. Крупные схемы требуют больше времени.",
+    "Компактно и аккуратно",
+    "Компоновка",
+    "Конвейер",
+    "Манипулятор",
+    "Нет рецепта для [fluid=petroleum-gas] 12.5/с",
+    "Нет рецепта для [fluid=petroleum-gas] 27.5/с",
+    "Нет рецепта для [fluid=water] 12.5/с",
+    "Нет рецепта для [fluid=water] 27.5/с",
+    "Оборудование",
+    "Один блок",
+    "Отладка",
+    "Отмена",
+    "Планировщик Aether Architect",
+    "Подведите внешние ресурсы к конвейерам и трубам, отмеченным дисплеями. Подайте питание и отведите продукцию.",
+    "Продукция",
+    "Проектирую компактную компоновку… 0/32",
+    "Рассчитать",
+    "Рассчитать и собрать чертёж, но записать всё (поверхность, настройки, выбранные рецепты, отчёт маршрутизации, строку чертежа) в script-output/aether-architect-debug.txt вместо выдачи чертежа.",
+    "Резерв производства, чтобы конвейеры восстанавливались после сбоев, а выход был действительно насыщенным. «Авто» оставляет одну машину на параллельный конвейер; «Выкл.» считает точно (выход может быть чуть ниже 100 %).",
+    "Ресурс поступит извне через конвейер или трубу. Снимите флажок или выберите рецепт, чтобы производить его в этой схеме.",
+    "Сегментов: 2",
+    "Сегментов: 3",
+    "Сегментов: 4",
+    "Сегментов: 6",
+    "Сегментов: 8",
+    "Сегменты",
+    "Собираю большую схему… шаг 0",
+    "Собрать фабрику из нескольких одинаковых частей вместо одного большого блока. В чертеже будет ОДИН сегмент с его долей производительности — разместите его нужное число раз, чтобы получить полную. Так проще обходить скалы, воду и существующую базу; за округление придётся добавить немного машин, и у каждого сегмента будут свои внешние входы.",
+    "Создавайте чертежи фабрик и добычи по заданной производительности. Выбирайте обычную или компактную компоновку, настраивайте оборудование и рецепты, подключайте ресурсы к отмеченным конвейерам и трубам.",
+    "Создать чертёж",
+    "внешний",
+    "конвейеры"
+  ],
+  "package_sha256": "fb75bdbee00734b1ef7f0ca5d2c3bbee9bf9dfafc4879e6651830d459959de5d"
+}

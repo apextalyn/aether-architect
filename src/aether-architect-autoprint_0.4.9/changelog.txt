@@ -1,0 +1,168 @@
+---------------------------------------------------------------------------------------------------
+Version: 0.4.9
+Date: 2026-11-23
+  Changes:
+    - Use the approved Aether Architect artwork for the thumbnail and both shortcut sizes.
+---------------------------------------------------------------------------------------------------
+Version: 0.4.8
+Date: 2026-11-22
+  Bugfixes:
+    - Localise rate units, production rows, messages, and blueprint labels.
+---------------------------------------------------------------------------------------------------
+Version: 0.4.7
+Date: 2026-11-22
+  Changes:
+    - Use Aether Architect artwork in the mod list and on the planner shortcut.
+    - Update English and Russian planner messages, mod descriptions, and the diagnostic filename.
+---------------------------------------------------------------------------------------------------
+Version: 0.4.6
+Date: 2026-11-22
+  Bugfixes:
+    - Leave room for spur approaches between repeated production rows.
+    - Balance parallel item trunks with the existing per-bin lane planner.
+    - Distinguish geometric routing failures from exhausted search budgets.
+  Changes:
+    - Build larger Classic factories in tick slices and bound large Compact searches.
+---------------------------------------------------------------------------------------------------
+Version: 0.4.5
+Date: 2026-11-22
+  Bugfixes:
+    - Account for placing a full inserter hand onto a moving belt when sizing production.
+    - Deliver mining blueprints without reading factory routing diagnostics.
+---------------------------------------------------------------------------------------------------
+Version: 0.4.4
+Date: 2026-11-19
+  Bugfixes:
+    - Exclude passive lane-packing records from route totals and expose partial-build diagnostics.
+    - Keep display labels out of routing corridors and protect external approaches from new pipes.
+    - Join fluid producer headers in Classic too; roll back incomplete pipe links.
+  Changes:
+    - Prefer fewer external hookups within Compact's verified area band.
+---------------------------------------------------------------------------------------------------
+Version: 0.4.3
+Date: 2026-11-19
+  Bugfixes:
+    - External resource displays now prefer an unambiguous side tile of the actual belt or pipe endpoint, leaving every external continuation free. Where neither side is safe, the blueprint discloses the offset display.
+---------------------------------------------------------------------------------------------------
+Version: 0.4.2
+Date: 2026-11-18
+  Bugfixes:
+    - External displays are now placed after their candidate chunks are generated. Large chemical layouts and other edge-positioned fluid inputs no longer report every valid display cell as unavailable.
+    - Display placement failures return a controlled error, remove any panels already created for that export, clear a non-kept build, and show a localized GUI message instead of an unhandled on_gui_click exception or a partial blueprint.
+  Changes:
+    - The fix is generic for item and fluid inputs, Classic and Compact layouts, and multiple external ports. Solver, routing and Compact search logic are unchanged.
+---------------------------------------------------------------------------------------------------
+Version: 0.4.1
+Date: 2026-11-18
+  Bugfixes:
+    - A failed Compact search no longer falls back to a synchronous classic build of a large plan: plans above 200 machines fall back to the tick-chunked classic job, and plans above the 2000-machine ceiling are refused before anything starts. Large-plan cleanup still removes the failed job's temporary entities.
+    - A staged classic build whose initialization fails is now contained: the job is removed, its temporary objects are cleaned up, and the error is reported instead of retrying every tick.
+    - Invalid or over-limit jobs started through the remote interface return an error and leave no job behind. The 2000-machine limit is checked consistently by the GUI, remote build, remote job_start and mining-field builds.
+  Changes:
+    - Remaining player-facing English messages are translated: the unpiped-fluid warning and the blueprint description follow the player's Russian locale; the English locale stays complete.
+    - The Compact & tidy hint no longer claims that machine counts are always the same as classic; the compact search can add machines for throughput.
+    - The build and dev archive no longer depend on historical evidence. Historical comparison is optional and reports its absence instead of blocking the normal build. Distributed evidence no longer contains absolute user paths.
+---------------------------------------------------------------------------------------------------
+Version: 0.4.0
+Date: 2026-11-18
+  Features:
+    - Russian interface via locale/ru, with the English locale kept complete. Buttons, hints, warnings and generator messages are translated; item, recipe and entity names still come from Factorio's own localization.
+    - External resource displays now sit beside the outer end of their belt or pipe input, clear of the two-cell approach and the line continuation. Several inputs of the same resource each keep their own display.
+    - Large classic layouts are built by a tick-chunked job instead of being refused at 300 machines: progress and Cancel in the planner, no frozen tick, the same staged build pipeline the Compact engine uses. The memory/save-size ceiling is 2000 machines.
+  Changes:
+    - Classic solver, layout, verifier and pipeline are byte-identical to 0.3.0; the router, piper, prototypes, anatomy, metrics and miner are byte-identical to AutoPrint Fixed 0.2.2. Only supply displays, job pacing, GUI threshold/progress and localization changed.
+    - External inputs remain local per-row belts and pipes; no shared bus, no automatic connection to existing factories, no new generator modes.
+  Known limitations:
+    - Production science 45/min classic still settles around 29/min (0.3.0: 29.1; Compact: 43.7). The cause is the classic layout's zero-margin row/trunk split, not the external inputs. A global classic row-planning change was rejected because it made the plan larger and the measured rate worse.
+    - A 500/min processing-unit plan with 259 machines built safely in 13,505 steps (27,010 ticks), but the classic router left 42 of 104 connections unrouted; the blueprint is delivered with an explicit warning and is not a complete factory. A 386-machine variant is accepted by the 2000-machine ceiling and uses the same path, but the full run exceeded the test window, so 386-machine success is not claimed.
+---------------------------------------------------------------------------------------------------
+Version: 0.2.2
+Date: 2026-11-08
+  Features:
+    - Compact & tidy: far tighter layouts through shared belts, direct assembler-to-assembler hand-offs and underground belts; most plans come out about a third smaller than classic.
+    - Compact & tidy: rows can now take four item ingredients and two input fluids.
+    - Compact & tidy: recipes that make an item and a fluid (such as ammoniacal solution separation) now build as item rows with piped fluid.
+    - Item recipes prefer ingredients that can be obtained on the planet being planned.
+    - Optional bus stubs for external inputs, off by default.
+  Changes:
+    - Compact & tidy: when no candidate verifies, the best near-misses get a longer routing pass before the plan falls back to classic.
+    - Compact & tidy: where infinity pipes exist, a surplus co-product fluid overflows instead of stopping the machine.
+  Bugfixes:
+    - Compact & tidy: rows fed spoiling items no longer put spoilage on the product belt.
+    - Compact & tidy: small power gaps left after routing get extra poles.
+    - Compact & tidy: a row that could not join its trunk now widens the side its belt end actually faces.
+---------------------------------------------------------------------------------------------------
+Version: 0.2.1
+Date: 2026-11-06
+  Bugfixes:
+    - Compact & tidy: a layout whose only supply line for a row was shared with another branch through a splitter could be chosen, leaving that row with half the items it needs (battery equipment ran at 75%). The built-in verifier now follows the built belts and splitters and rejects such layouts; a few plans get a slightly larger layout in exchange.
+    - Remote interface: a malformed job_start call from another mod (surface or force not valid) no longer crashes the game on the next tick. It returns an error and starts nothing; a save already holding such a job is cleaned up when the mod updates.
+    - Remote interface: values set through set_di_derate / set_bulk_derate are now stored in the save, so players joining a multiplayer game later stay in sync.
+  Changes:
+    - Classic layout is byte-for-byte unchanged (frozen blueprint hashes across the whole corpus and the 646-plan sweep).
+    - Requires base 2.1 (the mod already targeted Factorio 2.1).
+---------------------------------------------------------------------------------------------------
+Version: 0.2.0
+Date: 2026-11-06
+  Features:
+    - Layout: Compact & tidy (checkbox in the Hardware section). Create blueprint searches widths, margins, row shapes, chest pairs, mirrored row pairs, routing channels, exact power-pole plans and repair passes for the smallest layout that passes the in-mod verifier, and falls back to exactly the classic layout when none beats it. Verified plans are typically 25-40% smaller than classic at identical machine counts; the search runs as a tick-chunked job (progress + Cancel in the GUI, survives save/load, cancels on leave or mod update). Mining fields stay classic.
+  Known limitations:
+    - A few Gleba science-pack plans whose recipe chain feeds on its own spoilage (bioflux-style loops) can run slightly under the requested rate while classic stays at rate; untick the option to get the classic blueprint.
+    - Very large plans (wide mining/belt classes) can take a few slices longer than classic during the search; the tick budget per slice holds at about one classic build.
+  Changes:
+    - Classic layout is byte-for-byte unchanged (frozen blueprint hashes across the whole corpus and the 646-plan sweep).
+---------------------------------------------------------------------------------------------------
+Version: 0.1.6
+Date: 2026-10-28
+  Bugfixes:
+    - Opening the planner before any electric inserter (or belt) is unlocked no longer crashes with "Invalid selected_index - out of bounds" (e.g. AAI Industry starts with burner inserters only). The empty picker is shown disabled and the blueprint falls back to the basic inserter/belt.
+  Changes:
+    - First release of the autoprint-fixed fork, based on AutoPrint 0.1.5 by edm. Cannot be enabled together with the original AutoPrint.
+---------------------------------------------------------------------------------------------------
+Version: 0.1.5
+Date: 2026-10-23
+  Changes:
+    - Updated for Factorio 2.1. Recipes now list several crafting categories (2.1 removed the merged ones like chemistry-or-cryogenics), so machine choice looks across all of them; fuel uses 2.1's fuel_categories.
+  Bugfixes:
+    - With 2.1's multi-category recipes, a faster machine you haven't researched yet (e.g. the electromagnetic plant for circuits) no longer outbids the buildable assembler.
+---------------------------------------------------------------------------------------------------
+Version: 0.1.4
+Date: 2026-10-20
+  Features:
+    - Mining fields: asking for an ore (iron, copper, stone, coal) builds a drill-field blueprint sized to the rate instead of a factory. A square-ish block of electric drills (big mining drills once unlocked) with poles and a collector belt that leaves as one full belt per band; higher rates add bands, one output belt each. Mining productivity research counts. Place it over the ore patch.
+    - Segments: build the factory as N identical tiles instead of one block. The blueprint holds one segment making its share of the rate; place it N times. Much easier to fit around cliffs and existing base.
+    - Debug button: writes the plan (surface, settings, chosen recipes, routing report, blueprint string) to script-output/autoprint-debug.txt for bug reports.
+  Bugfixes:
+    - Burner machines no longer plan to burn biter eggs: fuel is chosen by safety and availability (no hatching, no spoiling, mined fuels like coal first) instead of alphabetically. A steel-furnace iron plate plan used to grow captive spawners, bioflux, fish breeding and ice melting.
+    - Items mined on your surface (coal, stone, ores) are supplied as raw inputs even when a recipe exists, instead of e.g. building coal from coal synthesis. Pick the recipe explicitly to build it anyway.
+    - Recipe chains that need their own product further down (carbon from coal, coal from carbon) no longer make the solve diverge.
+    - A planner window left open in a save is rebuilt after a mod update, so new buttons appear.
+---------------------------------------------------------------------------------------------------
+Version: 0.1.3
+Date: 2026-07-24
+  Changes:
+    - Thumbnail is now a screenshot of the planner GUI.
+---------------------------------------------------------------------------------------------------
+Version: 0.1.2
+Date: 2026-07-24
+  Changes:
+    - Mod portal thumbnail.
+---------------------------------------------------------------------------------------------------
+Version: 0.1.1
+Date: 2026-07-24
+  Changes:
+    - Clearer, plain-language mod description.
+---------------------------------------------------------------------------------------------------
+Version: 0.1.0
+Date: 2026-07-24
+  Features:
+    - Planner GUI on a toolbar shortcut: declare products and rates, pick belt/inserter tiers, override recipes or machines per item, mark items external, control surplus provisioning.
+    - Rate solver: cyclic recipe graphs (asteroid reprocessing), byproduct banking, built-in machine productivity, surface conditions, tech-gated recipes and machines, burner fuel demands.
+    - Blueprint synthesis on a hidden lab surface: the finished factory lands in your cursor as a blueprint; supply chests and pipes mark every raw input to replace with your own logistics.
+    - Layout: deepest-first row blocks with up to two input belts plus a side spur per row, catalyst re-pickup loops, self-priming seeder machines, spoilage buffer chests.
+    - Belt autorouter: A* with undergrounds, splitter branches for multi-consumer flows, merges for multi-row producers, parallel trunks for over-belt flows, lane-aware joins, multi-pass rip-up and reroute.
+    - Fluids: pipe headers feed ingredient fluids, fluid products leave on export mains with per-machine risers or drops, and a dedicated pipe autorouter connects producer mains to consumer supply points (underground-heavy, contact-safe). Unwanted fluid byproducts are voided so machines never jam.
+    - Space platforms: mixed asteroid-chunk sushi loop with a filtered sorter at the factory edge, surface-wide power grid support, gravity-aware machine and recipe filtering.
+    - Gleba: filtered spoilage taps at belt ends drain into exit columns toward one hookup point; items that spoil into hazards leave spoiled-first; nutrient fuel spurs for burner machines.
+    - Power: pole grids along routing channels, post-route pruning of poles that serve nothing.
+    - Editor Extensions (optional): infinity chest/loader/pipe supply and output voiders turn every blueprint into a self-contained sandbox test bench.

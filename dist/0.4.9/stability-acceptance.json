@@ -1,0 +1,144 @@
+{
+  "package": "aether-architect-autoprint_0.4.9.zip",
+  "package_sha256": "e8cdbdb3bb7e6c5abb2521cf6b1cb344d3317310ca69a70af731058724277c90",
+  "factorio": "2.1.24",
+  "mod_version": "0.4.9",
+  "status": "passed",
+  "checks": [
+    {
+      "name": "mod-version",
+      "ok": true
+    },
+    {
+      "name": "limit-sync",
+      "ok": true
+    },
+    {
+      "name": "limit-staged",
+      "ok": true
+    },
+    {
+      "name": "limit-too-big",
+      "ok": true
+    },
+    {
+      "name": "remote-build-limit",
+      "ok": true,
+      "detail": "plan-too-big: 2001 machines (limit 2000)"
+    },
+    {
+      "name": "remote-job-limit",
+      "ok": true,
+      "detail": "plan-too-big: 2001 machines (limit 2000)"
+    },
+    {
+      "name": "limit-no-job",
+      "ok": true
+    },
+    {
+      "name": "blocked-approach",
+      "ok": true
+    },
+    {
+      "name": "multi-header-route",
+      "ok": true
+    },
+    {
+      "name": "multi-header-fluid-transport",
+      "ok": true
+    },
+    {
+      "name": "classic-start",
+      "ok": true
+    },
+    {
+      "name": "classic-finished",
+      "ok": true
+    },
+    {
+      "name": "classic-entities",
+      "ok": true
+    },
+    {
+      "name": "classic-slices",
+      "ok": true
+    },
+    {
+      "name": "classic-clean",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "compact-start",
+      "ok": true
+    },
+    {
+      "name": "cancel-called",
+      "ok": true
+    },
+    {
+      "name": "cancel-callback",
+      "ok": true,
+      "detail": "remote"
+    },
+    {
+      "name": "cancel-no-job",
+      "ok": true
+    },
+    {
+      "name": "cancel-clean",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "init-start",
+      "ok": true
+    },
+    {
+      "name": "init-error",
+      "ok": true,
+      "detail": "__aether-architect-autoprint__/scripts/protos.lua:94: attempt to index local 'proto' (a nil value)"
+    },
+    {
+      "name": "init-no-job",
+      "ok": true
+    },
+    {
+      "name": "init-clean",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "compact-fallback-start",
+      "ok": true
+    },
+    {
+      "name": "compact-fallback",
+      "ok": true
+    },
+    {
+      "name": "compact-fallback-export",
+      "ok": true
+    },
+    {
+      "name": "compact-fallback-clean",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "inserter-output-fast-inserter-transport-belt",
+      "ok": true,
+      "detail": "6.00 items/s planned, 6.00 measured"
+    },
+    {
+      "name": "inserter-output-fast-inserter-fast-transport-belt",
+      "ok": true,
+      "detail": "7.50 items/s planned, 7.50 measured"
+    },
+    {
+      "name": "inserter-output-stack-inserter-transport-belt",
+      "ok": true,
+      "detail": "24.00 items/s planned, 24.00 measured"
+    }
+  ]
+}

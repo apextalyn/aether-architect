@@ -1,0 +1,27 @@
+{
+  "created_with": "0.4.6",
+  "loaded_with": "0.4.7",
+  "source_save_unchanged": true,
+  "engine": "2.1.24",
+  "benchmark_ticks": 120,
+  "package_sha256": "b974cd8617118e570f4a343fa1411ec03dfce3ced2b68637bb7673d775f71176",
+  "visual_checks": {
+    "mod_list": {
+      "version": "0.4.7",
+      "title": "Aether Architect",
+      "thumbnail_visible": true,
+      "english_description_visible": true,
+      "russian_description_visible": true
+    },
+    "en": {
+      "shortcut_visible": true,
+      "planner_opened": true,
+      "branded_validation_message": true
+    },
+    "ru": {
+      "shortcut_visible": true,
+      "planner_opened": true,
+      "branded_validation_message": true
+    }
+  }
+}

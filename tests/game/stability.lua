@@ -1,0 +1,297 @@
+-- Targeted 0.4.3 checks: mod load, shared machine limit, staged classic
+-- build, compact cancellation and staged-build initialization failure.
+-- Runs only in the disposable .runtime/stability-043 profile created by
+-- tools/stability_check.py. It never touches user saves.
+local P = require("__MOD__/scripts/pipeline")
+local Piper = require("__MOD__/scripts/piper")
+local Protos = require("__MOD__/scripts/protos")
+local Router = require("__MOD__/scripts/router")
+local report = { status = "running", checks = {}, stage = "setup" }
+local callbacks, stage = {}, "setup"
+local force, lab, args, small_id, cancel_id, cancel_tick, cancel_out
+local fluid_fixture
+local output_fixtures, output_started = {}, nil
+
+local function write()
+	helpers.write_file("stability.json",
+		helpers.table_to_json(report), false)
+end
+
+local function check(name, ok, detail)
+	report.checks[#report.checks + 1] = { name = name, ok = ok and true or false,
+		detail = detail and tostring(detail) or nil }
+	if not ok then report.status = "failed" end
+end
+
+local function finish()
+	local all = true
+	for _, c in ipairs(report.checks) do all = all and c.ok end
+	report.status = all and "passed" or "failed"
+	report.finished_tick = game.tick
+	stage = "done"
+	write()
+end
+
+remote.add_interface("stability", {
+	done = function(id, out)
+		local f = callbacks[stage]
+		if f then f(id, out) end
+	end,
+})
+
+local function shallow(t)
+	local o = {}
+	for k, v in pairs(t) do o[k] = v end
+	return o
+end
+
+local function clean_area()
+	return #lab.find_entities_filtered{ force = force, area = {
+		left_top = { x = -2048, y = -2048 },
+		right_bottom = { x = 2048, y = 2048 } } }
+end
+
+local function setup()
+	force = game.create_force("stability")
+	force.research_all_technologies()
+	lab = game.create_surface("stability-lab",
+		{ default_enable_all_autoplace_controls = false })
+	local tiles = {}
+	for x = -16, 128 do
+		for y = -16, 128 do
+			tiles[#tiles + 1] = { name = "landfill", position = { x, y } }
+		end
+	end
+	lab.set_tiles(tiles)
+	lab.request_to_generate_chunks({ 0, 0 }, 4)
+	lab.force_generate_chunk_requests()
+	args = {
+		plan_surface = game.surfaces.nauvis,
+		stamp_surface = lab,
+		force = force,
+		origin = { x = 0, y = 0 },
+		keep = false,
+		mode = "classic",
+		targets = { { kind = "item", name = "military-science-pack", rate = 45 } },
+		prefs = { unit = "min", belt = "transport-belt",
+			inserter = "fast-inserter", surplus = "off" },
+	}
+	local result = remote.call("aether-autoprint", "solve", args)
+	if not (type(result) == "table" and result.steps and #result.steps > 0) then
+		error("solve did not return steps")
+	end
+	args.result = result
+	report.factorio = script.active_mods.base
+	report.mod_version = script.active_mods["aether-architect-autoprint"]
+	check("mod-version", remote.call("aether-autoprint", "version") == report.mod_version)
+	check("limit-sync", P.plan_build_kind(80) == "sync")
+	check("limit-staged", P.plan_build_kind(81) == "staged")
+	check("limit-too-big", P.plan_build_kind(2001) == "too-big")
+
+	local fake = { plan_surface = args.plan_surface, stamp_surface = lab,
+		force = force, origin = { x = 0, y = 0 },
+		result = { missing = {}, steps = { { count = 2001 } } } }
+	local built = remote.call("aether-autoprint", "build", fake)
+	check("remote-build-limit", type(built) == "table" and built.error
+		and built.error:find("plan%-too%-big"), built.error)
+	local started = remote.call("aether-autoprint", "job_start", fake)
+	check("remote-job-limit", type(started) == "table" and started.error
+		and started.error:find("plan%-too%-big"), started.error)
+	check("limit-no-job", #remote.call("aether-autoprint", "jobs") == 0)
+
+	local item = "item/iron-plate"
+	local head = { x = 5, y = 5 }
+	local blocked = Router.route{
+		surface = lab, force = force, build = "real",
+		area = { left_top = { x = 0, y = 0 }, right_bottom = { x = 15, y = 15 } },
+		belt_set = Protos.belt_set(Protos.buildable_items(force), "transport-belt"),
+		plan = { flows = { [item] = { sources = { { head = head, cells = { head }, rate = 1 } } } },
+			sinks = { { item = item, cells = { { x = 9, y = 5 } }, rate = 1 } },
+			blocked = { { x = 8, y = 5 }, { x = 9, y = 4 }, { x = 9, y = 6 } } },
+	}
+	check("blocked-approach", blocked.routed == 0 and blocked.expansions == 0
+		and blocked.failed_sinks[1].reason == "blocked-approach")
+
+	local function pipe(x, y)
+		return assert(lab.create_entity{name="pipe", position={x+.5,y+.5}, force=force})
+	end
+	fluid_fixture = { pipe(2,4), pipe(22,4), pipe(3,7) }
+	local params = {surface=lab,force=force,build="real",plan={},
+		area={left_top={x=0,y=0},right_bottom={x=28,y=15}}}
+	params.plan.pipe_sources = {{x=2,y=4,fluid="water"},{x=22,y=4,fluid="water"}}
+	params.plan.pipe_sinks = {{x=3,y=7,fluid="water"}}
+	local routed = Piper.route(params)
+	check("multi-header-route", #routed.unpiped == 0 and routed.failed == 0)
+	stage = "fluid-check"
+end
+
+local function start_classic()
+	local a,b,c = table.unpack(fluid_fixture)
+	check("multi-header-fluid-transport", b.insert_fluid{name="water",amount=100} == 100
+		and a.get_fluid_segment_id(1) == b.get_fluid_segment_id(1)
+		and c.get_fluid_segment_fluid(1) and c.get_fluid_segment_fluid(1).name == "water")
+	for _, e in pairs(lab.find_entities_filtered{force=force}) do e.destroy() end
+
+	stage = "classic"
+	callbacks.classic = function(id, out)
+		check("classic-finished", type(out) == "table" and not out.error
+			and not out.cancelled and type(out.blueprint) == "string"
+			and out.blueprint:sub(1, 1) == "0", out.error or out.cancelled)
+		check("classic-entities", out.entity_count and out.entity_count > 0)
+		check("classic-slices", out.job and out.job.slices and out.job.slices > 0)
+		check("classic-clean", clean_area() == 0, clean_area())
+		stage = "cancel-start"
+	end
+	local job = shallow(args)
+	job.blueprint_out = true
+	job.on_done = { interface = "stability", func = "done" }
+	local id = remote.call("aether-autoprint", "job_start", job)
+	check("classic-start", id and id.id, id and id.error)
+	small_id = id and id.id or nil
+	if not small_id then finish() end
+end
+
+local function start_cancel()
+	stage = "cancel"
+	callbacks.cancel = function(id, out)
+		cancel_out = out
+	end
+	local job = shallow(args)
+	job.mode = "compact"
+	job.blueprint_out = false
+	job.on_done = { interface = "stability", func = "done" }
+	local id = remote.call("aether-autoprint", "job_start", job)
+	check("compact-start", id and id.id, id and id.error)
+	cancel_id = id and id.id or nil
+	cancel_tick = game.tick + 10
+	if not cancel_id then finish() end
+end
+
+local function start_fallback()
+	stage = "fallback"
+	callbacks.fallback = function(_, out)
+		local compact = out.compact
+		check("compact-fallback", compact and compact.winner == "classic"
+			and compact.reason:find("re%-verification forced to fail"), out.error)
+		check("compact-fallback-export", out.blueprint and out.routes
+			and out.routes.total > 0 and out.routes.routed == out.routes.total)
+		check("compact-fallback-clean", clean_area() == 0, clean_area())
+		stage = "belt-output"
+	end
+	local job = shallow(args)
+	job.mode = "compact-p4fail"
+	job.targets = { { kind = "item", name = "advanced-circuit", rate = 60 } }
+	job.prefs = shallow(args.prefs)
+	job.prefs.external = { ["item/iron-plate"] = true, ["item/copper-plate"] = true,
+		["item/plastic-bar"] = true }
+	job.result = nil
+	job.blueprint_out = true
+	job.on_done = { interface = "stability", func = "done" }
+	local started = remote.call("aether-autoprint", "job_start", job)
+	check("compact-fallback-start", started.id, started.error)
+	if not started.id then finish() end
+end
+
+local function check_belt_output()
+	if not output_started then
+		local s = game.create_surface("inserter-output-test")
+		s.generate_with_lab_tiles = true
+		s.request_to_generate_chunks({0, 0}, 1)
+		s.force_generate_chunk_requests()
+		local function place(name, x, y, direction)
+			return assert(s.create_entity{name=name, position={x+.5,y+.5},
+				direction=direction, force=force})
+		end
+		local power = place("electric-energy-interface", -2, 0)
+		power.power_production = 1e8
+		power.electric_buffer_size = 1e8
+		place("substation", -4, 0)
+		local variants = {
+			{"fast-inserter", "transport-belt"}, {"fast-inserter", "fast-transport-belt"},
+			{"stack-inserter", "transport-belt"},
+		}
+		for i, variant in ipairs(variants) do
+			local inserter, belt = table.unpack(variant)
+			local y = i * 3
+			local chest = place("steel-chest", 0, y-1)
+			place(inserter, 0, y, defines.direction.north)
+			place(belt, 0, y+1, defines.direction.east)
+			local receiver = place(belt, 1, y+1, defines.direction.east)
+			output_fixtures[i] = {chest=chest, receiver=receiver, belt=belt, inserter=inserter, count=0}
+		end
+		output_started = game.tick
+	end
+	local elapsed = game.tick - output_started
+	for _, f in ipairs(output_fixtures) do
+		f.chest.insert{name="iron-plate", count=100}
+		local moved = 0
+		for lane=1,2 do
+			moved = moved + f.receiver.get_transport_line(lane).remove_item{name="iron-plate", count=100}
+		end
+		if elapsed>600 then f.count = f.count + moved end
+	end
+	if elapsed==3000 then
+		for _, f in ipairs(output_fixtures) do
+			local belt_ips = prototypes.entity[f.belt].belt_speed * 480
+			local planned = Protos.inserter_belt_output(f.inserter, force, belt_ips)
+			local measured = f.count / 40
+			check("inserter-output-"..f.inserter.."-"..f.belt, math.abs(planned-measured)<0.1,
+				string.format("%.2f items/s planned, %.2f measured", planned, measured))
+		end
+		finish()
+	end
+end
+
+local function run_cancel()
+	local ok = remote.call("aether-autoprint", "job_cancel", cancel_id)
+	check("cancel-called", ok == true)
+	check("cancel-callback", cancel_out and cancel_out.cancelled == "remote",
+		cancel_out and cancel_out.cancelled)
+	check("cancel-no-job", #remote.call("aether-autoprint", "jobs") == 0)
+	check("cancel-clean", clean_area() == 0, clean_area())
+	stage = "init"
+	callbacks.init = function(id, out)
+		check("init-error", type(out) == "table" and out.error,
+			out and (out.error or out.cancelled or "no error"))
+		check("init-no-job", #remote.call("aether-autoprint", "jobs") == 0)
+		check("init-clean", clean_area() == 0, clean_area())
+		stage = "fallback-start"
+	end
+	local job = shallow(args)
+	job.mode = "classic"
+	job.blueprint_out = false
+	job.on_done = { interface = "stability", func = "done" }
+	-- a deliberately invalid plan: build_begin must fail and the job must
+	-- be removed instead of erroring every tick
+	job.result = { missing = {}, steps = { { kind = "factory", count = 1,
+		machine = "no-such-machine", recipe = "no-such-recipe" } } }
+	local id = remote.call("aether-autoprint", "job_start", job)
+	check("init-start", id and id.id, id and id.error)
+	if not (id and id.id) then finish() end
+end
+
+script.on_event(defines.events.on_tick, function()
+	if stage == "done" then return end
+	local ok, err = xpcall(function()
+		if stage == "setup" then
+			write()
+			setup()
+		elseif stage == "fluid-check" then
+			start_classic()
+		elseif stage == "cancel-start" and not cancel_id then
+			start_cancel()
+		elseif stage == "cancel" and game.tick >= cancel_tick then
+			run_cancel()
+		elseif stage == "fallback-start" then
+			start_fallback()
+		elseif stage == "belt-output" then
+			check_belt_output()
+		end
+	end, debug.traceback)
+	if not ok then
+		report.status = "error"
+		report.error = err
+		stage = "done"
+		write()
+	end
+end)
