@@ -779,16 +779,26 @@ function compact.seeds_chunk(args, p1, n)
 		c.inner = it.w
 		if F.margins then c.west, c.east = m.west, m.east end
 		c.key = compact.key(c)
-		local G = p1_covered(args, p1, c)
-		p1.all[#p1.all + 1] = { cand = c, pred = G.pred_area, W = G.W, H = G.H,
-			short = G.cover_short[1] and true or nil,
-			-- S12: the bulk knob changes no geometry (it swaps
-			-- inserter entities inside the same cells), so a bulk
-			-- arm's geometry sig equals its plain twin's; the suffix
-			-- keeps both through the dedup. Plain arms keep the
-			-- accepted sigs byte-for-byte (no suffix at all).
-			sig = it.w .. "|" .. track_sig(G) .. "|" .. chan_sig(G)
-				.. (it.bulk and "|U1" or "") }
+		-- Outside a DI band, bulk substitutes hardware in the same slots.
+		-- Enumeration puts its plain geometry twin immediately before it.
+		if it.bulk and not it.di then
+			local twin = p1.all[#p1.all]
+			c.demote = copy(twin.cand.demote)
+			c.key = compact.key(c)
+			p1.all[#p1.all + 1] = {cand = c, pred = twin.pred, W = twin.W, H = twin.H,
+				short = twin.short, sig = twin.sig .. "|U1"}
+		else
+			local G = p1_covered(args, p1, c)
+			p1.all[#p1.all + 1] = { cand = c, pred = G.pred_area, W = G.W, H = G.H,
+				short = G.cover_short[1] and true or nil,
+				-- S12: the bulk knob changes no geometry (it swaps
+				-- inserter entities inside the same cells), so a bulk
+				-- arm's geometry sig equals its plain twin's; the suffix
+				-- keeps both through the dedup. Plain arms keep the
+				-- accepted sigs byte-for-byte (no suffix at all).
+				sig = it.w .. "|" .. track_sig(G) .. "|" .. chan_sig(G)
+					.. (it.bulk and "|U1" or "") }
+		end
 	end
 	p1.i = last
 	return p1.i >= #p1.items
@@ -1195,10 +1205,38 @@ end
 
 local EV = {}
 
+-- Routing cannot move the stamped machines, inserters or required ports.
+-- Their occupied tiles bound the footprint of this candidate from below.
+local function stamp_area_floor(ev)
+	local x0, y0, x1, y1 = math.huge, math.huge, -math.huge, -math.huge
+	for _, e in ipairs(ev.created) do
+		if e.valid and (e.type == "assembling-machine" or e.type == "furnace" or e.type == "inserter") then
+			local b = e.bounding_box
+			x0, y0 = math.min(x0, b.left_top.x), math.min(y0, b.left_top.y)
+			x1, y1 = math.max(x1, b.right_bottom.x), math.max(y1, b.right_bottom.y)
+		end
+	end
+	for _, p in ipairs(ev.bs.plan.supply_ports or {}) do
+		x0, y0 = math.min(x0, p.x), math.min(y0, p.y)
+		x1, y1 = math.max(x1, p.x + 1), math.max(y1, p.y + 1)
+	end
+	if x1 < x0 then return 0 end
+	return (math.ceil(x1 - 0.01) - math.floor(x0 + 0.01))
+		* (math.ceil(y1 - 0.01) - math.floor(y0 + 0.01))
+end
+
 function EV.build(job, args, P, ev, budget)
 	local ea = eval_args(args, ev)
 	if not ev.bs then ev.bs = P.build_begin(ea, ev.bc) end
 	local built = P.build_step(ea, ev.bs, budget)
+	if job.area_limit and ev.bs.stage == "route" and not ev.bs.rs then
+		local bound = stamp_area_floor(ev)
+		if bound > job.area_limit then
+			ev.rec.area_floor, ev.rec.W, ev.rec.H = bound, ev.bs.width, ev.bs.height
+			ev.stage = "remove"
+			return
+		end
+	end
 	if built then
 		ev.built = built
 		ev.bs = nil
@@ -1226,7 +1264,8 @@ function EV.check_f(job, args, P, ev)
 end
 
 function EV.check_b(job, args, P, ev)
-	ev.v = verify.check_b(check_args(args, ev.built, ev.created, job.st.u), ev.vs)
+	ev.v = verify.check_b(check_args(args, ev.built, ev.created, job.st.u), ev.vs, job.sliced)
+	if not ev.v then return end
 	ev.vs = nil
 	ev.stage = "metrics"
 end
@@ -1971,7 +2010,7 @@ local function digest(rec)
 		lane_worst = rec.lane_worst, expansions = rec.expansions,
 		failures = rec.verify and rec.verify.failures or nil,
 		unmerged = rec.unmerged,
-		error = rec.error, bug = rec.bug, forced = rec.forced,
+		area_floor = rec.area_floor, error = rec.error, bug = rec.bug, forced = rec.forced,
 		forced_win = rec.forced_win, seed = rec.seed, round = rec.round,
 		pred = rec.pred, safe = rec.safe,
 		budget_exhausted = rec.budget_exhausted,
@@ -2153,9 +2192,9 @@ end
 -- build of the same plan, DESIGN.md 8). A step runs ONE STAGE: of an
 -- evaluation (ev_step: the build's stages, verify's three parts, metrics,
 -- the removal), of P0's recipe scan (STATIC_CHUNK recipes), of P1
--- (P1_CHUNK widths), or of the final build. A route stage spends at most
--- job.budget.exp A* expansions and goes on in the next step
--- (scripts/router.lua's resumable passes), a pipe stage at most
+-- (P1_CHUNK widths), or of the final build. The belt router budgets search
+-- and placement work separately from the candidate's expansion limit.
+-- A pipe stage spends at most
 -- job.budget.pops search steps (piper.lua's resumable route), a prune
 -- stage job.budget.prune work units (layout.prune_step); the classic
 -- reference's work sizes all three. A job started by scripts/jobs.lua is SLICED
@@ -2170,7 +2209,7 @@ end
 -- "P2" one seed or repaired candidate (an evaluation); "P4" selection and
 -- the final build; "identity" and "mine" are single-step jobs; "done".
 
-compact.P1_CHUNK = 8 -- widths P1 enumerates per step
+compact.P1_CHUNK = 2 -- widths P1 enumerates per step
 -- The work one slice of a sliced job may do. The yardstick is the classic
 -- reference's whole build (the gate's 1 x), in A* expansions of the
 -- engine's router: its expansions, its heuristic's distance computations
@@ -2178,11 +2217,10 @@ compact.P1_CHUNK = 8 -- widths P1 enumerates per step
 -- SLICE_ENTITY per entity it created, SLICE_POP per pipe search step
 -- (frontier pop) and its pole prune's work (layout.prune_step's units).
 -- Measured on the corpus and the sweep: an entity costs about 3
--- expansions, a pop ~100. A route slice may spend 1/SLICE_SHARE of that in
--- expansions, a pipe slice in pops, a prune slice in prune units, and at
+-- expansions, a pipe pop ~100. A pipe or prune slice takes a share, and at
 -- least the MIN. Before the reference is known (its own build) the
--- budgets come from its build so far and double every slice: route and
--- prune slices start at the share of its stamp's entities, pipe slices at
+-- budgets come from its build so far and grow every slice: prune
+-- slices start at the share of its stamp's entities, pipe slices at
 -- the share of everything it did before (its routing, piping and pruning
 -- ARE the classic build's; doubling keeps the largest slice near half of
 -- any of them and the slices few)
@@ -2193,7 +2231,7 @@ compact.SLICE_SHARE = 4
 compact.SLICE_EXP_MIN = 50
 compact.SLICE_POPS_MIN = 10
 compact.STATIC_CHUNK = 250 -- recipes per slice (P0.static)
-local LARGE_SLICE_EXP = 8000
+local PRUNE_SLICE_WORK = 2400
 
 -- evaluation records keep what the repair ladder reads only until the
 -- ladder has read it: the selection, P4 and the report need none of these
@@ -2297,11 +2335,13 @@ function compact.job_label(job)
 	if ev then
 		local s = ev.stage
 		if s == "build" then s = ev.bs and ev.bs.stage or "gen" end
+		if s == "check_b" then s = s .. "-" .. (ev.vs.b_step or "scan") end
 		return job.phase .. "." .. s
 	end
 	if p4 then
 		local s = p4.step
 		if (s == "build" or s == "classic") and p4.bs then s = s .. "-" .. p4.bs.stage end
+		if s == "check_b" then s = s .. "-" .. (p4.vs.b_step or "scan") end
 		return "P4." .. s
 	end
 	if job.phase == "P0" and not job.static then return "P0.static" end
@@ -2363,7 +2403,7 @@ local function exp_cap(job, l2, di, bulk, rescue)
 	return math.min(job.max_exp - job.st.exp, job.per_eval)
 end
 
--- a slice's budget for the route and pipe stages (sliced jobs only; nil:
+-- a slice's budget for the pipe and prune stages (sliced jobs only; nil:
 -- no limit). Before the classic reference is known (its own build, `bs`
 -- in progress, `created` its entities so far): see SLICE_SHARE
 local function slice_budget(job, created, bs)
@@ -2373,14 +2413,11 @@ local function slice_budget(job, created, bs)
 	local w = (bs and bs.routes and bs.routes.expansions or 0)
 		+ math.ceil((bs and bs.route_hwork or 0) / compact.SLICE_H) + n
 	local base = math.max(compact.SLICE_EXP_MIN, math.ceil(n / compact.SLICE_SHARE))
-	local exp = base * 2 ^ math.min(30, bs and bs.route_calls or 0)
-	if job.large then exp = math.min(exp, LARGE_SLICE_EXP) end
 	return {
-		exp = exp,
 		pops = math.max(compact.SLICE_POPS_MIN,
 			math.ceil(w / (compact.SLICE_SHARE * compact.SLICE_POP)))
 			* 2 ^ math.min(30, bs and bs.pipe_calls or 0),
-		prune = base * 2 ^ math.min(30, bs and bs.prune_calls or 0) }
+		prune = math.min(PRUNE_SLICE_WORK, base * 2 ^ math.min(30, bs and bs.prune_calls or 0)) }
 end
 
 -- the args every engine step builds with: the job's static context
@@ -2529,14 +2566,12 @@ function PHASE.P0(job, args, P)
 		+ compact.SLICE_POP * (ref.pipe_pops or 0)
 	W0 = W0 + (ref.prune_work or 0)
 	job.budget = {
-		exp = math.max(compact.SLICE_EXP_MIN, math.ceil(W0 / compact.SLICE_SHARE)),
 		pops = math.max(compact.SLICE_POPS_MIN,
 			math.ceil(W0 / (compact.SLICE_SHARE * compact.SLICE_POP))),
-		prune = math.max(compact.SLICE_EXP_MIN, math.ceil(W0 / compact.SLICE_SHARE)) }
-	if job.large then job.budget.exp = math.min(job.budget.exp, LARGE_SLICE_EXP) end
+		prune = math.min(PRUNE_SLICE_WORK, math.max(compact.SLICE_EXP_MIN, math.ceil(W0 / compact.SLICE_SHARE))) }
 	if args.profile then
-		log("AP-TIMING-BUDGET " .. args.profile .. " exp=" .. job.budget.exp
-			.. " pops=" .. job.budget.pops .. " hwork=" .. tostring(ref.route_hwork))
+		log("AP-TIMING-BUDGET " .. args.profile .. " pops=" .. job.budget.pops
+			.. " prune=" .. job.budget.prune .. " hwork=" .. tostring(ref.route_hwork))
 	end
 	-- S9: the anatprobe IS the engine search (its solve merely priced
 	-- through the twin) — it reports mode "engine" so its record is
@@ -2741,6 +2776,15 @@ local function enter_rescue(job, args)
 end
 
 local function p1_done(job, seeds, facts, m, pred_ref, n_all)
+	if job.large and job.resolve then
+		-- The structural families already have independent budgets. Visit
+		-- the smallest forecast first to establish a physical area limit.
+		table.sort(seeds, function(a, b)
+			if (a.short or false) ~= (b.short or false) then return not a.short end
+			if a.pred ~= b.pred then return a.pred < b.pred end
+			return a.cand.key < b.cand.key
+		end)
+	end
 	local report = job.report
 	report.seeds = {}
 	for _, s in ipairs(seeds) do
@@ -2980,7 +3024,7 @@ function PHASE.P2(job, args, P)
 			-- are never repaired: the seed is abandoned. Its candidate
 			-- may be the very thing that raised (a Lua error inside
 			-- layout.geometry), so nothing below may touch it again
-			if rec.bug or rec.error then break end
+			if rec.bug or rec.error or rec.area_floor then break end
 			-- a round that left every failure exactly as it was did
 			-- not touch the cause: abandon the seed (budget)
 			local sig = rec.verify and table.concat(rec.verify.failures, ";")
@@ -3022,6 +3066,12 @@ function PHASE.P2(job, args, P)
 		return
 	end
 	-- the seed is done: a verified layout tightens the skip rule
+	if job.large and job.resolve and rec.ok and rec.A and
+		(not c.bulk or rec.bulk_fused) and (not c.di or rec.di_fused) then
+		-- A plain layout within the lane2 margin can displace a packed winner.
+		local limit = rec.A * (1 + compact.EPSILON) / (c.lane2 and (1 - compact.L2_MARGIN) or 1)
+		job.area_limit = math.min(job.area_limit or limit, limit)
+	end
 	if rec.ok and rec.A then
 		local okg, G = pcall(layout.geometry, args.result.steps,
 			P.compact_ctx(a, c))
@@ -3314,7 +3364,8 @@ end
 
 function P4.check_b(job, args, P, p4)
 	p4.v = verify.check_b(check_args(args, p4.built, p4.created,
-		job.u or compact.LANE_U), p4.vs)
+		job.u or compact.LANE_U), p4.vs, job.sliced)
+	if not p4.v then return end
 	p4.vs = nil
 	p4.step = "metrics"
 end

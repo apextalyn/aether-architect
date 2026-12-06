@@ -148,25 +148,13 @@ local function build_recipe_index(force, surface)
 	return by_product
 end
 
--- Expected items per craft for one product entry (probability, ranges,
--- extra_count_fraction for asteroid chunks).
-local function expected_amount(product)
-	local amount = product.amount or ((product.amount_min + product.amount_max) / 2)
-	amount = amount * protos.product_probability(product)
-	if product.extra_count_fraction then
-		amount = amount + product.extra_count_fraction
-	end
-	return amount
-end
-
 -- Expected output of `k` per craft of `proto`, net of any catalyst
--- ingredient. `prod` (built-in machine productivity) scales PRODUCTS only,
--- never ingredients — cultivation nets 4×1.5−1 = 5 bacteria in a biochamber.
+-- ingredient. Productivity changes the product yield, never the inputs.
 local function net_output_per_craft(proto, k, prod)
 	local out = 0
-	for _, product in pairs(proto.products) do
+	for i, product in ipairs(proto.products) do
 		if key(product.type, product.name) == k then
-			out = out + expected_amount(product) * (1 + (prod or 0))
+			out = out + protos.product_amount(proto, i, product, prod)
 		end
 	end
 	for _, ing in pairs(proto.ingredients) do
@@ -323,6 +311,42 @@ end
 -- returns: { steps = { {recipe, machine, count, crafts_per_sec} } (demand order),
 --            raw = { [key] = rate }, missing = { [key] = rate },
 --            surplus = { [key] = rate }, unconverged = bool }
+-- A missing ingredient can be imported, but a missing target needs an explanation.
+function solver.target_surface_blocker(force, surface, target)
+	local k = key(target.type, target.name)
+	local machines = prototypes.get_entity_filtered{ { filter = "crafting-machine" } }
+	local blocker
+	for name, recipe in pairs(force.recipes) do
+		if recipe.enabled and not recipe.hidden
+			and net_output_per_craft(recipe.prototype, k) > EPS then
+			local proto = recipe.prototype
+			local ok, condition, value = conditions_ok(proto.surface_conditions, surface)
+			local machine
+			if ok then
+				for _, m in pairs(machines) do
+					if not m.hidden then
+						for _, category in ipairs(protos.recipe_categories(proto)) do
+							if m.crafting_categories[category] then
+								local legal, c, v = conditions_ok(m.surface_conditions, surface)
+								if legal then return nil end
+								if not machine or m.name < machine then
+									machine, condition, value = m.name, c, v
+								end
+								break
+							end
+						end
+					end
+				end
+			end
+			if condition and (not blocker or name < blocker.recipe) then
+				blocker = { recipe = name, machine = machine, property = condition.property,
+					value = value, min = condition.min, max = condition.max }
+			end
+		end
+	end
+	return blocker
+end
+
 function solver.solve(params)
 	local surface, force = params.surface, params.force
 	local machines = build_machine_index(surface, force)
@@ -428,6 +452,7 @@ function solver.solve(params)
 	end
 
 	local pending = {} -- key -> rate still to be produced
+	local requested = {}
 	local surplus = {} -- key -> byproduct rate banked and reusable
 	local raw = {} -- key -> rate charged to provided inputs
 	local missing = {} -- key -> rate with no recipe and no input
@@ -442,6 +467,7 @@ function solver.solve(params)
 	for _, t in pairs(params.targets) do
 		local k = key(t.type, t.name)
 		pending[k] = (pending[k] or 0) + t.rate
+		requested[k] = pending[k]
 	end
 
 	-- Effective crafts/sec one machine can sustain: raw crafting speed, capped
@@ -453,6 +479,15 @@ function solver.solve(params)
 	local ips = params.inserter_ips
 	local output_ips = params.output_ips or ips
 	local long_ips = params.long_ips or ips
+	-- Internal merges budget both lanes but don't balance the flow at pickup.
+	-- Size a belted slot for one reliably supplied lane.
+	local function belt_input(through, slot, name)
+		local k = key("item", name)
+		if slot <= 2 and params.belt_ips and not (missing[k] or raw[k] or external[k] or provided[k]) then
+			return math.min(through, params.belt_ips / 2)
+		end
+		return through
+	end
 	-- buffer (spoil staging) inserters are priced below their theoretical
 	-- swing rate — see the spoil-step emission for why. The EXTRACT side
 	-- (chest->belt) is priced lower still: a hand grabs from the chest
@@ -481,8 +516,8 @@ function solver.solve(params)
 	-- classic is frozen). There is no compact preview solve (S9 F6).
 	local anat_ctx = params.anatomy and anatomy.context{
 		inserter_ips = ips, output_ips = output_ips, long_ips = params.long_ips,
-		missing = missing, fuel_of = fuel_of,
-		lane2 = params.lane2 or nil } or nil
+		missing = missing, fuel_of = fuel_of, belt_input = belt_input,
+		lane2 = params.lane2 or nil, force = force } or nil
 
 	-- items some buildable burner crafting machine eats: demands for these
 	-- prefer electric-craftable recipes (see choose_recipe). Precomputed so
@@ -558,13 +593,9 @@ function solver.solve(params)
 		for i, ing in ipairs(items) do
 			if i > 3 then break end
 			local through = (i == 2) and long_ips or ips
-			cap = math.min(cap, through / ing.amount)
+			cap = math.min(cap, belt_input(through, i, ing.name) / ing.amount)
 		end
-		local out_items = 0
-		for _, p in pairs(proto.products) do
-			if p.type == "item" then out_items = out_items + expected_amount(p) end
-		end
-		out_items = out_items * (1 + protos.prod_bonus(proto, machine))
+		local out_items = protos.item_output(proto, protos.prod_bonus(proto, machine, force))
 		if out_items > 0 then cap = math.min(cap, output_ips / out_items) end
 		return cap
 	end
@@ -606,7 +637,7 @@ function solver.solve(params)
 					and 1 or 0
 				local bur = m.burner_prototype and 1 or 0
 				local eff = effective_crafts(proto, m)
-				local prod = protos.prod_bonus(proto, m)
+				local prod = protos.prod_bonus(proto, m, force)
 				local mw, mh = protos.footprint(m)
 				local tiles = mw * mh
 				local crafts = eff * (1 + prod)
@@ -815,16 +846,21 @@ function solver.solve(params)
 	-- so a chain built on shipped items (dissolving imported holmium ore)
 	-- IS the intended supply, and producer-less item ingredients are
 	-- routable belt externals anyway (user report: electrolyte's
-	-- holmium-solution input was never produced). Targets skip (2)/(3):
-	-- the player asked for the fluid itself.
+	-- holmium-solution input was never produced). Explicit recipe choices
+	-- also skip (3): their item ingredients can enter through supply belts.
+	-- Targets skip (2)/(3): the player asked for the fluid itself.
 	local space = false
 	pcall(function() space = surface.get_property("gravity") == 0 end)
 	local target_fluids = {}
 	for _, t in pairs(params.targets) do
 		if t.type == "fluid" then target_fluids[key(t.type, t.name)] = true end
 	end
-	local function fluid_expandable(k)
-		local proto = override_recipe(k)
+	local function fluid_expandable(k, explicit)
+		local selected = explicit or override_recipe(k)
+		if not selected and not target_fluids[k] and natives and natives[k] then
+			return false
+		end
+		local proto = selected
 			or choose_recipe(by_product[k], k, machines, fuel_items[k], self_ok)
 		if not proto then return false end
 		for _, ing in pairs(proto.ingredients) do
@@ -838,11 +874,12 @@ function solver.solve(params)
 			if p.type == "fluid" then nf = nf + 1 end
 		end
 		if nf > 1 then return false end
-		if not space then
+		if not space and not selected then
 			for _, ing in pairs(proto.ingredients) do
 				if (ing.type or "item") == "item" then
 					local ik = key("item", ing.name)
-					if not provided[ik] and not override_recipe(ik)
+					if not provided[ik] and not external[ik] and not (natives and natives[ik])
+						and not override_recipe(ik)
 						and not choose_recipe(by_product[ik], ik, machines,
 							fuel_items[ik], self_ok) then
 						return false
@@ -931,6 +968,7 @@ function solver.solve(params)
 				-- fluids without a routable on-surface producer chain become
 				-- external inputs (infinity pipes at the consumers); see
 				-- fluid_expandable for the guards
+				demanded[k] = true
 				missing[k] = (missing[k] or 0) + rate
 			else
 				demanded[k] = true
@@ -947,7 +985,7 @@ function solver.solve(params)
 					-- built-in machine productivity scales products (the
 					-- validity checks above stay at prod 0, conservative)
 					local machine = machine_for(proto)
-					local prod = protos.prod_bonus(proto, machine)
+					local prod = protos.prod_bonus(proto, machine, force)
 					local crafts = rate / net_output_per_craft(proto, k, prod)
 					local step = steps[proto.name]
 					if not step then
@@ -985,11 +1023,11 @@ function solver.solve(params)
 						ex[proto.name] = (ex[proto.name] or 0)
 							+ crafts * step.fuel.per_craft
 					end
-					for _, product in pairs(proto.products) do
+					for i, product in ipairs(proto.products) do
 						local pk = key(product.type, product.name)
 						if pk ~= k then
 							surplus[pk] = (surplus[pk] or 0)
-								+ crafts * expected_amount(product) * (1 + prod)
+								+ crafts * protos.product_amount(proto, i, product, prod)
 						end
 					end
 				else
@@ -1248,13 +1286,13 @@ function solver.solve(params)
 					want = (step.crafts - have) * mode
 				else
 					local out_items = 0
-					for _, p in pairs(step.proto.products) do
+					local prod = step.kind ~= "spoil"
+						and protos.prod_bonus(step.proto, machine_for(step.proto), force) or 0
+					for i, p in ipairs(step.proto.products) do
 						if p.type == "item" then
-							out_items = out_items + expected_amount(p)
+							out_items = out_items + protos.product_amount(step.proto, i, p, prod)
 						end
 					end
-					out_items = out_items
-						* (1 + protos.prod_bonus(step.proto, machine_for(step.proto)))
 					local flow = step.crafts * out_items
 					if out_items > 0 and flow > params.belt_ips * 1.02 then
 						local trunks = math.ceil(flow / (params.belt_ips * 1.02))
@@ -1300,6 +1338,8 @@ function solver.solve(params)
 
 	local result = {
 		steps = {},
+		requested = requested,
+		rate_headroom = mode,
 		raw = raw,
 		missing = missing,
 		surplus = surplus,
@@ -1309,6 +1349,14 @@ function solver.solve(params)
 		-- below, after the emit loop (the last effective_crafts calls
 		-- live THERE, at the step-emission count math)
 	}
+	for _, name in ipairs{"constant-combinator", "decider-combinator"} do
+		local entity = prototypes.entity[name]
+		if not entity or not protos.is_buildable(entity, buildable)
+			or not conditions_ok(entity.surface_conditions, surface) then
+			result.rate_control_unavailable = true
+			break
+		end
+	end
 	for _, ms in ipairs(mine_steps) do result.steps[#result.steps + 1] = ms end
 
 	-- All valid recipe choices per demanded item, for the GUI's dropdowns.
@@ -1319,7 +1367,8 @@ function solver.solve(params)
 	for k in pairs(demanded) do
 		local list = {}
 		for _, proto in ipairs(by_product[k] or {}) do
-			if recipe_machine(machines, proto) and net_output_per_craft(proto, k) > EPS then
+			if recipe_machine(machines, proto) and net_output_per_craft(proto, k) > EPS
+				and (k:sub(1, 6) ~= "fluid/" or fluid_expandable(k, proto)) then
 				list[#list + 1] = proto.name
 			end
 		end
@@ -1417,13 +1466,48 @@ function solver.solve(params)
 			local machine = machine_for(step.proto)
 			local crafts_per_machine = effective_crafts(step.proto, machine)
 			local crafts = step.crafts
+			local count = math.max(1, math.ceil(crafts / crafts_per_machine - 1e-6))
+			local exported, perishable, target_crafts = false, false, math.huge
+			local productivity = protos.prod_bonus(step.proto, machine, force)
+			for i, product in ipairs(step.proto.products) do
+				local request = requested[key(product.type, product.name)]
+				if request then
+					exported = true
+					local yield = protos.product_amount(step.proto, i, product, productivity)
+					if yield > 0 then target_crafts = math.min(target_crafts, request / yield) end
+				end
+				local item = product.type == "item" and prototypes.item[product.name]
+				if item and item.get_spoil_ticks() > 0 then perishable = true end
+			end
+			-- Save a building only when it saves at least a tenth of the row
+			-- and the smaller plan still covers 95% without shared demand.
+			local all_external = not step.fuel
+			for _, ingredient in ipairs(step.proto.ingredients) do
+				if not missing[key(ingredient.type, ingredient.name)] then all_external = false break end
+			end
+			if all_external and not step.seeder and exported and (not mode or mode == 0) and count >= 2 and count <= 10
+				and (count - 1) * crafts_per_machine >= crafts * 0.95
+				and not edges[step.item] and #step.proto.products == 1 then
+				count = count - 1
+				crafts = count * crafts_per_machine
+				for _, ingredient in ipairs(step.proto.ingredients) do
+					local k = key(ingredient.type, ingredient.name)
+					missing[k] = missing[k] - (step.crafts - crafts) * ingredient.amount
+					edges[k][step.proto.name] = edges[k][step.proto.name] - (step.crafts - crafts) * ingredient.amount
+				end
+			end
 
 			table.insert(result.steps, {
 				recipe = step.proto.name,
 				machine = machine.name,
 				count = step.seeder and (step.machines_n or 1)
-					or math.max(1, math.ceil(crafts / crafts_per_machine - 1e-6)),
+					or count,
 				crafts_per_sec = crafts,
+				productivity = productivity,
+				crafting_capacity = machine_speed(machine) / step.proto.energy,
+				rate_target = exported or nil,
+				rate_target_crafts = exported and math.min(crafts, target_crafts) or nil,
+				rate_perishable = perishable and not step.loop_seeded and not step.stack_target or nil,
 				-- 0.2.2: one machine's full-speed crafts/s (compact credits
 				-- unlimited-fed rows at capacity, layout.lua cap_rate)
 				crafts_per_machine = crafts_per_machine,

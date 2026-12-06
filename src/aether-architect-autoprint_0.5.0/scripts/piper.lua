@@ -81,6 +81,7 @@ local function scan(params)
 		occ = {}, -- cell -> true (any entity tile)
 		pipe = {}, -- cell -> { kind = "pipe"|"inf"|"ug", dir = 1..4|nil }
 		conn = {}, -- cell -> true (machine fluidbox connection tile)
+		fluid_approach = {}, -- cells for future external supply pipes
 	}
 	w.ugspan = {} -- cell -> "h"|"v": buried span of an existing ug pair
 	local GAME2D = {}
@@ -112,11 +113,18 @@ local function scan(params)
 			end
 		end
 	end
+	for _, cell in ipairs(params.plan.heat_reserved or {}) do
+		w.occ[key(cell.x, cell.y)] = true
+	end
 	-- Player-side approaches are obstacles for pipes too, not just belts.
 	for _, port in ipairs(params.plan.supply_ports or {}) do
 		for d = 1, 4 do
 			if DEF_DIR[d] == port.direction then
-				for i = 1, 2 do w.occ[key(port.x - i * DX[d], port.y - i * DY[d])] = true end
+				for i = 1, 2 do
+					local k = key(port.x - i * DX[d], port.y - i * DY[d])
+					w.occ[k] = true
+					if port.type == "fluid" then w.fluid_approach[k] = true end
+				end
 			end
 		end
 	end
@@ -211,6 +219,8 @@ local function plain_ok(w, friendly, x, y)
 	if not inb(w, x, y) or w.occ[k] or w.conn[k] then return false end
 	for s = 1, 4 do
 		local nk = key(x + DX[s], y + DY[s])
+		-- A future supply pipe would side-connect here after export.
+		if w.fluid_approach[nk] then return false end
 		local q = w.pipe[nk]
 		if q and not friendly[nk] and offers(q, OPP[s]) then return false end
 	end
@@ -219,10 +229,11 @@ end
 
 -- is (x,y) 4-adjacent to the network through a surface connection?
 local function joins_net(w, net, x, y)
+	local p = w.pipe[key(x, y)]
 	for s = 1, 4 do
 		local nk = key(x + DX[s], y + DY[s])
 		local q = w.pipe[nk]
-		if q and net[nk] and offers(q, OPP[s]) then return true end
+		if q and net[nk] and offers(q, OPP[s]) and (not p or offers(p, s)) then return true end
 	end
 	return false
 end
@@ -309,9 +320,26 @@ local function search(w, net, friendly, sink, bud, hold)
 		-- chain walks the stored predecessors
 		hold.ss = nil
 	end
+	-- Occupancy and friendly contacts are fixed until this search returns.
+	local legal = hold and hold.ss_legal or {}
+	local keys = hold and hold.ss_keys or {}
+	local stride = w.x1 - w.x0
+	local function tile_key(x, y)
+		local id = (y - w.y0) * stride + x - w.x0
+		if not keys[id] then keys[id] = key(x, y) end
+		return keys[id]
+	end
+	local function landing(x, y)
+		if not inb(w, x, y) then return false end
+		local id = (y - w.y0) * stride + x - w.x0
+		if legal[id] == nil then legal[id] = plain_ok(w, friendly, x, y) end
+		return legal[id]
+	end
+	if hold then hold.ss_legal, hold.ss_keys = nil, nil end
 	while true do
 		if bud then
 			if bud.left <= 0 then
+				hold.ss_legal, hold.ss_keys = legal, keys
 				hold.ss = { dist = dist, prev = prev, open = open, seq = seq }
 				return SUSPEND
 			end
@@ -337,10 +365,13 @@ local function search(w, net, friendly, sink, bud, hold)
 			best = cur
 			break
 		end
+		-- Joining sources may start at an underground mouth, which has only one open side.
+		local pipe = w.pipe[cur.k]
+		local dir = pipe and pipe.kind == "ug" and pipe.dir or nil
 		-- surface steps
-		for s = 1, 4 do
+		for s = dir or 1, dir or 4 do
 			local nx, ny = cur.x + DX[s], cur.y + DY[s]
-			if plain_ok(w, friendly, nx, ny) then
+			if landing(nx, ny) then
 				local nk = key(nx, ny)
 				local nd = cur.d + step_cost
 					+ ((turn_cost and cur.dir ~= 0 and cur.dir ~= s)
@@ -361,36 +392,32 @@ local function search(w, net, friendly, sink, bud, hold)
 			end
 		end
 		-- underground hops: entrance at +1, exit at +L-1, landing at +L
-		for s = 1, 4 do
+		for s = dir or 1, dir or 4 do
 			local ex, ey = cur.x + DX[s], cur.y + DY[s]
 			-- entrance/exit pieces: free cells off connection tiles and
 			-- outside same-axis buried spans (pair stealing); immune to
 			-- side contact (they only connect on their facing)
 			local function ug_ok(x, y)
-				local k = key(x, y)
-				return inb(w, x, y) and not w.occ[k] and not w.conn[k]
-					and w.ugspan[k] ~= axis_of[s]
+				if not inb(w, x, y) then return false end
+				local k = tile_key(x, y)
+				return not w.occ[k] and not w.conn[k] and w.ugspan[k] ~= axis_of[s]
 			end
 			if ug_ok(ex, ey) then
+				local buried = false
 				for L = hop_min, UG_SPAN + 2 do
 					local lx, ly = cur.x + DX[s] * L, cur.y + DY[s] * L
+					if not inb(w, lx, ly) then break end
 					local xx, xy = lx - DX[s], ly - DY[s]
 					-- the buried span must hold no same-axis pipe-to-ground;
 					-- tidy also asks whether it buries ANYTHING (hop_free)
-					local clear, buried = true, false
-					for i = 2, L - 2 do
-						local sk = key(cur.x + DX[s] * i,
-							cur.y + DY[s] * i)
-						if w.occ[sk] then buried = true end
+					-- Extending L adds exactly one tile to the buried interval.
+					if L >= 4 then
+						local sk = tile_key(lx - 2 * DX[s], ly - 2 * DY[s])
+						buried = buried or w.occ[sk]
 						local q = w.pipe[sk]
-						if q and q.kind == "ug"
-							and (q.dir == s or q.dir == OPP[s]) then
-							clear = false
-							break
-						end
+						if q and q.kind == "ug" and (q.dir == s or q.dir == OPP[s]) then break end
 					end
-					if not clear then break end -- longer spans stay dirty
-					if ug_ok(xx, xy) and plain_ok(w, friendly, lx, ly) then
+					if ug_ok(xx, xy) and landing(lx, ly) then
 						local nk = key(lx, ly)
 						local nd = cur.d + hop_cost + L * hop_l
 							+ ((turn_cost and cur.dir ~= 0 and cur.dir ~= s)

@@ -38,6 +38,7 @@
 -- continues unchanged. Absent (the GUI path) it is a no-op.
 
 local supply = require("scripts.supply")
+local heat = require("scripts.heat")
 local solver = require("scripts.solver")
 local layout = require("scripts.layout")
 local router = require("scripts.router")
@@ -45,6 +46,7 @@ local piper = require("scripts.piper")
 local miner = require("scripts.miner")
 local protos = require("scripts.protos")
 local compact = require("scripts.compact")
+local rate = require("scripts.rate")
 
 local pipeline = {}
 
@@ -136,6 +138,29 @@ function pipeline.target_keys(targets)
 	return keys
 end
 
+local function mixed_fluid_exports(targets, steps)
+	local requested, exports = {}, {}
+	for _, target in ipairs(targets or {}) do
+		if target.kind == "fluid" and target.name then requested[target.name] = true end
+	end
+	if not next(requested) then return exports end
+	for _, step in ipairs(steps) do
+		local recipe = step.recipe and prototypes.recipe[step.recipe]
+		local has_item = false
+		for _, product in ipairs(recipe and recipe.products or {}) do
+			if product.type == "item" then has_item = true break end
+		end
+		if recipe and has_item then
+			for _, product in ipairs(recipe.products) do
+				if product.type == "fluid" and requested[product.name] then
+					exports[product.name] = true
+				end
+			end
+		end
+	end
+	return exports
+end
+
 function pipeline.solve(args)
 	local prefs = args.prefs or {}
 	local targets = {}
@@ -211,6 +236,15 @@ function pipeline.solve(args)
 		-- craft - overrides and every other caller untouched)
 		machine_policy = prefs.machine_policy or nil,
 	}
+	for _, target in ipairs(targets) do
+		if result.missing[solver.key(target.type, target.name)] then
+			local detail = solver.target_surface_blocker(args.force, args.plan_surface, target)
+			if detail then
+				return nil, "target-surface-conditions", detail
+			end
+			return nil, "target-unavailable", { type = target.type, name = target.name }
+		end
+	end
 	-- captured at solve time with the rest of the surface context: real
 	-- space platforms power everything through the foundation (global
 	-- electric network), so the layout must plant NO poles for them —
@@ -310,7 +344,7 @@ end
 pipeline.clear_area = clear_area
 
 local function finish(built, args, surface, force, area)
-	if built.plan then
+	if built.plan and not built.mine then
 		local plan, routes, pipes = built.plan, built.routes, built.pipes
 		plan.routing_issues = {
 			belts = #(routes.unrouted or {}), fluids = #(pipes.unpiped or {}),
@@ -327,10 +361,14 @@ local function finish(built, args, surface, force, area)
 			end
 		end
 	end
+	local function clean()
+		clear_area(surface, args.clear_area or area)
+		if args.clear_area and built.plan and built.plan.heat then clear_area(surface, area) end
+	end
 	if args.blueprint and built.plan then
 		local w, h, err = supply.blueprint(args.blueprint, surface, force, area, built.plan, args.keep)
 		if not w then
-			if not args.keep then clear_area(surface, args.clear_area or area) end
+			if not args.keep then clean() end
 			error(err or "external display placement failed", 0)
 		end
 		if w and h then built.w, built.h = w, h end
@@ -338,7 +376,7 @@ local function finish(built, args, surface, force, area)
 		args.blueprint.create_blueprint{surface = surface, force = force, area = area}
 	end
 	if not args.keep then
-		clear_area(surface, args.clear_area or area)
+		clean()
 	end
 	if built.failures then
 		local kept = {}
@@ -383,6 +421,10 @@ local function build_mine(args, step, mode)
 	local built = { mine = true, step = step, area = area, w = width,
 		h = height, field = field, belt_set = belt_set, pole = pole,
 		gp = args.result.global_power, mode = mode, failures = failures }
+	if heat.required(args.plan_surface) then
+		built.plan = {}
+		heat.build(scratch, args.plan_surface, area, force, built.plan, args.created)
+	end
 	return finish(built, args, scratch, force, area)
 end
 
@@ -462,7 +504,7 @@ function pipeline.compact_ctx(args, cand)
 			protos.buildable_items(force), force),
 		-- the router's target item keys (B1: a multi-row target's stub
 		-- needs rows below its last sub-row)
-		targets = pipeline.target_keys(args.targets) }
+		targets = pipeline.target_keys(args.targets), heating = heat.required(args.plan_surface) }
 end
 
 -- The force-derived context every build of one plan computes the same way
@@ -577,12 +619,16 @@ function pipeline.build_begin(args, cand)
 	local geo_ctx = { belt_ips = belt_set.items_per_sec,
 		externals = externals, loader = has_loader, pipe = has_pipe,
 		global_power = result.global_power, mode = mode,
+		targets = pipeline.target_keys(args.targets),
+		edges = result.edges, heating = heat.required(args.plan_surface),
 		classic_extra = pipeline.MAX_PLAN_MACHINES - pipeline.plan_machines(result) }
+	local exports = mixed_fluid_exports(args.targets, result.steps)
 	local geometry
 	if cand then
 		-- the compact ctx (DESIGN.md 3.2): one ctx for measure,
 		-- suggest_width and stamp, plus the solver's inserter prices
 		geo_ctx = pipeline.compact_ctx(args, cand)
+		if next(exports) then geo_ctx.edges, geo_ctx.fluid_exports = result.edges, exports end
 		geometry = layout.geometry(result.steps, geo_ctx)
 		-- measure and suggest_width read the same pure geometry: computed
 		-- once (layout.geometry_of)
@@ -596,8 +642,19 @@ function pipeline.build_begin(args, cand)
 		left_top = { x = ox, y = oy },
 		right_bottom = { x = ox + width, y = oy + height },
 	}
+	local stamp_area = area
+	local export_names = {}
+	for name in pairs(exports) do export_names[#export_names + 1] = name end
+	if #export_names > 0 then
+		table.sort(export_names)
+		width = math.max(width, 2 * #export_names - 1)
+		height = height + 2
+		stamp_area = { left_top = {x = ox, y = oy + 2}, right_bottom = {x = area.right_bottom.x, y = oy + height} }
+		area.right_bottom = {x = ox + width, y = oy + height}
+	end
 	return { stage = "gen", mode = mode, cand = cand, geo_ctx = geo_ctx,
 		geometry = geometry, width = width, height = height, area = area,
+		stamp_area = stamp_area, exports = exports, export_names = export_names,
 		belt_set = belt_set, externals = externals,
 		pole = st and st.pole or protos.pole_name(buildable),
 		has_pipe = has_pipe,
@@ -616,7 +673,9 @@ local function build_surface(args, bs)
 end
 
 local function route_params(args, bs, surf)
+	if bs.cand and args.static and not args.static.route_cache then args.static.route_cache = {} end
 	return {
+		cache = args.static and args.static.route_cache,
 		surface = surf, force = args.force, area = bs.area,
 		plan = bs.plan, inputs = {}, belt_set = bs.belt_set,
 		targets = pipeline.target_keys(args.targets),
@@ -640,10 +699,6 @@ function STAGE.gen(args, bs)
 	local scratch = args.stamp_surface
 	local area, width, height = bs.area, bs.width, bs.height
 	local ox, oy = area.left_top.x, area.left_top.y
-	-- surface-locked recipes (Gleba's pressure-2000 bacteria chain) can
-	-- only be assigned on a surface meeting their conditions: the lab must
-	-- impersonate the surface the plan was solved for
-	protos.copy_surface_properties(args.plan_surface, scratch)
 	scratch.request_to_generate_chunks(
 		{ ox + width / 2, oy + height / 2 },
 		math.ceil(math.max(width, height) / 64) + 1)
@@ -655,11 +710,13 @@ function STAGE.stamp(args, bs)
 	local scratch = args.stamp_surface
 	local result = args.result
 	local area, cand, geo_ctx = bs.area, bs.cand, bs.geo_ctx
+	-- Another queued job may have used the shared lab after chunk generation.
+	protos.copy_surface_properties(args.plan_surface, scratch)
 	clear_area(scratch, args.clear_area or area)
 
 	local surf = build_surface(args, bs)
 	local plan = layout.stamp{
-		surface = surf, force = args.force, area = area,
+		surface = surf, force = args.force, area = bs.stamp_area or area,
 		steps = result.steps, belt_set = bs.belt_set,
 		pole = bs.pole,
 		global_power = result.global_power,
@@ -671,31 +728,46 @@ function STAGE.stamp(args, bs)
 		pipe = bs.has_pipe and "pipe" or nil,
 		build = "real",
 		mode = bs.mode,
-		cand = cand, ctx = cand and geo_ctx or nil, geometry = bs.geometry,
+		cand = cand, ctx = geo_ctx, geometry = bs.geometry,
 		classic_extra = geo_ctx.classic_extra,
+		fluid_exports = bs.exports,
 	}
+	if bs.export_names and #bs.export_names > 0 then
+		plan.fluid_exports = {}
+		local y = math.floor(area.left_top.y)
+		for i, fluid in ipairs(bs.export_names) do
+			local x = math.floor(area.left_top.x) + 2 * (i - 1)
+			assert(surf.create_entity{name = "pipe", position = {x + 0.5, y + 0.5}, force = args.force},
+				"Cannot place fluid export for " .. fluid)
+			local port = { fluid = fluid, x = x, y = y }
+			plan.fluid_exports[#plan.fluid_exports + 1] = port
+			plan.pipe_sinks[#plan.pipe_sinks + 1] = port
+			plan.blocked[#plan.blocked + 1] = { x = x, y = y }
+			plan.placed = plan.placed + 1
+		end
+	end
 	bs.plan = plan
 	supply.decorate(args, bs, surf)
+	if heat.required(args.plan_surface) then heat.reserve(surf, area, args.force, plan) end
 	stage_done(args, "stamp", { area = area, plan = scalars(plan) })
 	bs.stage = "route"
 end
 
--- every pass at once without a budget; with one, at most budget.exp A*
--- expansions and at most one pass (the next call goes on)
+-- Route work and world changes are budgeted separately from search limits.
 function STAGE.route(args, bs, budget)
 	local params = route_params(args, bs, build_surface(args, bs))
-	local exp = budget and budget.exp
-	bs.route_calls = (bs.route_calls or 0) + 1
+	local work = budget and router.SLICE_WORK
 	bs.rs = bs.rs or router.route_begin(params)
 	repeat
-		if not router.route_pass(params, bs.rs, exp) then return end
-	until bs.rs.done or exp
+		if not router.route_pass(params, bs.rs, work) then return end
+	until bs.rs.done or work
 	if bs.rs.done then bs.stage = "emit" end
 end
 
-function STAGE.emit(args, bs)
+function STAGE.emit(args, bs, budget)
 	local params = route_params(args, bs, build_surface(args, bs))
-	local routes = router.route_finish(params, bs.rs)
+	local routes = router.route_finish(params, bs.rs, budget and router.SLICE_EMIT)
+	if not routes then return end
 	bs.route_hwork = bs.rs.hwork
 	bs.rs = nil
 	bs.routes = routes
@@ -731,9 +803,8 @@ function STAGE.pipe(args, bs, budget)
 end
 
 function STAGE.prune(args, bs, budget)
-	local scratch = args.stamp_surface
 	local result = args.result
-	local area, cand, geo_ctx = bs.area, bs.cand, bs.geo_ctx
+	local area, cand = bs.area, bs.cand
 	-- stamp places poles generously; now that every belt is down, take
 	-- back every pole that powers nothing and isn't a needed relay — dead
 	-- pole columns down the routing margin otherwise ship in the blueprint
@@ -754,12 +825,12 @@ function STAGE.prune(args, bs, budget)
 			bs.prune_work = math.ceil(bs.prs.checks * n * n / 50)
 			bs.prs = nil
 			bs.pruned = true
-			-- round 12: a consumer no stamped pole reached gets its own
-			if cand and bs.pole and not result.global_power then
-				bs.poles_filled = layout.fill_power(build_surface(args, bs), area,
-					bs.pole, args.force)
-			end
-			if exact and budget then return end
+			if budget then return end
+		end
+		if cand and bs.pole and not result.global_power and bs.poles_filled == nil then
+			bs.poles_filled = layout.fill_power(build_surface(args, bs), area,
+				bs.pole, args.force)
+			if budget then return end
 		end
 		if exact then
 			if not bs.rps then
@@ -778,6 +849,24 @@ function STAGE.prune(args, bs, budget)
 			bs.redundant = { pruned = rs.pruned, wires = rs.wires_added }
 		end
 	end
+	bs.stage = "rate"
+end
+
+function STAGE.rate(args, bs)
+	rate.apply(args, args.stamp_surface, bs.area, bs.plan, bs.belt_set)
+	bs.stage = "heat"
+end
+
+function STAGE.heat(args, bs)
+	if heat.required(args.plan_surface) then
+		heat.build(args.stamp_surface, args.plan_surface, bs.area, args.force, bs.plan, args.created)
+	end
+	bs.stage = "finish"
+end
+
+function STAGE.finish(args, bs)
+	local result = args.result
+	local area, cand, geo_ctx = bs.area, bs.cand, bs.geo_ctx
 	stage_done(args, "prune", { area = area })
 
 	local built = { area = area, w = bs.width, h = bs.height, plan = bs.plan,
@@ -800,11 +889,11 @@ function STAGE.prune(args, bs, budget)
 		built.redundant = bs.redundant
 	end
 	bs.stage = "done"
-	return finish(built, args, scratch, args.force, area)
+	return finish(built, args, args.stamp_surface, args.force, area)
 end
 
 -- the build's next stage; the built table once the last one ran.
--- budget: { exp, pops, prune } for this call's route, pipe or prune stage
+-- budget: { pops, prune } for this call's pipe or prune stage
 -- (nil: all)
 function pipeline.build_step(args, bs, budget)
 	local f = STAGE[bs.stage]
@@ -829,6 +918,7 @@ function pipeline.summary(built)
 	if built.mine then
 		out.mine = true
 		out.field = built.field
+		out.plan = built.plan
 		return out
 	end
 	local plan = built.plan
@@ -836,12 +926,18 @@ function pipeline.summary(built)
 	for k, v in pairs(plan) do
 		if type(v) ~= "table" then p[k] = v end
 	end
+	p.heat = plan.heat
 	p.supply_ports = plan.supply_ports
 	p.routing_issues = plan.routing_issues
+	p.target_rates = plan.target_rates
+	p.waste_ports = plan.waste_ports
+	p.item_exports = plan.item_exports
 	p.flows = plan.flows
 	p.sinks = plan.sinks
+	p.drain_exit = plan.drain_exit
 	p.pipe_sources = plan.pipe_sources
 	p.pipe_sinks = plan.pipe_sinks
+	p.fluid_exports = plan.fluid_exports
 	p.blocked = plan.blocked
 	-- compact stamps record every priced inserter (V13's slot audit); the
 	-- harness runs verify on this digest (classic plans have no slots)

@@ -1,9 +1,101 @@
 # Сборка и проверки
 
 
-## 0.4.9
+## Локальный выпуск 0.5.0
 
-Из корня проекта или распакованного dev-ZIP запустите команды с Python 3.11+.
+```powershell
+python tools/build_050.py
+python -m unittest discover -s tests
+```
+
+Сборка создаёт установочный ZIP и архив разработки в `dist/`. Проверяются
+лицензия, графика, локализация, структура пакета и эталон 0.5.0. Проверка
+исторического ZIP 0.4.9 использует его SHA-256 и сравнивает файлы вне
+области выпуска. Хеши пакетов записываются в `dist/0.5.0/manifest.json`.
+Свежие протоколы испытаний входят в отдельный архив приёмки.
+
+`--working` собирает пакет для разработки в `.runtime/working/`.
+При намеренном изменении состава выпуска эталон обновляется командой
+`python tools/build_050.py --refresh-reference`.
+
+Для замеров используйте отдельную копию `src/`, `tests/`, `tools/` и `dist/`.
+Стенды запускаются в изолированных профилях и записывают туда игровые
+сохранения. Итоговые отчёты остаются в `dist/0.5.0/` этой копии.
+Флаг `--package` читает `dist/aether-architect-autoprint_0.5.0.zip`.
+Чтобы прогнать рабочий ZIP с этим флагом, скопируйте его из
+`.runtime/working/` в `dist/` **тестовой копии**.
+
+```powershell
+# Установочный ZIP 0.5.0 из dist/
+python tools/supply_check.py --package --case battery-chain --measure-minutes 16
+# Рабочие исходники из src/
+python tools/supply_check.py --case accumulator250 --case battery250 --case battery-chain --measure-minutes 16 --accuracy --require-target
+python tools/supply_check.py --case shared-battery --measure-minutes 16 --accuracy --require-target
+python tools/supply_check.py --case chemical100 --case chemical-capacity --mode classic --staged-classic --measure-minutes 16 --accuracy --require-target
+python tools/supply_check.py --case chemical100 --case chemical-capacity --mode compact --measure-minutes 16 --accuracy --require-target
+python tools/supply_check.py --planet gleba --case agricultural --measure-minutes 20 --accuracy --require-target
+python tools/supply_check.py --planet vulcanus --case molten-copper-export --case molten-iron-export-reuse --measure-minutes 16 --accuracy --require-target
+python tools/supply_regression_043.py
+python tools/stability_check.py
+```
+
+Для `battery-chain` после 20 минут прогрева проверяются выпуск в каждом
+из пяти окон замера и изоляция внутренних жидкостей после достройки входов.
+Отчёт содержит выпуск по рецептам, число циклов и состояние жидкостных сегментов.
+
+`--accuracy` проверяет средний выпуск в диапазоне ±5% и сохраняет пять окон
+замера, расход внешнего сырья, подключения и время сборки. Для выпуска
+партиями нижняя граница контрольного окна допускает сдвиг одной партии
+через границу окна. Для среднего по всему замеру действует заданный допуск.
+На отдельные выходы, отмеченные «Spoilage or surplus output», стенд
+подключает отвод побочных продуктов и учитывает их в протоколе.
+Проверьте поле `engine` в отчёте при сравнении результатов разных версий.
+
+### Планеты Space Age
+
+```powershell
+foreach ($planet in 'nauvis', 'vulcanus', 'fulgora', 'gleba', 'aquilo') {
+    $minutes = if ($planet -eq 'vulcanus') { 60 } else { 20 }
+    python tools/supply_check.py --planet $planet --measure-minutes $minutes --accuracy --require-target
+}
+```
+
+Для каждой команды создаётся новый профиль `.runtime/aa-planet-*`.
+Для предрелизной приёмки используйте Factorio 2.1.25 с Space Age. Укажите
+`--factorio` с каталогом нужного движка, если он установлен вне Steam.
+Стенд решает задачи Classic и Compact на поверхности
+самой планеты, проверяет её свойства и размещает импортированный чертёж
+обычным режимом строительства. Выпуск измеряется на выходных лентах в пяти
+окнах после 20 игровых минут прогрева. `supply-acceptance.json` и строки
+чертежей остаются в изолированном профиле.
+Часовой замер Vulcanus позволяет проверить малый сопутствующий выпуск
+каменного кирпича. Отдельно этот случай запускается параметром
+`--case casting-lava-reuse`.
+
+Стенд подаёт сырьё только через штатные точки подключения, дозирует свежие
+питательные вещества на Gleba, обеспечивает питание и отводит отходы с
+выходной ленты. Тестовая фракция заключает перемирие с местными врагами,
+чтобы атаки не прерывали замер. Для Fulgora стенд ставит
+молниеприёмники. На Aquilo топливные башни стоят за пределами чертежа
+и греют фабрику через отмеченные входы. Стенд проверяет отсутствие
+замёрзших объектов после прогрева, пять окон выпуска и температуры, а
+также отклонение сети с удалённым входом. Потребление тепла вычисляется
+по сожжённому топливу за вычетом изменения теплового запаса сети.
+
+```powershell
+python tools/supply_check.py --planet aquilo --measure-minutes 16 --accuracy --require-target
+```
+
+В Aquilo входят полная литиевая цепочка, отдельная выплавка лития и
+многомашинное производство ледяных платформ. На входе тепла указаны
+минимальные мощность и температура на самой трубе чертежа. Для длинной
+внешней подводки учитывайте её собственный перепад температуры.
+
+
+## Принятый выпуск 0.4.9
+
+Для воспроизведения принятого выпуска используйте исходный снимок 0.4.9 с его инструментами
+или распакованный dev-ZIP выпуска. Требуется Python 3.11+.
 
 ```powershell
 python tools/build_049.py

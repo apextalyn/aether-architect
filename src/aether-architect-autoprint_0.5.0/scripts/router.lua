@@ -147,96 +147,50 @@ local function hless(a, b, tie)
 end
 
 local function hpush(h, node, tie)
-	h[#h + 1] = node
-	local i = #h
+	local i = #h + 1
 	while i > 1 do
 		local p = floor(i / 2)
-		if not hless(h[i], h[p], tie) then break end
-		h[p], h[i] = h[i], h[p]
+		if not hless(node, h[p], tie) then break end
+		h[i] = h[p]
 		i = p
 	end
+	h[i] = node
 end
 
 local function hpop(h, tie)
-	local top = h[1]
 	local n = #h
-	h[1] = h[n]
+	local top, last = h[1], h[n]
 	h[n] = nil
-	n = n - 1
+	if n == 1 then return top end
 	local i = 1
-	while true do
-		local l, r, m = 2 * i, 2 * i + 1, i
-		if l <= n and hless(h[l], h[m], tie) then m = l end
-		if r <= n and hless(h[r], h[m], tie) then m = r end
-		if m == i then break end
-		h[i], h[m] = h[m], h[i]
-		i = m
+	while 2 * i < n do
+		local child = 2 * i
+		if child + 1 < n and hless(h[child + 1], h[child], tie) then child = child + 1 end
+		if not hless(h[child], last, tie) then break end
+		h[i] = h[child]
+		i = child
 	end
+	h[i] = last
 	return top
 end
 
 ------------------------------------------------------------ resumable A*
 
--- The compact job (scripts/compact.lua, DESIGN.md 3.7) routes in slices:
--- route_pass(params, rs, budget) stops a pass once `budget` A* expansions
--- are spent and goes on in the next slice. Everything between slices is
--- plain data in rs (the job keeps it in storage): the searches of this
--- pass that already finished (their pieces, their seed's index and their
--- expansions, by call number) and the one search in flight (its best, rec
--- and open tables). The next slice runs the pass again from its start:
--- prepare() reads the same world, every finished search returns its stored
--- result instead of searching, and the search in flight goes on from its
--- checkpoint. The pass is deterministic, so it makes exactly the calls,
--- pieces and expansions it makes in one go: a resumed route equals the
--- uninterrupted one (and a save/load in between changes nothing, nor does
--- a client joining mid-job: all of it is in the save). Without a budget
--- (classic builds, run_sync) none of this runs.
-local SUSPEND = setmetatable({}, { __tostring = function()
-	return "router: the slice's A* budget is spent"
-end })
-router.SUSPEND = SUSPEND
+-- A route keeps its grid, current sink/merge and open A* search across ticks.
+-- A suspension unwinds only Lua locals. All continuation state is plain data.
+local SUSPEND = {}
+router.SLICE_WORK = 1500
+router.SLICE_EMIT = 120
 
--- a finished search's result as plain data: pieces copied, the splitter
--- piece that came from a seed keeps that seed's index instead of its net
--- cell (the replayed pass builds new seed and cell tables)
-local function rz_store(rz, call_i, expansions, seeds, pieces, seed, reason)
-	if not pieces then
-		rz.cache[call_i] = { exp = expansions, none = true, reason = reason }
-		return
+-- A work unit is roughly one heap pop. Charge bulk Lua work before entering a
+-- scan, and charge uncached heuristic distances separately from expansions.
+local function checkpoint(g, cost)
+	local work = g.work
+	if not work then return end
+	if work.left <= 0 or (work.left < cost and work.left < work.limit) then
+		error(SUSPEND, 0)
 	end
-	local seed_i
-	for i, s in ipairs(seeds) do
-		if s == seed then
-			seed_i = i
-			break
-		end
-	end
-	local out = {}
-	for j, p in ipairs(pieces) do
-		local q = {}
-		for k, v in pairs(p) do q[k] = v end
-		if q.cell ~= nil then
-			q.cell = nil
-			q.from_seed = true
-		end
-		out[j] = q
-	end
-	rz.cache[call_i] = { exp = expansions, pieces = out, seed_i = seed_i }
-end
-
-local function rz_materialize(c, seeds)
-	local seed = c.seed_i and seeds[c.seed_i]
-	local out = {}
-	for j, q in ipairs(c.pieces) do
-		local p = {}
-		for k, v in pairs(q) do p[k] = v end
-		if p.from_seed then
-			p.from_seed = nil
-			p.cell = seed and seed.cell
-		end
-		out[j] = p
-	end
-	return out, seed
+	work.left = work.left - cost
 end
 
 -------------------------------------------------------------------------- A*
@@ -251,26 +205,16 @@ end
 -- balancing the lanes.
 -- Returns pieces (in placement order), seed used — or nil.
 local function astar(g, item, seeds, sinkset, sink_list, max_span, banned, opts)
-	-- resumable pass (g.rz, see above): a search this pass already finished
-	-- in an earlier slice returns its stored result
-	local rz = g.rz
-	local call_i
-	if rz then
-		call_i = rz.calls + 1
-		rz.calls = call_i
-		local c = rz.cache[call_i]
-		if c then
-			g.exp = (g.exp or 0) + c.exp
-			if c.none then return nil, nil, c.reason or "no-path" end
-			return rz_materialize(c, seeds)
-		end
-	end
+	local work = g.work
+	local search = work and work.search
 	local banned_ug = (banned and banned.ug) or {}
 	local banned_cell = (banned and banned.cell) or {}
 	local backfeed_only = opts and opts.backfeed_only
 	local join = opts and opts.join
 	local W = g.W
-	local best, rec, open = {}, {}, {}
+	local best = search and search.best or {}
+	local rec = search and search.rec or {}
+	local open = search and search.open or {}
 	-- cost profile (classic: turn 0, ug_cross = ug_free = UG_EXTRA_COST,
 	-- MAX_EXPANSIONS)
 	local cfg = g.cfg or COSTS.classic
@@ -321,14 +265,17 @@ local function astar(g, item, seeds, sinkset, sink_list, max_span, banned, opts)
 	-- values are the same, so the search is too; merges into a long net
 	-- otherwise rescan every net cell on every push (a short sink list is
 	-- cheaper to scan than to look up)
-	local hmemo = (g.memo_h and #sink_list > 8) and {} or nil
+	local hmemo = search and search.memo or ((g.memo_h and #sink_list > 8) and {} or nil)
+	local single = #sink_list == 1 and sink_list[1]
 	local function h(x, y)
+		if single then return abs(x - single.x) + abs(y - single.y) end
 		local hk
 		if hmemo then
 			hk = x * 1048576 + y
 			local v = hmemo[hk]
 			if v then return v end
 		end
+		if work then work.left = work.left - #sink_list / 64 end
 		local m = huge
 		for i = 1, #sink_list do
 			local s = sink_list[i]
@@ -346,22 +293,26 @@ local function astar(g, item, seeds, sinkset, sink_list, max_span, banned, opts)
 	-- A new piece at (x,y,d) must not face another belt cell unless that IS
 	-- the goal — facing a foreign belt side-loads the wrong item into it.
 	local function face_ok(x, y, d)
-		if sink_goal(x, y, d) then return true end
 		local tx, ty = x + DX[d], y + DY[d]
 		if not inb(g, tx, ty) then return true end
 		local o = g.occ[cid(g, tx, ty)]
-		return not (type(o) == "table" and o.item)
+		return not (type(o) == "table" and o.item) or sink_goal(x, y, d)
 	end
 	-- the tie profile's insertion counter (plain data: it rides the
 	-- checkpoint, so a resumed search orders its heap exactly as the
 	-- uninterrupted one)
-	local seq = 0
+	local seq = search and search.seq or 0
 	local tie = cfg.tie
 	local function push(x, y, d, cost, parent, move, seed)
 		local sid = sid_of(x, y, d)
 		if best[sid] and best[sid] <= cost then return end
 		best[sid] = cost
-		rec[sid] = { parent = parent, move = move, seed = seed }
+		if parent then
+			-- The sign distinguishes a surface step from an underground span.
+			rec[sid] = move == "step" and parent or -(parent * (max_span + 1) + move)
+		else
+			rec[sid] = {move = "seed", seed = seed}
+		end
 		-- g.hwork (the compact engine's classic reference): the distances
 		-- an unmemoised h computes here, the classic build's routing cost
 		-- (observation only: it sizes the job's slices)
@@ -372,80 +323,160 @@ local function astar(g, item, seeds, sinkset, sink_list, max_span, banned, opts)
 			f = cost + hv, h = hv, seq = seq }, tie)
 	end
 
-	for _, seed in ipairs(seeds) do
-		if sink_goal(seed.x, seed.y, seed.dir)
-			or (not seed.splitter and join_target(seed.x, seed.y, seed.dir)) then
-			-- producer head (or fresh branch) already at the goal
-			local pieces = {}
-			if seed.splitter then
-				pieces[1] = { kind = "splitter", dir = seed.dir, cell = seed.cell,
-					px = seed.splitter.px, py = seed.splitter.py,
-					sx = seed.splitter.sx, sy = seed.splitter.sy }
-			else
-				local jt = join_target(seed.x, seed.y, seed.dir)
-				if jt then
-					-- adjacent parallel rows: splitter straddles trunk + head
-					pieces[1] = { kind = "splitter", dir = seed.dir,
-						px = jt.x, py = jt.y, sx = seed.x, sy = seed.y,
-						join = true }
-				end
-			end
-			return pieces, seed
-		end
-		push(seed.x, seed.y, seed.dir, seed.cost, nil, "seed", seed)
-	end
-
-	local expansions = 0
-	-- every exit adds this search's expansions to the pass total (g.exp,
-	-- observation only: the compact engine's budget)
+	local expansions = search and search.expansions or 0
 	local function done(...)
 		g.exp = (g.exp or 0) + expansions
-		if rz then rz_store(rz, call_i, expansions, seeds, ...) end
+		if work then work.search = nil end
 		return ...
 	end
-	-- A direct seed has already been checked. Every other connection to a
-	-- single-tile sink needs room for the belt or underground exit beside it.
-	if #sink_list == 1 and not join then
-		local tile, open_approach = sink_list[1], false
-		for d = 1, 4 do
-			local x, y = tile.x - DX[d], tile.y - DY[d]
-			if inb(g, x, y) and sink_goal(x, y, d)
-				and free_for(g, cid(g, x, y), item)
-				and not banned_cell[cid(g, x, y)] then
-				open_approach = true
-				break
+	local function suspend(seed_index)
+		work.search = {best = best, rec = rec, open = open,
+			expansions = expansions, seq = seq, memo = hmemo, seed_index = seed_index}
+		error(SUSPEND, 0)
+	end
+	if not search or search.seed_index then
+		for i = search and search.seed_index or 1, #seeds do
+			if work then
+				if work.left <= 0 then suspend(i) end
+				work.left = work.left - 1
 			end
-		end
-		if not open_approach then return done(nil, nil, "blocked-approach") end
-	end
-	-- resumable pass: this is the search in flight, go on from where the
-	-- last slice stopped (its seeds are this replay's tables again)
-	if rz and rz.ckpt and rz.ckpt.call == call_i then
-		local ck = rz.ckpt
-		best, rec, open, expansions = ck.best, ck.rec, ck.open, ck.expansions
-		seq = ck.seq or 0	-- pre-S5 checkpoints carry no seq
-		for sid, i in pairs(ck.seed_sid) do rec[sid].seed = seeds[i] end
-		rz.ckpt = nil
-	end
-	while #open > 0 do
-		if rz then
-			if rz.left <= 0 then
-				-- the slice's budget is spent: checkpoint this search (seed
-				-- references become indices into `seeds`) and stop the pass
-				local seed_sid = {}
-				for i, s in ipairs(seeds) do
-					local ssid = sid_of(s.x, s.y, s.dir)
-					local r = rec[ssid]
-					if r and r.move == "seed" and r.seed == s then
-						seed_sid[ssid] = i
-						r.seed = nil
+			local seed = seeds[i]
+			if sink_goal(seed.x, seed.y, seed.dir)
+				or (not seed.splitter and join_target(seed.x, seed.y, seed.dir)) then
+				-- producer head (or fresh branch) already at the goal
+				local pieces = {}
+				if seed.splitter then
+					pieces[1] = { kind = "splitter", dir = seed.dir, cell = seed.cell,
+						px = seed.splitter.px, py = seed.splitter.py,
+						sx = seed.splitter.sx, sy = seed.splitter.sy }
+				else
+					local jt = join_target(seed.x, seed.y, seed.dir)
+					if jt then
+						-- adjacent parallel rows: splitter straddles trunk + head
+						pieces[1] = { kind = "splitter", dir = seed.dir,
+							px = jt.x, py = jt.y, sx = seed.x, sy = seed.y,
+							join = true }
 					end
 				end
-				rz.ckpt = { call = call_i, best = best, rec = rec, open = open,
-					expansions = expansions, seed_sid = seed_sid, seq = seq }
-				error(SUSPEND, 0)
+				return done(pieces, seed)
 			end
-			rz.left = rz.left - 1
+			push(seed.x, seed.y, seed.dir, seed.cost, nil, "seed", seed)
+		end
+
+		-- A direct seed has already been checked. Every other connection to a
+		-- single-tile sink needs room for the belt or underground exit beside it.
+		if #sink_list == 1 and not join then
+			local tile, open_approach = sink_list[1], false
+			for d = 1, 4 do
+				local x, y = tile.x - DX[d], tile.y - DY[d]
+				if inb(g, x, y) and sink_goal(x, y, d)
+					and free_for(g, cid(g, x, y), item)
+					and not banned_cell[cid(g, x, y)] then
+					open_approach = true
+					break
+				end
+			end
+			if not open_approach then return done(nil, nil, "blocked-approach") end
+		end
+		-- A boxed-in destination can exhaust the entire source-side grid. Walk
+		-- backwards from its legal approaches first. Stop as soon as a seed or a
+		-- sizeable component is found; the forward search still chooses the path.
+		if g.check_reachability and not join and #sink_list == 1 then
+			local queue, seen = {}, {}
+			local function visit(x, y, d)
+				if not inb(g, x, y) then return false end
+				local sid = sid_of(x, y, d)
+				if best[sid] then return true end -- seeds may occupy a guarded cell
+				local id = cid(g, x, y)
+				if not seen[sid] and free_for(g, id, item) and not banned_cell[id] and face_ok(x, y, d) then
+					seen[sid] = true
+					queue[#queue + 1] = {x, y, d}
+				end
+				return false
+			end
+			local tile = sink_list[1]
+			local reachable = false
+			for d = 1, 4 do
+				local x, y = tile.x - DX[d], tile.y - DY[d]
+				if sink_goal(x, y, d) and visit(x, y, d) then reachable = true end
+			end
+			local i = 1
+			while not reachable and i <= #queue and #queue <= 96 do
+				if work then work.left = work.left - 0.5 end
+				local state = queue[i]
+				i = i + 1
+				local x, y, d = state[1], state[2], state[3]
+				for pd = 1, 4 do
+					if pd ~= OPP[d] and visit(x - DX[pd], y - DY[pd], pd) then reachable = true end
+				end
+				-- A jump can only arrive straight. Ignoring path self-crossings here
+				-- enlarges the reverse component, so rejection is still exact.
+				local axis = (d == 1 or d == 3) and 1 or 2
+				local reserved = g.ugres[axis]
+				local id = cid(g, x, y)
+				if not reserved[id] and not banned_ug[id] then
+					for span = 1, max_span do
+						local ex, ey = x - DX[d] * span, y - DY[d] * span
+						if not inb(g, ex, ey) then break end
+						local entrance = cid(g, ex, ey)
+						if reserved[entrance] then break end
+						if span >= 2 and free_for(g, entrance, item)
+							and not banned_ug[entrance] and not banned_cell[entrance]
+							and visit(ex - DX[d], ey - DY[d], d) then reachable = true end
+					end
+				end
+			end
+			if not reachable and i > #queue then return done(nil, nil, "no-path") end
+		end
+	end
+	-- walk parents back to the seed, returning placement-order pieces
+	local function build_pieces(goal_sid)
+		local pieces, seed = {}, nil
+		local cur = goal_sid
+		while cur do
+			local r = rec[cur]
+			if type(r) == "table" and r.move == "seed" then
+				seed = r.seed
+				if seed.splitter then
+					pieces[#pieces + 1] = { kind = "splitter", dir = seed.dir,
+						cell = seed.cell,
+						px = seed.splitter.px, py = seed.splitter.py,
+						sx = seed.splitter.sx, sy = seed.splitter.sy }
+				end
+				break
+			end
+			local c = floor((cur - 1) / 4) + 1
+			local cd = (cur - 1) % 4 + 1
+			local px_ = g.x0 + (c - 1) % W
+			local py_ = g.y0 + floor((c - 1) / W)
+			local parent, move
+			if type(r) == "table" then -- saved search from a previous build
+				parent, move = r.parent, r.move
+			elseif r < 0 then
+				parent, move = floor(-r / (max_span + 1)), -r % (max_span + 1)
+			else
+				parent, move = r, "step"
+			end
+			if move == "step" then
+				pieces[#pieces + 1] = { kind = "belt", x = px_, y = py_, dir = cd }
+			else -- number: underground span
+				pieces[#pieces + 1] = { kind = "ug_out", x = px_, y = py_, dir = cd }
+				pieces[#pieces + 1] = { kind = "ug_in", dir = cd,
+					x = px_ - DX[cd] * move, y = py_ - DY[cd] * move }
+			end
+			cur = parent
+		end
+		local out = {}
+		for i = #pieces, 1, -1 do out[#out + 1] = pieces[i] end
+		if work then work.left = work.left - #out end
+		return out, seed
+	end
+	local stride = {-W, 1, W, -1}
+	local xmax, ymax = g.x0 + W - 1, g.y0 + g.H - 1
+	while #open > 0 do
+		if work then
+			if work.left <= 0 then suspend() end
+			work.left = work.left - 1
 		end
 		expansions = expansions + 1
 		if expansions > max_expansions then
@@ -457,47 +488,15 @@ local function astar(g, item, seeds, sinkset, sink_list, max_span, banned, opts)
 		if node.gc <= (best[sid] or huge) then
 			local x, y, d = node.x, node.y, node.d
 
-			-- walk parents back to the seed, returning placement-order pieces
-			local function build_pieces(goal_sid)
-				local pieces, seed = {}, nil
-				local cur = goal_sid
-				while cur do
-					local r = rec[cur]
-					if r.move == "seed" then
-						seed = r.seed
-						if seed.splitter then
-							pieces[#pieces + 1] = { kind = "splitter", dir = seed.dir,
-								cell = seed.cell,
-								px = seed.splitter.px, py = seed.splitter.py,
-								sx = seed.splitter.sx, sy = seed.splitter.sy }
-						end
-						break
-					end
-					local c = floor((cur - 1) / 4) + 1
-					local cd = (cur - 1) % 4 + 1
-					local px_ = g.x0 + (c - 1) % W
-					local py_ = g.y0 + floor((c - 1) / W)
-					if r.move == "step" then
-						pieces[#pieces + 1] = { kind = "belt", x = px_, y = py_, dir = cd }
-					else -- number: underground span
-						pieces[#pieces + 1] = { kind = "ug_out", x = px_, y = py_, dir = cd }
-						pieces[#pieces + 1] = { kind = "ug_in", dir = cd,
-							x = px_ - DX[cd] * r.move, y = py_ - DY[cd] * r.move }
-					end
-					cur = r.parent
-				end
-				local out = {}
-				for i = #pieces, 1, -1 do out[#out + 1] = pieces[i] end
-				return out, seed
-			end
 
 			if sink_goal(x, y, d) then
 				return done(build_pieces(sid))
 			end
 
 			local fx, fy = x + DX[d], y + DY[d]
-			if inb(g, fx, fy) and free_for(g, cid(g, fx, fy), item)
-				and not banned_cell[cid(g, fx, fy)] then
+			local offset = stride[d]
+			local front = floor((sid - 1) / 4) + 1 + offset
+			if inb(g, fx, fy) and free_for(g, front, item) and not banned_cell[front] then
 				-- belt step (straight or turn)
 				for nd = 1, 4 do
 					if nd ~= OPP[d] and face_ok(fx, fy, nd) then
@@ -538,25 +537,22 @@ local function astar(g, item, seeds, sinkset, sink_list, max_span, banned, opts)
 				end
 				-- underground jump, straight only: entrance at (fx,fy)
 				local axis = (d == 1 or d == 3) and 1 or 2
-				if not g.ugres[axis][cid(g, fx, fy)] and not banned_ug[cid(g, fx, fy)] then
-					-- does the span bury anything (a crossing) or nothing (a
-					-- gratuitous underground)? Only profiles pricing the two
-					-- differently look
+				local reserved = g.ugres[axis]
+				if not reserved[front] and not banned_ug[front] then
 					local crossing = false
-					for span = 2, max_span do
-						local mx, my = fx + DX[d] * (span - 1), fy + DY[d] * (span - 1)
-						if not inb(g, mx, my) then break end
-						if g.ugres[axis][cid(g, mx, my)] then break end
+					local room = (d == 1 and fy - g.y0) or (d == 2 and xmax - fx)
+						or (d == 3 and ymax - fy) or (fx - g.x0)
+					for span = 2, math.min(max_span, room) do
+						local exit = front + offset * span
+						local middle = exit - offset
+						if reserved[middle] then break end
 						if ug_free ~= ug_cross and not crossing then
-							local o = g.occ[cid(g, mx, my)]
+							local o = g.occ[middle]
 							crossing = o == true or (type(o) == "table" and o.item ~= nil)
 						end
 						local ex, ey = fx + DX[d] * span, fy + DY[d] * span
-						if inb(g, ex, ey) and free_for(g, cid(g, ex, ey), item)
-							and not g.ugres[axis][cid(g, ex, ey)]
-							and not banned_ug[cid(g, ex, ey)]
-							and not banned_cell[cid(g, ex, ey)]
-							and face_ok(ex, ey, d) then
+						if not reserved[exit] and not banned_ug[exit] and not banned_cell[exit]
+							and free_for(g, exit, item) and face_ok(ex, ey, d) then
 							if ug_free == ug_cross then
 								push(ex, ey, d, node.gc + span + ug_cross, sid, span)
 							else
@@ -775,6 +771,26 @@ local function build_seeds(g, net, banned_seed, sinkset, relaxed)
 	return seeds
 end
 
+local function crossing(g, pieces)
+	local used = {}
+	for _, p in ipairs(pieces) do
+		local id = p.kind == "splitter" and cid(g, p.sx, p.sy) or cid(g, p.x, p.y)
+		if used[id] then return {id = id, kind = p.kind, prev = used[id]} end
+		used[id] = p.kind
+	end
+end
+
+local function ban_crossing(banned, offender, banned_seed)
+	local kind, prev = offender.kind, offender.prev
+	if kind == "ug_in" or kind == "ug_out" or prev == "ug_in" or prev == "ug_out" then
+		banned.ug[offender.id] = true
+	elseif banned_seed and (kind == "splitter" or prev == "splitter") then
+		banned_seed[offender.id] = true
+	else
+		banned.cell[offender.id] = true
+	end
+end
+
 -- Run astar, rejecting self-crossing paths (a route may loop back and drop an
 -- underground end or run a belt through its own splitter cell — the search
 -- can't see its own partial path). Each illegal crossing gets banned and the
@@ -782,46 +798,31 @@ end
 -- Only feeds that need more than one lane require straight entry.
 local function route_once(g, item, net, sinkset, sink_list, max_span,
 	opts, relaxed)
-	local banned, banned_seed = { ug = {}, cell = {} }, {}
-	for _ = 1, 6 do
-		local seeds = build_seeds(g, net, banned_seed, sinkset, relaxed)
-		if #seeds == 0 then
-			if _AF_DEBUG then print("SINK FAIL no seeds", item) end
-			return nil, nil, "no-seed"
-		end
-		local pieces, seed, reason = astar(g, item, seeds, sinkset, sink_list,
-			max_span, banned, opts)
-		if not pieces then return nil, nil, reason end
-
-		local used, offender = {}, nil
-		local function touch(x, y, kind)
-			local k = cid(g, x, y)
-			if used[k] then
-				offender = offender or { id = k, kind = kind, prev = used[k] }
-			else
-				used[k] = kind
-			end
-		end
-		for _, p in ipairs(pieces) do
-			if p.kind == "splitter" then
-				touch(p.sx, p.sy, "splitter")
-			else
-				touch(p.x, p.y, p.kind)
-			end
-		end
-		if not offender then return pieces, seed end
-
-		if offender.kind == "ug_in" or offender.kind == "ug_out"
-			or offender.prev == "ug_in" or offender.prev == "ug_out" then
-			banned.ug[offender.id] = true
-		elseif offender.kind == "splitter" or offender.prev == "splitter" then
-			banned_seed[offender.id] = true
-		else
-			-- belt-over-belt loop: forbid the reused cell and re-route
-			banned.cell[offender.id] = true
-		end
+	local st = g.once or {banned = {ug = {}, cell = {}}, banned_seed = {}, trial = 1}
+	g.once = st
+	local function done(...)
+		g.once = nil
+		return ...
 	end
-	return nil, nil, "self-crossing"
+	for trial = st.trial, 6 do
+		st.trial = trial
+		if not st.seeds then
+			checkpoint(g, (#net.cells + #net.heads) / 8 + #sink_list / 16 + 8)
+			st.seeds = build_seeds(g, net, st.banned_seed, sinkset, relaxed)
+		end
+		if #st.seeds == 0 then
+			if _AF_DEBUG then print("SINK FAIL no seeds", item) end
+			return done(nil, nil, "no-seed")
+		end
+		local pieces, seed, reason = astar(g, item, st.seeds, sinkset, sink_list,
+			max_span, st.banned, opts)
+		if not pieces then return done(nil, nil, reason) end
+		local offender = crossing(g, pieces)
+		if not offender then return done(pieces, seed) end
+		ban_crossing(st.banned, offender, st.banned_seed)
+		st.seeds = nil
+	end
+	return done(nil, nil, "self-crossing")
 end
 
 -- A consumed head means that source row's flow continues somewhere — its
@@ -870,17 +871,88 @@ function router.route(params)
 	return router.route_finish(params, rs)
 end
 
+local function scan_world(params, g)
+	local surface = params.surface
+	-- obstacles: everything already in the world, then everything planned.
+	-- Belt-ish obstacles are remembered separately: to the router they
+	-- are equally solid, but a stub may NOT dead-end against one — a
+	-- belt "wall" side-loads whatever pushes into it (the target-output
+	-- stub once poured iron ore onto the seeder's jelly input belt)
+	local beltish = { ["transport-belt"] = true,
+		["underground-belt"] = true, ["splitter"] = true,
+		["lane-splitter"] = true, ["loader"] = true,
+		["loader-1x1"] = true, ["linked-belt"] = true }
+	local world = {occ = {}, belt_under = {}}
+	for _, e in pairs(surface.find_entities_filtered{ area = params.area }) do
+		if e.type ~= "character" then
+			local et = e.type == "entity-ghost" and e.ghost_type or e.type
+			local bb = e.bounding_box
+			for x = floor(bb.left_top.x), ceil(bb.right_bottom.x) - 1 do
+				for y = floor(bb.left_top.y), ceil(bb.right_bottom.y) - 1 do
+					if inb(g, x, y) then
+						world.occ[cid(g, x, y)] = true
+						if beltish[et] then
+							world.belt_under[cid(g, x, y)] = true
+						end
+					end
+				end
+			end
+		end
+	end
+	for _, c in ipairs(params.plan.blocked) do
+		if inb(g, c.x, c.y) then world.occ[cid(g, c.x, c.y)] = true end
+	end
+	return world
+end
+
+-- Only the route's physical inputs matter. In particular, changing the
+-- inserter class can leave every obstacle, source and sink identical.
+local function same_inputs(a, b)
+	if a == b then return true end
+	if type(a) ~= "table" or type(b) ~= "table" then return false end
+	for k, v in pairs(a) do
+		if not same_inputs(v, b[k]) then return false end
+	end
+	for k in pairs(b) do if a[k] == nil then return false end end
+	return true
+end
+
 function router.route_begin(params)
 	local order = {}
 	for i = 1, #params.plan.sinks do order[i] = i end
-	return { order = order, pass = 0, total_expansions = 0, done = false }
+	local rs = { order = order, pass = 0, total_expansions = 0, done = false }
+	if not params.fast then return rs end
+	rs.world = scan_world(params, new_grid(params.area))
+	if params.cache and params.cand then
+		local c, plan = params.cand, params.plan
+		for _, sk in ipairs(plan.sinks) do sk.rdir = GAME2D[sk.dir or defines.direction.east] or EAST end
+		rs.inputs = {area = params.area, costs = c.costs, branch = c.branch, u = c.u,
+			west = plan.west_x or (floor(params.area.left_top.x) + (c.west or 0)), loader = params.loader, tracks = plan.track_cols, bin_cap = plan.bin_cap,
+			belts = params.belt_set, targets = params.targets, inputs = params.inputs,
+			sinks = plan.sinks, flows = plan.flows, world = rs.world}
+		for _, saved in ipairs(params.cache) do
+			-- Without budget exhaustion the same passes fit any larger cap.
+			if (params.exp_cap == saved.cap or (not saved.exhausted and
+					(not params.exp_cap or params.exp_cap > saved.exp)))
+				and same_inputs(rs.inputs, saved.inputs) then
+				local result = {}
+				for k, v in pairs(saved.best.result) do result[k] = v end
+				rs.reused_passes = saved.pass
+				rs.done, rs.best, rs.pass, rs.total_expansions = true,
+					{ops = saved.best.ops, result = result}, saved.pass, saved.exp
+				rs.inputs = nil
+				break
+			end
+		end
+	end
+	return rs
 end
 
 -- one routing pass (rs.pass + 1); true when it ended, false when the
 -- budget ran out first (resumable: call again)
 function router.route_pass(params, rs, budget)
+	if rs.done then return true end
 	local plan = params.plan
-	local surface = params.surface
 	local max_span = params.belt_set.max_span
 	-- cost profile, and the candidate's lane slack u (DESIGN.md 4.1): merge
 	-- lane budgets at half*u where classic uses half*1.02. Trunk bins use
@@ -905,6 +977,7 @@ function router.route_pass(params, rs, budget)
 	local function prepare()
 		local g = new_grid(params.area)
 		g.cfg = cfg
+		g.check_reachability = cand ~= nil
 		g.cand_branch = cand and cand.branch
 		if cfg.memo_h then g.memo_h = true end
 		-- the west margin's first column (the track knob, DESIGN.md 3.6):
@@ -918,35 +991,13 @@ function router.route_pass(params, rs, budget)
 		end
 		if exp_cap then g.exp_cap = exp_cap - total_expansions end
 
-		-- obstacles: everything already in the world, then everything planned.
-		-- Belt-ish obstacles are remembered separately: to the router they
-		-- are equally solid, but a stub may NOT dead-end against one — a
-		-- belt "wall" side-loads whatever pushes into it (the target-output
-		-- stub once poured iron ore onto the seeder's jelly input belt)
-		local beltish = { ["transport-belt"] = true,
-			["underground-belt"] = true, ["splitter"] = true,
-			["lane-splitter"] = true, ["loader"] = true,
-			["loader-1x1"] = true, ["linked-belt"] = true }
-		g.belt_under = {}
-		for _, e in pairs(surface.find_entities_filtered{ area = params.area }) do
-			if e.type ~= "character" then
-				local et = e.type == "entity-ghost" and e.ghost_type or e.type
-				local bb = e.bounding_box
-				for x = floor(bb.left_top.x), ceil(bb.right_bottom.x) - 1 do
-					for y = floor(bb.left_top.y), ceil(bb.right_bottom.y) - 1 do
-						if inb(g, x, y) then
-							g.occ[cid(g, x, y)] = true
-							if beltish[et] then
-								g.belt_under[cid(g, x, y)] = true
-							end
-						end
-					end
-				end
-			end
+		local world = rs.world or scan_world(params, g)
+		if rs.world then
+			for id in pairs(world.occ) do g.occ[id] = true end
+		else
+			g.occ = world.occ
 		end
-		for _, c in ipairs(plan.blocked) do
-			if inb(g, c.x, c.y) then g.occ[cid(g, c.x, c.y)] = true end
-		end
+		g.belt_under = world.belt_under
 
 		-- sources: planned output belts, plus the user's input belts. Marked
 		-- as guarded belt cells now, attached to a live net on first demand.
@@ -1059,33 +1110,63 @@ function router.route_pass(params, rs, budget)
 	local order = rs.order
 	local pass = rs.pass + 1
 
-	-- the pass (one iteration of the classic pass loop, verbatim)
+	-- Rip-up priorities may cycle. A repeated order sees the same stamped
+	-- grid; reuse its outcome only when the remaining budget can finish it.
+	local order_key
+	if cand and params.fast then
+		order_key = table.concat(order, ",")
+		rs.history = rs.history or {}
+		local old = rs.history[order_key]
+		if old and (not exp_cap or exp_cap - total_expansions > old.exp) then
+			rs.reused_passes = (rs.reused_passes or 0) + 1
+			rs.total_expansions = total_expansions + old.exp
+			rs.order, rs.pass, rs.done = old.order, pass, pass >= cfg.passes
+			return true
+		end
+	end
+
 	local function run_pass()
-		local g, sources_by_item = prepare()
-		if params.fast then g.memo_h = true end
-		if params.count_h then g.hwork = 0 end
+		local a = rs.active
+		if not a then
+			rs.rz = nil -- older saves can restart the unfinished, unbuilt pass
+			local g, sources = prepare()
+			if params.fast then g.memo_h = true end
+			if params.count_h then g.hwork = 0 end
+			a = {g = g, sources = sources, nets = {}, pos = 1, target = 1,
+				ctx = {ops = {}, belt_set = params.belt_set}, failed = {},
+				reasons = {}, unmerged = {}, last_pos = {}, sink_lists = {},
+				result = {total = 0, passive = 0, routed = 0, unrouted = {},
+					merged = 0, unmerged = 0, passes = pass, chest_fed = 0}}
+			for i, sink in ipairs(plan.sinks) do
+				if sink.passive then
+					a.result.passive = a.result.passive + 1
+				else
+					a.result.total = a.result.total + 1
+					local list = a.sink_lists[sink.item]
+					if not list then list = {}; a.sink_lists[sink.item] = list end
+					list[#list + 1] = i
+				end
+			end
+			for pos, index in ipairs(order) do
+				local sink = plan.sinks[index]
+				if not sink.passive then a.last_pos[sink.item] = pos end
+			end
+			rs.active = a
+		end
+		local g, sources_by_item, nets, ctx = a.g, a.sources, a.nets, a.ctx
+		local result, failed, failed_reason = a.result, a.failed, a.reasons
+		local unmerged_items = a.unmerged
 		if budget then
-			-- resumable: this slice may spend `budget` expansions
-			rs.rz = rs.rz or { cache = {} }
-			rs.rz.calls, rs.rz.left = 0, budget
-			g.rz = rs.rz
+			g.work = g.work or {}
+			g.work.left, g.work.limit = budget, budget
 		end
-		local nets = {}
-		local ctx = { ops = {}, belt_set = params.belt_set }
-		local result = { total = 0, passive = 0, routed = 0, unrouted = {},
-			merged = 0, unmerged = 0, passes = pass, chest_fed = 0 }
-		for _, sink in ipairs(plan.sinks) do
-			if sink.passive then result.passive = result.passive + 1
-			else result.total = result.total + 1 end
-		end
-		local failed = {} -- sink indices an A* failure (reorderable)
-		local failed_reason = {}
 
 		local function ensure_net(item)
 			local net = nets[item]
 			if net then return net end
 			local sources = sources_by_item[item]
 			if not sources then return nil end
+			checkpoint(g, #sources / 4 + #(a.sink_lists[item] or {}) / 4 + 8)
 			net = { item = item, cells = {}, heads = {}, live = {},
 				trunks = 1, sink_trunk = {}, join_count = {} }
 			nets[item] = net
@@ -1095,24 +1176,13 @@ function router.route_pass(params, rs, budget)
 			-- belt-sized bins; producer rows cover each bin in stamp order.
 			-- (a compact plan bins at the cap its rows were planned with)
 			local cap = bin_cap or params.belt_set.items_per_sec
-			local isinks, total_demand, total_supply = {}, 0, 0
-			for _, sk in ipairs(plan.sinks) do
-				-- S10: a passive sink (a lane2 plan's far row: its cells
-				-- are guarded belts fed by the junction's A/B sinks, and
-				-- the harness classifies its row end from it) takes no
-				-- routing and no bin: the A/B sinks carry its demand.
-				if sk.item == item and not sk.passive then
-					isinks[#isinks + 1] = sk
-					total_demand = total_demand + (sk.rate or 0)
-				end
+			local isinks, total_demand, total_supply = a.sink_lists[item] or {}, 0, 0
+			for _, index in ipairs(isinks) do
+				total_demand = total_demand + (plan.sinks[index].rate or 0)
 			end
-			-- bin in CONSUMER-FIRST order (sink.order from the layout):
-			-- registration order is stamp-reversed and would partition the
-			-- bins differently from the row planner's virtual sinks,
-			-- misaligning producer row coverage (full-belt bacteria starved
-			-- some cultivation rows)
-			table.sort(isinks, function(a, b)
-				return (a.order or math.huge) < (b.order or math.huge)
+			-- Use the planner's consumer order for bins.
+			table.sort(isinks, function(first, second)
+				return (plan.sinks[first].order or huge) < (plan.sinks[second].order or huge)
 			end)
 			for _, so in ipairs(sources) do
 				total_supply = total_supply + (so.rate or 0)
@@ -1122,15 +1192,15 @@ function router.route_pass(params, rs, budget)
 					and #isinks == 0) then
 				local bins = { { demand = 0, supply = 0 } }
 				if #isinks > 0 then
-					for _, sk in ipairs(isinks) do
-						local r2 = sk.rate or 0
+					for _, index in ipairs(isinks) do
+						local r2 = plan.sinks[index].rate or 0
 						local cur = bins[#bins]
 						if cur.demand > 0 and cur.demand + r2 > cap * 1.02 then
 							cur = { demand = 0, supply = 0 }
 							bins[#bins + 1] = cur
 						end
 						cur.demand = cur.demand + r2
-						net.sink_trunk[sk] = #bins
+						net.sink_trunk[index] = #bins
 					end
 				else
 					-- pure target: partition by supply into belt-sized trunks
@@ -1179,7 +1249,7 @@ function router.route_pass(params, rs, budget)
 				if #isinks > 0 then net.bins = bins end
 				if _AF_DEBUG then
 					local ds = {}
-					for _, sk in ipairs(isinks) do ds[#ds + 1] = string.format("%.1f@t%d", sk.rate or 0, net.sink_trunk[sk] or 0) end
+					for _, index in ipairs(isinks) do ds[#ds + 1] = string.format("%.1f@t%d", plan.sinks[index].rate or 0, net.sink_trunk[index] or 0) end
 					print(string.format("BINS %s: %d bins, demand=%.1f supply=%.1f sinks={%s}",
 						item, #bins, total_demand, total_supply, table.concat(ds, ",")))
 				end
@@ -1271,22 +1341,24 @@ function router.route_pass(params, rs, budget)
 		-- into each other: a closed loop that fills up and stalls while
 		-- looking "routed". Liveness propagates as merges succeed, so rows
 		-- can chain through each other to reach the consumers.
-		local unmerged_items = {}
 		local function merge_net(net)
 			local trunk = net.active_trunk or 1
-			local changed = true
-			while changed do
-				changed = false
-				local heads = {}
-				for _, hd in ipairs(net.heads) do
-					if (hd.trunk or 1) == trunk
-						and not (hd.src and net.live[hd.src]) then
-						-- reversed: rows nearest the live flow merge first, so
-						-- an early path can't wall off a later head's extension
-						table.insert(heads, 1, hd)
+			local m = net.merge or {changed = true}
+			net.merge = m
+			while m.changed or m.heads do
+				if not m.heads then
+					checkpoint(g, #net.heads / 4 + 4)
+					m.changed = false
+					m.heads, m.index = {}, 1
+					for i = #net.heads, 1, -1 do
+						local hd = net.heads[i]
+						if (hd.trunk or 1) == trunk and not (hd.src and net.live[hd.src]) then
+							m.heads[#m.heads + 1] = hd
+						end
 					end
 				end
-				for _, hd in ipairs(heads) do
+				while m.index <= #m.heads do
+					local hd = m.heads[m.index]
 					-- LANE-GROUP side-load merges. A side-load junction funnels
 					-- its ENTIRE feeder belt into ONE trunk lane, so every flow
 					-- belongs to a lane group: the canonical flow rides the
@@ -1401,8 +1473,9 @@ function router.route_pass(params, rs, budget)
 					end
 					return sinkset, sink_list
 					end
-					local sinkset, sink_list = collect(allow)
-					do
+					if not m.head then
+						checkpoint(g, (#net.cells + #net.heads) / 8 + 8)
+						local sinkset, sink_list = collect(allow)
 						-- other heads' landing cells are hard-blocked for this
 						-- attempt: a merge path flowing through the live
 						-- (canonical) head's front loops the trunk into itself
@@ -1427,54 +1500,33 @@ function router.route_pass(params, rs, budget)
 							seeds[1] = { x = hd.x, y = hd.y, dir = hd.dir,
 								cost = 0, head = hd }
 						end
-						-- self-crossing repair, same as sink routing: a path
-						-- may loop and drop an underground end onto its own
-						-- cells — ban and retry
-						local function attempt(aset, alist)
-							if #alist == 0 or #seeds == 0 then return nil end
-							local pieces
-							local banned = { ug = {}, cell = {} }
-							for _ = 1, 6 do
-								pieces = astar(g, net.item, seeds, aset,
-									alist, max_span, banned,
-									{ backfeed_only = true })
-								if not pieces then break end
-								local used, offender = {}, nil
-								local function touch(x2, y2, kind)
-									local k2 = cid(g, x2, y2)
-									if used[k2] then
-										offender = offender or
-											{ id = k2, kind = kind, prev = used[k2] }
-									else
-										used[k2] = kind
-									end
-								end
-								for _, p in ipairs(pieces) do
-									if p.kind == "splitter" then
-										touch(p.sx, p.sy, "splitter")
-									else
-										touch(p.x, p.y, p.kind)
-									end
-								end
-								if not offender then break end
-								pieces = nil
-								if offender.kind == "ug_in" or offender.kind == "ug_out"
-									or offender.prev == "ug_in"
-									or offender.prev == "ug_out" then
-									banned.ug[offender.id] = true
-								else
-									banned.cell[offender.id] = true
-								end
+						m.head = {sinkset = sinkset, sink_list = sink_list, seeds = seeds,
+							saves = saves, fallback = allow ~= allow0}
+					end
+					do
+						local st = m.head
+						local function attempt()
+							if #st.sink_list == 0 or #st.seeds == 0 then return nil end
+							st.banned = st.banned or {ug = {}, cell = {}}
+							for trial = st.trial or 1, 6 do
+								st.trial = trial
+								if trial > 1 then checkpoint(g, 4) end
+								local pieces = astar(g, net.item, st.seeds, st.sinkset,
+									st.sink_list, max_span, st.banned, {backfeed_only = true})
+								if not pieces then return nil end
+								local offender = crossing(g, pieces)
+								if not offender then return pieces end
+								ban_crossing(st.banned, offender)
 							end
-							return pieces
 						end
-						local pieces = attempt(sinkset, sink_list)
-						if not pieces and allow ~= allow0 then
-							allow = allow0
-							sinkset, sink_list = collect(allow)
-							pieces = attempt(sinkset, sink_list)
+						local pieces = attempt()
+						if not pieces and st.fallback then
+							st.fallback = false
+							st.sinkset, st.sink_list = collect(allow0)
+							st.banned, st.trial = nil, nil
+							pieces = attempt()
 						end
-						for _, sv in ipairs(saves) do g.occ[sv[1]] = sv[2] end
+						for _, sv in ipairs(st.saves) do g.occ[sv[1]] = sv[2] end
 						if pieces then
 							commit(g, net, pieces, ctx)
 							-- derive the ACTUAL junction and entered side (the
@@ -1520,7 +1572,7 @@ function router.route_pass(params, rs, budget)
 							loads[jgroup] = (loads[jgroup] or 0) + rate_h
 							remove_head(g, net, hd) -- marks the row live
 							result.merged = result.merged + 1
-							changed = true
+							m.changed = true
 						elseif _AF_DEBUG then
 							local fx2, fy2 = hd.x + DX[hd.dir], hd.y + DY[hd.dir]
 							local fo = inb(g, fx2, fy2) and g.occ[cid(g, fx2, fy2)]
@@ -1533,12 +1585,15 @@ function router.route_pass(params, rs, budget)
 							print(string.format(
 								"MERGE FAIL %s head=(%d,%d) trunk=%s seeds=%d sinks=%d front=(%d,%d)=%s",
 								net.item,
-								hd.x, hd.y, tostring(hd.trunk), #seeds,
-								#sink_list, fx2, fy2, desc))
+								hd.x, hd.y, tostring(hd.trunk), #st.seeds,
+								#st.sink_list, fx2, fy2, desc))
 						end
 					end
+					m.head, m.index = nil, m.index + 1
 				end
+				m.heads = nil
 			end
+			net.merge = nil
 			-- heads of THIS trunk that never reached the live flow: their
 			-- rows stall (live heads are fine — canonical outputs dead-end;
 			-- other trunks' heads are someone else's business)
@@ -1602,134 +1657,128 @@ function router.route_pass(params, rs, budget)
 
 		local function converge_trunk(net, trunk)
 			net.active_trunk = trunk
-			-- canonical trunk = the bottom PRODUCER row of this trunk group.
-			-- Nets fed only by user input belts have nothing to pre-converge
-			-- onto; their extra heads merge into consumer flow later.
-			local canon, nheads = nil, 0
-			for i = #net.heads, 1, -1 do
-				local h2 = net.heads[i]
-				if (h2.trunk or 1) == trunk then
-					nheads = nheads + 1
-					if h2.is_row and not canon then canon = h2 end
+			if not net.converging then
+				checkpoint(g, #net.heads / 4 + 8)
+				-- canonical trunk = the bottom PRODUCER row of this trunk group.
+				-- Nets fed only by user input belts have nothing to pre-converge
+				-- onto; their extra heads merge into consumer flow later.
+				local canon, nheads = nil, 0
+				for i = #net.heads, 1, -1 do
+					local h2 = net.heads[i]
+					if (h2.trunk or 1) == trunk then
+						nheads = nheads + 1
+						if h2.is_row and not canon then canon = h2 end
+					end
 				end
-			end
-			if not canon or nheads <= 1 then
-				-- a single-row trunk is trivially converged: its one row
-				-- IS the canonical flow. A consumer may legally branch
-				-- mid-belt through a splitter (when the head's straight
-				-- extension is reserved), leaving the canonical head as
-				-- the usual dead-end — mark the row live so the stall
-				-- check doesn't count a functional row as stuck (sweep
-				-- find: single-row iron plates flagged "unmerged")
-				if canon and canon.src then net.live[canon.src] = true end
-				if canon and canon.lanes then
+				if not canon or nheads <= 1 then
+					-- a single-row trunk is trivially converged: its one row
+					-- IS the canonical flow. A consumer may legally branch
+					-- mid-belt through a splitter (when the head's straight
+					-- extension is reserved), leaving the canonical head as
+					-- the usual dead-end — mark the row live so the stall
+					-- check doesn't count a functional row as stuck (sweep
+					-- find: single-row iron plates flagged "unmerged")
+					if canon and canon.src then net.live[canon.src] = true end
+					if canon and canon.lanes then
+						net.lane_trunks = net.lane_trunks or {}
+						net.lane_trunks[trunk] = true
+					end
+					if _AF_DEBUG and nheads > 0 then
+						print(string.format("CONVERGE SKIP %s trunk=%d heads=%d canon=%s",
+							net.item, trunk, nheads, tostring(canon and true)))
+					end
+					return
+				end
+				if _AF_DEBUG then
+					print(string.format("CONVERGE %s trunk=%d canon=(%d,%d) src=%s heads=%d",
+						net.item, trunk, canon.x, canon.y, tostring(canon.src), nheads))
+				end
+				if canon.src then net.live[canon.src] = true end
+				net.lane_load = net.lane_load or {}
+				if canon.lanes then
+					-- a source that fills both lanes (a mirrored row pair)
+					net.lane_load[trunk] = { L = canon.lanes.L or 0,
+						R = canon.lanes.R or 0 }
 					net.lane_trunks = net.lane_trunks or {}
 					net.lane_trunks[trunk] = true
+				else
+				net.lane_load[trunk] = { L = 0, R = canon.rate or 0 }
+				-- 0.2.2 round 4: the canonical row's lane group rides R
+				net.canon_seg = net.canon_seg or {}
+				net.canon_seg[trunk] = canon.lane_seg
 				end
-				if _AF_DEBUG and nheads > 0 then
-					print(string.format("CONVERGE SKIP %s trunk=%d heads=%d canon=%s",
-						net.item, trunk, nheads, tostring(canon and true)))
+				-- keep the trunk's straight extension clear while merging: sink
+				-- routes grow from the canonical head, and merge paths crawling
+				-- along this line entomb it before any sink can route
+				local saves2 = {}
+				local px5, py5 = canon.x + DX[canon.dir], canon.y + DY[canon.dir]
+				for _ = 1, 24 do
+					if not inb(g, px5, py5) then break end
+					local id5 = cid(g, px5, py5)
+					local o5 = g.occ[id5]
+					if o5 == nil or (type(o5) == "table" and o5.front == net.item) then
+						saves2[#saves2 + 1] = { id5, o5 }
+						g.occ[id5] = true
+					elseif o5 ~= true then
+						break
+					end
+					px5, py5 = px5 + DX[canon.dir], py5 + DY[canon.dir]
 				end
-				return
-			end
-			if _AF_DEBUG then
-				print(string.format("CONVERGE %s trunk=%d canon=(%d,%d) src=%s heads=%d",
-					net.item, trunk, canon.x, canon.y, tostring(canon.src), nheads))
-			end
-			if canon.src then net.live[canon.src] = true end
-			net.lane_load = net.lane_load or {}
-			if canon.lanes then
-				-- a source that fills both lanes (a mirrored row pair)
-				net.lane_load[trunk] = { L = canon.lanes.L or 0,
-					R = canon.lanes.R or 0 }
-				net.lane_trunks = net.lane_trunks or {}
-				net.lane_trunks[trunk] = true
-			else
-			net.lane_load[trunk] = { L = 0, R = canon.rate or 0 }
-			-- 0.2.2 round 4: the canonical row's lane group rides R
-			net.canon_seg = net.canon_seg or {}
-			net.canon_seg[trunk] = canon.lane_seg
-			end
-			-- keep the trunk's straight extension clear while merging: sink
-			-- routes grow from the canonical head, and merge paths crawling
-			-- along this line entomb it before any sink can route
-			local saves2 = {}
-			local px5, py5 = canon.x + DX[canon.dir], canon.y + DY[canon.dir]
-			for _ = 1, 24 do
-				if not inb(g, px5, py5) then break end
-				local id5 = cid(g, px5, py5)
-				local o5 = g.occ[id5]
-				if o5 == nil or (type(o5) == "table" and o5.front == net.item) then
-					saves2[#saves2 + 1] = { id5, o5 }
-					g.occ[id5] = true
-				elseif o5 ~= true then
-					break
-				end
-				px5, py5 = px5 + DX[canon.dir], py5 + DY[canon.dir]
+				net.converging = {canon = canon, saves = saves2}
 			end
 			merge_net(net)
-			seal_upstream(net, canon)
-			for _, sv in ipairs(saves2) do g.occ[sv[1]] = sv[2] end
+			seal_upstream(net, net.converging.canon)
+			for _, sv in ipairs(net.converging.saves) do g.occ[sv[1]] = sv[2] end
+			net.converging = nil
 		end
 
 		local function converge(net)
 			if net.converged then return end
-			net.converged = true
-			for t = 1, (net.trunks or 1) do
+			for t = net.converge_index or 1, (net.trunks or 1) do
+				net.converge_index = t
 				converge_trunk(net, t)
 			end
+			net.converge_index, net.converged = nil, true
 		end
 
-		-- route every sink (failed-first order from the previous pass); an
-		-- item's leftover rows merge right after its last sink, while the
-		-- map is as empty as it will ever be
-		local last_pos = {}
-		for p, si in ipairs(order) do
-			if not plan.sinks[si].passive then
-				last_pos[plan.sinks[si].item] = p
-			end
-		end
-		for p, si in ipairs(order) do
-			local sink = plan.sinks[si]
-			if sink.passive then
-				-- S10 (DESIGN 4.7): the packed far row is fed by its
-				-- junction sinks A/B; it registers for the harness's
-				-- row-end/terminal classification only, never routing
-			else
-			local net = ensure_net(sink.item)
-			if net then
-				converge(net)
-				net.active_trunk = net.sink_trunk[sink] or 1
-			end
+		local function route_sink(sink, si, net)
 			if not net then
 				result.unrouted[#result.unrouted + 1] = sink.item .. " (no source)"
 				failed[#failed + 1] = si
 				failed_reason[si] = "no-source"
 			else
-				local sinkset, sink_list = {}, {}
-				if sink.headon then
-					-- full-capacity input belt: deliveries enter head-on at
-					-- the tail only, preserving both lanes of the flow
-					local tail = sink.cells[1]
-					if tail and inb(g, tail.x, tail.y) then
-						sinkset[cid(g, tail.x, tail.y)] = sink.rdir or EAST
-						sink_list[#sink_list + 1] = tail
-					end
-				else
-					for _, c in ipairs(sink.cells) do
-						if inb(g, c.x, c.y) and c.x <= (sink.serve_x or huge) then
-							sinkset[cid(g, c.x, c.y)] = sink.rdir or EAST
-							sink_list[#sink_list + 1] = c
+				local input = a.input
+				if not input then
+					checkpoint(g, #sink.cells / 16 + 4)
+					input = {set = {}, list = {}}
+					a.input = input
+					local sinkset, sink_list = input.set, input.list
+					if sink.headon then
+						-- full-capacity input belt: deliveries enter head-on at
+						-- the tail only, preserving both lanes of the flow
+						local tail = sink.cells[1]
+						if tail and inb(g, tail.x, tail.y) then
+							sinkset[cid(g, tail.x, tail.y)] = sink.rdir or EAST
+							sink_list[#sink_list + 1] = tail
+						end
+					else
+						for _, c in ipairs(sink.cells) do
+							if inb(g, c.x, c.y) and c.x <= (sink.serve_x or huge) then
+								sinkset[cid(g, c.x, c.y)] = sink.rdir or EAST
+								sink_list[#sink_list + 1] = c
+							end
 						end
 					end
 				end
 				---@type table?, table?, string?
 				local pieces, seed, reason = nil, nil, "no-goal"
-				if #sink_list > 0 then
+				if #input.list > 0 then
 					local opts = sink.headon and (sink.rate or 0) > params.belt_set.items_per_sec / 2 + 1e-9
 						and { backfeed_only = true } or nil
-					pieces, seed, reason = route_once(g, sink.item, net,
-						sinkset, sink_list, max_span, opts)
+					if not a.relaxed then
+						pieces, seed, reason = route_once(g, sink.item, net,
+							input.set, input.list, max_span, opts)
+					end
 					if not pieces and net.lane_trunks
 						and net.lane_trunks[net.active_trunk or 1] then
 						-- strict-first relaxed-retry (S6b): a lane-bearing
@@ -1739,10 +1788,13 @@ function router.route_pass(params, rs, budget)
 						-- real green-45's stepping stone; jamming taps are
 						-- caught by the live gate, then the repair ladder
 						-- drops pairs)
+						a.relaxed = true
 						pieces, seed, reason = route_once(g, sink.item, net,
-							sinkset, sink_list, max_span, opts, true)
+							input.set, input.list, max_span, opts, true)
+						a.relaxed = nil
 					end
 				end
+				a.input = nil
 				if pieces then
 					commit(g, net, pieces, ctx)
 					if seed.head then remove_head(g, net, seed.head) end
@@ -1777,13 +1829,30 @@ function router.route_pass(params, rs, budget)
 					failed[#failed + 1] = si
 				end
 			end
-			if net and last_pos[sink.item] == p and #net.heads > 0 then
-				for t = 1, (net.trunks or 1) do
-					net.active_trunk = t
-					merge_net(net)
+		end
+
+		-- Merge leftover rows immediately after the item's last consumer.
+		for p = a.pos, #order do
+			a.pos = p
+			local si = order[p]
+			local sink = plan.sinks[si]
+			if not sink.passive then
+				local net = ensure_net(sink.item)
+				if net then converge(net) end
+				if not a.merging then
+					if net then net.active_trunk = net.sink_trunk[si] or 1 end
+					route_sink(sink, si, net)
+					a.merging = true
 				end
+				if net and a.last_pos[sink.item] == p and (#net.heads > 0 or a.trunk) then
+					for t = a.trunk or 1, (net.trunks or 1) do
+						a.trunk, net.active_trunk = t, t
+						merge_net(net)
+					end
+				end
+				a.merging, a.trunk = nil, nil
 			end
-			end
+			a.pos = p + 1
 		end
 
 		-- converge TARGET outputs: nothing consumes them, so their rows never
@@ -1792,108 +1861,120 @@ function router.route_pass(params, rs, budget)
 		-- SOUTH-facing stub in the margin: descending merge paths join it (or
 		-- each other, chaining upward) with naturally parallel geometry, and
 		-- the stub's end is the plan's single tap point.
-		for _, item in ipairs(params.targets or {}) do
+		local targets = params.targets or {}
+		for i = a.target, #targets do
+			a.target = i
+			local item = targets[i]
 			local net = ensure_net(item)
 			if net and not net.converged then
-				net.converged = true
-				for t = 1, (net.trunks or 1) do
-					net.active_trunk = t
-					local canon, nheads = nil, 0
-					for i = #net.heads, 1, -1 do
-						local h2 = net.heads[i]
-						if (h2.trunk or 1) == t then
-							nheads = nheads + 1
-							if not canon then canon = h2 end
-						end
-					end
-					-- with a loader mod present, the target's dead end gets a
-					-- CONSUMING infinity loader: the output vanishes into
-					-- infinity so sandbox players watch the factory RUN instead
-					-- of back up. Real games have no loader prototype (same
-					-- gate as the input loaders) and keep the plain dead end.
-					local function void_at(vx, vy, vd)
-						if not params.loader then return false end
-						if not inb(g, vx, vy) then return false end
-						local o = g.occ[cid(g, vx, vy)]
-						if o ~= nil and not (type(o) == "table"
-							and o.front == net.item) then
-							return false
-						end
-						ctx.ops[#ctx.ops + 1] = { name = params.loader,
-							x = vx, y = vy, dir = D2GAME[vd],
-							belt_type = "input" }
-						g.occ[cid(g, vx, vy)] = true
-						return true
-					end
-					if canon and nheads > 1 then
-						if canon.src then net.live[canon.src] = true end
-						net.lane_load = net.lane_load or {}
-						if canon.lanes then
-							net.lane_load[t] = { L = canon.lanes.L or 0,
-								R = canon.lanes.R or 0 }
-						else
-						net.lane_load[t] = { L = 0, R = canon.rate or 0 }
-						net.canon_seg = net.canon_seg or {}
-						net.canon_seg[t] = canon.lane_seg
-						end
-						local sx2, sy2 = canon.x + DX[canon.dir], canon.y + DY[canon.dir]
-						local stub_ok = inb(g, sx2, sy2 + 2)
-							and free_for(g, cid(g, sx2, sy2), item)
-							and free_for(g, cid(g, sx2, sy2 + 1), item)
-							and free_for(g, cid(g, sx2, sy2 + 2), item)
-						-- the stub's mouth must not be someone's belt: an
-						-- interior trunk's stub would side-load its whole
-						-- flow into whatever runs below (gears into a plate
-						-- feed line). A free mouth gets blocked off below;
-						-- a solid one is a true dead end; a belt is a leak.
-						-- BOTH kinds of belt count: router-routed cells
-						-- (table records) AND belts the layout or the player
-						-- already placed (plain obstacles to the router, but
-						-- they still side-load — one such stub poured iron
-						-- ore onto the seeder's jelly input belt)
-						if stub_ok and inb(g, sx2, sy2 + 3)
-							and (type(g.occ[cid(g, sx2, sy2 + 3)]) == "table"
-								or g.belt_under[cid(g, sx2, sy2 + 3)]) then
-							stub_ok = false
-						end
-						if stub_ok then
-							commit(g, net, {
-								{ kind = "belt", x = sx2, y = sy2, dir = 3 },
-								{ kind = "belt", x = sx2, y = sy2 + 1, dir = 3 },
-								{ kind = "belt", x = sx2, y = sy2 + 2, dir = 3 },
-							}, ctx)
-							remove_head(g, net, canon)
-							-- the stub's end: a voider loader, or failing
-							-- that it stays a true dead end
-							if not void_at(sx2, sy2 + 3, 3)
-								and inb(g, sx2, sy2 + 3)
-								and g.occ[cid(g, sx2, sy2 + 3)] == nil then
-								g.occ[cid(g, sx2, sy2 + 3)] = true
+				for t = a.trunk or 1, (net.trunks or 1) do
+					a.trunk, net.active_trunk = t, t
+					if not a.merging then
+						checkpoint(g, #net.heads / 4 + 8)
+						local canon, nheads = nil, 0
+						for i = #net.heads, 1, -1 do
+							local h2 = net.heads[i]
+							if (h2.trunk or 1) == t then
+								nheads = nheads + 1
+								if not canon then canon = h2 end
 							end
-						else
-							-- no room for a stub: dead-end the head in
-							-- place (voider if it fits)
-							local fx, fy = canon.x + DX[canon.dir], canon.y + DY[canon.dir]
-							if not void_at(fx, fy, canon.dir)
-								and inb(g, fx, fy) then
-								local o = g.occ[cid(g, fx, fy)]
-								if o == nil or (type(o) == "table"
-									and o.front == net.item) then
-									g.occ[cid(g, fx, fy)] = true
+						end
+						-- with a loader mod present, the target's dead end gets a
+						-- CONSUMING infinity loader: the output vanishes into
+						-- infinity so sandbox players watch the factory RUN instead
+						-- of back up. Real games have no loader prototype (same
+						-- gate as the input loaders) and keep the plain dead end.
+						local function void_at(vx, vy, vd)
+							if not params.loader then return false end
+							if not inb(g, vx, vy) then return false end
+							local o = g.occ[cid(g, vx, vy)]
+							if o ~= nil and not (type(o) == "table"
+								and o.front == net.item) then
+								return false
+							end
+							ctx.ops[#ctx.ops + 1] = { name = params.loader,
+								x = vx, y = vy, dir = D2GAME[vd],
+								belt_type = "input" }
+							g.occ[cid(g, vx, vy)] = true
+							return true
+						end
+						if canon and nheads > 1 then
+							if canon.src then net.live[canon.src] = true end
+							net.lane_load = net.lane_load or {}
+							if canon.lanes then
+								net.lane_load[t] = { L = canon.lanes.L or 0,
+									R = canon.lanes.R or 0 }
+							else
+							net.lane_load[t] = { L = 0, R = canon.rate or 0 }
+							net.canon_seg = net.canon_seg or {}
+							net.canon_seg[t] = canon.lane_seg
+							end
+							local sx2, sy2 = canon.x + DX[canon.dir], canon.y + DY[canon.dir]
+							local stub_ok = inb(g, sx2, sy2 + 2)
+								and free_for(g, cid(g, sx2, sy2), item)
+								and free_for(g, cid(g, sx2, sy2 + 1), item)
+								and free_for(g, cid(g, sx2, sy2 + 2), item)
+							-- the stub's mouth must not be someone's belt: an
+							-- interior trunk's stub would side-load its whole
+							-- flow into whatever runs below (gears into a plate
+							-- feed line). A free mouth gets blocked off below;
+							-- a solid one is a true dead end; a belt is a leak.
+							-- BOTH kinds of belt count: router-routed cells
+							-- (table records) AND belts the layout or the player
+							-- already placed (plain obstacles to the router, but
+							-- they still side-load — one such stub poured iron
+							-- ore onto the seeder's jelly input belt)
+							if stub_ok and inb(g, sx2, sy2 + 3)
+								and (type(g.occ[cid(g, sx2, sy2 + 3)]) == "table"
+									or g.belt_under[cid(g, sx2, sy2 + 3)]) then
+								stub_ok = false
+							end
+							if stub_ok then
+								commit(g, net, {
+									{ kind = "belt", x = sx2, y = sy2, dir = 3 },
+									{ kind = "belt", x = sx2, y = sy2 + 1, dir = 3 },
+									{ kind = "belt", x = sx2, y = sy2 + 2, dir = 3 },
+								}, ctx)
+								remove_head(g, net, canon)
+								-- the stub's end: a voider loader, or failing
+								-- that it stays a true dead end
+								if not void_at(sx2, sy2 + 3, 3)
+									and inb(g, sx2, sy2 + 3)
+									and g.occ[cid(g, sx2, sy2 + 3)] == nil then
+									g.occ[cid(g, sx2, sy2 + 3)] = true
+								end
+							else
+								-- no room for a stub: dead-end the head in
+								-- place (voider if it fits)
+								local fx, fy = canon.x + DX[canon.dir], canon.y + DY[canon.dir]
+								if not void_at(fx, fy, canon.dir)
+									and inb(g, fx, fy) then
+									local o = g.occ[cid(g, fx, fy)]
+									if o == nil or (type(o) == "table"
+										and o.front == net.item) then
+										g.occ[cid(g, fx, fy)] = true
+									end
 								end
 							end
+							a.merging = true
+						elseif canon then
+							-- single producer row: nothing to converge, but the
+							-- lone head still deserves its voider
+							void_at(canon.x + DX[canon.dir],
+								canon.y + DY[canon.dir], canon.dir)
 						end
+					end
+					if a.merging then
 						merge_net(net)
-					elseif canon then
-						-- single producer row: nothing to converge, but the
-						-- lone head still deserves its voider
-						void_at(canon.x + DX[canon.dir],
-							canon.y + DY[canon.dir], canon.dir)
+						a.merging = nil
 					end
 				end
+				a.trunk, net.converged = nil, true
 			end
+			a.target = i + 1
 		end
 
+		checkpoint(g, #plan.sinks / 4 + 4)
 		-- lane-budget audit: a trunk lane loaded far beyond half a belt
 		-- means some row's flow can never inject (it stalls completely)
 		result.lane_overloads = 0
@@ -1957,17 +2038,15 @@ function router.route_pass(params, rs, budget)
 	if budget then
 		local ok, r1, r2, r3, r4, r5 = pcall(run_pass)
 		if not ok then
-			-- the budget ran out mid-pass: rs.rz keeps the finished searches
-			-- and the checkpoint; the next call replays and goes on
 			if r1 == SUSPEND then return false end
-			rs.rz = nil
+			rs.active = nil
 			error(r1, 0)
 		end
 		g, result, ctx, failed, unmerged_items = r1, r2, r3, r4, r5
-		rs.rz = nil
 	else
 		g, result, ctx, failed, unmerged_items = run_pass()
 	end
+	rs.active = nil
 	rs.total_expansions = total_expansions
 	if g.hwork then rs.hwork = (rs.hwork or 0) + g.hwork end
 
@@ -2012,13 +2091,16 @@ function router.route_pass(params, rs, budget)
 		rs.done = true
 		return true
 	end
+	if order_key and (not exp_cap or total_expansions < exp_cap) then
+		rs.history[order_key] = {exp = result.pass_expansions, order = next_order}
+	end
 	rs.order = next_order
 	if pass >= cfg.passes then rs.done = true end
 	return true
 end
 
 -- emit the best pass's entities; the route's result
-function router.route_finish(params, rs)
+function router.route_finish(params, rs, budget)
 	local surface = params.surface
 	local best = rs.best
 	local total_expansions = rs.total_expansions
@@ -2026,8 +2108,11 @@ function router.route_finish(params, rs)
 	-- emit the best pass's entities (build failures were never counted:
 	-- build_failed is observation only, for the harness and verify)
 	local real = params.build == "real"
-	local build_failed = 0
-	for _, op in ipairs(best.ops) do
+	local first = rs.emit_next or 1
+	local last = budget and math.min(#best.ops, first + budget - 1) or #best.ops
+	local build_failed = rs.emit_failed or 0
+	for index = first, last do
+		local op = best.ops[index]
 		if op.remove_belt then
 			destroy_belt(surface, op.x, op.y)
 		else
@@ -2037,6 +2122,11 @@ function router.route_finish(params, rs)
 			end
 		end
 	end
+	if last < #best.ops then
+		rs.emit_next, rs.emit_failed = last + 1, build_failed
+		return nil
+	end
+	rs.emit_next, rs.emit_failed = nil, nil
 	best.result.build_failed = build_failed
 	best.result.expansions = total_expansions
 	best.result.attempted_passes = rs.pass
@@ -2065,6 +2155,13 @@ function router.route_finish(params, rs)
 			end
 			print(string.format("NET %3d %s", y2, table.concat(row)))
 		end
+	end
+	if rs.inputs and params.cache and total_expansions >= 1000 then
+		local cache = params.cache
+		if #cache == 8 then table.remove(cache, 1) end
+		cache[#cache + 1] = {inputs = rs.inputs, cap = exp_cap,
+			exhausted = best.result.budget_exhausted, exp = total_expansions,
+			pass = rs.pass, best = best}
 	end
 	return best.result
 end

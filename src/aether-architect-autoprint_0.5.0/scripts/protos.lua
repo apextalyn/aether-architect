@@ -7,8 +7,9 @@ function protos.conditions_ok(conditions, surface)
 	if not conditions then return true end
 	for _, c in pairs(conditions) do
 		local value = surface.get_property(c.property)
-		if c.min and value < c.min then return false end
-		if c.max and value > c.max then return false end
+		if (c.min and value < c.min) or (c.max and value > c.max) then
+			return false, c, value
+		end
 	end
 	return true
 end
@@ -542,19 +543,33 @@ function protos.fluid_outputs(proto, edge)
 	return fluid_conns(proto, edge, "output")
 end
 
--- Built-in machine productivity (foundry/biochamber/EM plant carry +50%),
--- applied only when the recipe allows the productivity effect (runtime
--- shape: LuaRecipePrototype.allowed_effects.productivity). Research
--- bonuses are deliberately ignored — they change over time and a plan
--- provisioned without them only oversupplies, never starves.
-function protos.prod_bonus(recipe_proto, machine_proto)
+-- A recipe can forbid productivity modules and still receive built-in
+-- productivity and the force's recipe productivity research.
+function protos.prod_bonus(recipe_proto, machine_proto, force)
 	if not (recipe_proto and machine_proto) then return 0 end
-	local ok, allowed = pcall(function() return recipe_proto.allowed_effects end)
-	if not ok or not (allowed and allowed.productivity) then return 0 end
-	local ok2, base = pcall(function()
-		return machine_proto.effect_receiver.base_effect.productivity
-	end)
-	return (ok2 and base) or 0
+	local receiver = machine_proto.effect_receiver
+	local base = receiver and receiver.base_effect and receiver.base_effect.productivity or 0
+	local recipe = force and force.recipes[recipe_proto.name]
+	return math.min(recipe_proto.maximum_productivity or math.huge,
+		base + (recipe and recipe.productivity_bonus or 0))
+end
+
+function protos.product_amount(recipe, index, product, productivity)
+	if recipe.get_product_amount then
+		return recipe.get_product_amount(index, productivity or 0)
+	end
+	-- Spoiling in a chest uses a synthetic recipe with a fixed output.
+	return product.amount
+end
+
+function protos.item_output(recipe, productivity)
+	local amount = 0
+	for i, product in ipairs(recipe.products) do
+		if product.type == "item" then
+			amount = amount + protos.product_amount(recipe, i, product, productivity)
+		end
+	end
+	return amount
 end
 
 -- The item a burner crafting machine eats (biochambers: nutrients).

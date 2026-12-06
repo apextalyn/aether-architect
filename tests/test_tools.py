@@ -18,7 +18,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / "tools"
 PYTHON = sys.executable
-VERSION = "0.4.9"
+VERSION = "0.5.0"
 
 sys.path.insert(0, str(TOOLS))
 import common  # noqa: E402
@@ -35,7 +35,7 @@ def sha(path):
 
 def copy_project(destination):
     """Copy only what the offline build needs (no .runtime, data or archive)."""
-    for name in ("README_RU.md", "HISTORY_RU.md", "AGENTS.md", ".gitignore", ".gitattributes"):
+    for name in ("README.md", "README_RU.md", "HISTORY_RU.md", "AGENTS.md", ".gitignore", ".gitattributes"):
         shutil.copy2(ROOT / name, destination / name)
     for folder in ("src", "tools", "tests", "docs", "vendor", "dist", "assets"):
         shutil.copytree(ROOT / folder, destination / folder,
@@ -54,8 +54,9 @@ class CurrentVersion(unittest.TestCase):
     def test_only_current_source_and_artifacts_in_tree(self):
         self.assertEqual({p.name for p in (ROOT / "src").iterdir()}
                          - {f"{common.MOD}_{v}" for v in ("0.4.2", "0.4.3", "0.4.4", "0.4.5", "0.4.6", "0.4.7", "0.4.8")}, {common.SOURCE.name})
-        expected = {VERSION, common.INSTALL.name, common.DEV.name, "aether-architect_0.4.8-dev.zip"}
-        for version in ("0.4.2", "0.4.3", "0.4.4", "0.4.5", "0.4.6", "0.4.7", "0.4.8"):
+        expected = {VERSION, common.INSTALL.name, common.DEV.name, "aether-architect_0.4.8-dev.zip",
+                    "aether-architect_0.4.9-dev.zip", f"aether-architect-{VERSION}-acceptance.zip"}
+        for version in ("0.4.2", "0.4.3", "0.4.4", "0.4.5", "0.4.6", "0.4.7", "0.4.8", "0.4.9"):
             expected.update((version, f"{common.MOD}_{version}.zip"))
         self.assertEqual({path.name for path in common.DIST.iterdir()} - expected, set())
 
@@ -90,7 +91,8 @@ class CurrentVersion(unittest.TestCase):
             for target in sorted(set(link.findall(text))):
                 if "*" in target or target.startswith("archive/"):
                     continue
-                if target.startswith(("dist/0.4.3/", "dist/0.4.4/", "dist/0.4.5/", "dist/0.4.6/", "dist/0.4.7/")):
+                if target.startswith(("dist/0.4.3/", "dist/0.4.4/", "dist/0.4.5/", "dist/0.4.6/",
+                                      "dist/0.4.7/", "dist/0.4.9/")):
                     continue  # historical reports are optional in the current dev ZIP
                 if target in (f"dist/{VERSION}/manifest.json", f"dist/{common.INSTALL.name}",
                               f"dist/{common.DEV.name}"):
@@ -167,7 +169,7 @@ class CommandLine(unittest.TestCase):
             copy = Path(temp)
             copy_project(copy)
             (copy / "vendor/autoprint-fixed_0.2.2.zip").unlink()
-            result = run_tool(copy / "tools/build_049.py", cwd=temp)
+            result = run_tool(copy / "tools/build_050.py", cwd=temp)
             self.assertEqual(result.returncode, 1)
             self.assertIn("error: missing: vendor/autoprint-fixed_0.2.2.zip", result.stderr)
             self.assertNotIn("Traceback", result.stderr)
@@ -182,7 +184,7 @@ class Build(unittest.TestCase):
         cls.copy = Path(cls.temp.name) / "project"
         cls.copy.mkdir()
         copy_project(cls.copy)
-        cls.build = run_tool(cls.copy / "tools/build_049.py", cwd=cls.temp.name)
+        cls.build = run_tool(cls.copy / "tools/build_050.py", cwd=cls.temp.name)
 
     @classmethod
     def tearDownClass(cls):
@@ -195,6 +197,22 @@ class Build(unittest.TestCase):
         built = self.copy / "dist" / common.INSTALL.name
         reference = json.loads((common.EVIDENCE / "reference.json").read_bytes())
         self.assertEqual(sha(built), reference["sha256"])
+
+    def test_working_build_packages_current_source_without_writing_dist(self):
+        with tempfile.TemporaryDirectory() as temp:
+            copy = Path(temp)
+            copy_project(copy)
+            before = {path: sha(path) for path in (copy / "dist").rglob("*") if path.is_file()}
+            result = run_tool(copy / "tools/build_050.py", "--working", cwd=temp)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            package = copy / ".runtime" / "working" / common.INSTALL.name
+            with zipfile.ZipFile(package) as archive:
+                for path in common.SOURCE.rglob("*"):
+                    if path.is_file():
+                        name = path.relative_to(common.SOURCE).as_posix()
+                        self.assertEqual(archive.read(f"{common.SOURCE.name}/{name}"), path.read_bytes())
+            self.assertEqual({path: sha(path) for path in (copy / "dist").rglob("*")
+                              if path.is_file()}, before)
 
     def test_install_zip_layout(self):
         with zipfile.ZipFile(self.copy / "dist" / common.INSTALL.name) as archive:
@@ -216,10 +234,11 @@ class Build(unittest.TestCase):
         with zipfile.ZipFile(self.copy / "dist" / common.DEV.name) as archive:
             self.assertIsNone(archive.testzip())
             names = [n.split("/", 1)[1] for n in archive.namelist()]
-        for required in ("README_RU.md", "tools/build_049.py", "tools/common.py",
+        for required in ("README_RU.md", "tools/build_050.py", "tools/common.py",
                          "tests/test_tools.py", "vendor/autoprint-fixed_0.2.2.zip",
                          "assets/AA-logo.png", "assets/AA-shortcut.png", "assets/AA-shortcut-small.png",
                          "dist/aether-architect-autoprint_0.4.8.zip",
+                         "dist/aether-architect-autoprint_0.4.9.zip",
                          f"dist/{common.INSTALL.name}"):
             self.assertIn(required, names)
         self.assertFalse([n for n in names
@@ -240,7 +259,7 @@ class Build(unittest.TestCase):
     def test_build_is_deterministic(self):
         before = (sha(self.copy / "dist" / common.INSTALL.name),
                   sha(self.copy / "dist" / common.DEV.name))
-        again = run_tool(self.copy / "tools/build_049.py", cwd=self.temp.name)
+        again = run_tool(self.copy / "tools/build_050.py", cwd=self.temp.name)
         self.assertEqual(again.returncode, 0, again.stderr)
         after = (sha(self.copy / "dist" / common.INSTALL.name),
                  sha(self.copy / "dist" / common.DEV.name))
@@ -252,7 +271,7 @@ class Build(unittest.TestCase):
             with zipfile.ZipFile(dev) as archive:
                 archive.extractall(clean)
             project = next(Path(clean).iterdir())
-            result = run_tool(project / "tools/build_049.py", cwd=clean)
+            result = run_tool(project / "tools/build_050.py", cwd=clean)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(sha(project / "dist" / common.INSTALL.name),
                              sha(self.copy / "dist" / common.INSTALL.name))
@@ -273,7 +292,7 @@ class Build(unittest.TestCase):
             copy_project(copy)
             readme = copy / "src" / common.SOURCE.name / "changelog.txt"
             readme.write_text(readme.read_text(encoding="utf8") + "\nextra\n", encoding="utf8")
-            result = run_tool(copy / "tools/build_049.py", cwd=temp)
+            result = run_tool(copy / "tools/build_050.py", cwd=temp)
             self.assertEqual(result.returncode, 1)
             self.assertIn("--refresh-reference", result.stderr)
 
@@ -283,9 +302,9 @@ class Build(unittest.TestCase):
             copy_project(copy)
             protos = copy / "src" / common.SOURCE.name / "scripts/miner.lua"
             protos.write_text(protos.read_text(encoding="utf8") + "\n-- edit\n", encoding="utf8")
-            result = run_tool(copy / "tools/build_049.py", "--refresh-reference", cwd=temp)
+            result = run_tool(copy / "tools/build_050.py", "--refresh-reference", cwd=temp)
             self.assertEqual(result.returncode, 1)
-            self.assertIn("miner.lua differs from 0.4.8", result.stderr)
+            self.assertIn("miner.lua differs from 0.4.9", result.stderr)
 
 
 if __name__ == "__main__":

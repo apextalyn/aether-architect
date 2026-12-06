@@ -5,7 +5,7 @@ import hashlib
 import re
 import sys
 
-VERSION = "0.4.9"
+VERSION = "0.5.0"
 MOD = "aether-architect-autoprint"
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "src" / f"{MOD}_{VERSION}"

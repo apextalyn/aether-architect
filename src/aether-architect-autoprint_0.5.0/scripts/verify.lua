@@ -57,6 +57,7 @@
 -- Only reads entities. Nothing on the classic GUI path calls it.
 
 local protos = require("scripts.protos")
+local heat = require("scripts.heat")
 
 local verify = {}
 
@@ -156,18 +157,6 @@ end
 
 local function tile_key(pos)
 	return key(math.floor(pos.x), math.floor(pos.y))
-end
-
-local function conditions_ok(conditions, surface)
-	if not conditions then return true end
-	for _, c in pairs(conditions) do
-		local ok, value = pcall(surface.get_property, c.property)
-		if ok then
-			if c.min and value < c.min then return false, c end
-			if c.max and value > c.max then return false, c end
-		end
-	end
-	return true
 end
 
 -- the box "outside the area" is looked for in when the caller gives no
@@ -430,6 +419,14 @@ local function belts_analyse(belts, summary, mixed, ctx)
 	end
 	local targets = ctx.targets or {}
 	local drain_exit = {}
+	if plan.drain_exit then
+		local e = by_tile[key(plan.drain_exit.x, plan.drain_exit.y)]
+		if e and is_dead_end_m(e) then drain_exit[e.unit_number] = true end
+	end
+	for _, port in ipairs(plan.waste_ports or {}) do
+		local e = by_tile[key(port.x, port.y)]
+		if e and is_dead_end_m(e) then drain_exit[e.unit_number] = true end
+	end
 	for _, sink in ipairs(plan.sinks or {}) do
 		if class_of(sink.item) == "@drain" then
 			local last = (sink.cells or {})[#(sink.cells or {})]
@@ -465,7 +462,7 @@ local function belts_analyse(belts, summary, mixed, ctx)
 	end
 	if not ctx.mine then
 		for _, e in ipairs(dead_list) do
-			if #sinks_on(e) == 0 then add_exit(e, "dead-end") end
+			if #sinks_on(e) == 0 and not drain_exit[e.unit_number] then add_exit(e, "dead-end") end
 		end
 		for _, e in pairs(voiders) do add_exit(e, "voider") end
 	end
@@ -860,7 +857,9 @@ local function feeds_check(ctx, ents, net, allowed)
 			table.insert(into[r.drop.unit_number], r)
 		end
 		if r.pickup and mach[r.pickup.unit_number] then
-			outof[r.pickup.unit_number] = (outof[r.pickup.unit_number] or 0) + 1
+		local u = r.pickup.unit_number
+		outof[u] = outof[u] or {}
+		outof[u][#outof[u] + 1] = r
 		end
 	end
 	local resolved = 0
@@ -973,10 +972,18 @@ local function feeds_check(ctx, ents, net, allowed)
 						x = e.position.x, y = e.position.y, item = item, role = role }, 10)
 				end
 			end
-			if next(m.makes) and not outof[e.unit_number] then
-				g.no_output = g.no_output + 1
-				push(g.no_output_at, { machine = e.name, recipe = m.recipe.name,
-					x = e.position.x, y = e.position.y }, 10)
+			for _, p in ipairs(m.recipe.products) do
+				if p.type == "item" then
+					local lifted = false
+					for _, r in ipairs(outof[e.unit_number] or {}) do
+						if r.drop and r.moves[p.name] then lifted = true break end
+					end
+					if not lifted then
+						g.no_output = g.no_output + 1
+						push(g.no_output_at, { machine = e.name, recipe = m.recipe.name,
+							item = p.name, x = e.position.x, y = e.position.y }, 10)
+					end
+				end
 			end
 		end
 	end
@@ -1572,12 +1579,13 @@ function verify.check_a(a)
 		stranded_sources = #net.stranded, stranded_at = first(net.stranded),
 		row_overruns = #net.overruns, row_overruns_at = first(net.overruns),
 		extra_exits = extra, targets_without_exit = no_exit,
+		rate_outlet_issues = plan.rate_outlet_issues or 0,
 		dead_ends = net.dead_counts,
 	}
 	g_belts.pass = g_belts.sinks_unfed == 0 and g_belts.joined_flows == 0
 		and g_belts.stray_dead_ends == 0 and g_belts.orphans == 0
 		and g_belts.stranded_sources == 0 and g_belts.row_overruns == 0
-		and extra == 0 and #no_exit == 0
+		and extra == 0 and #no_exit == 0 and g_belts.rate_outlet_issues == 0
 	groups.belts = g_belts
 
 	return { groups = groups, real = real, net = net, sushi_row = sushi_row }
@@ -1792,24 +1800,19 @@ local function flow_deliver(belts, plan, tol, missing)
 	return res
 end
 
-function verify.check_b(a, vs)
-	local s, psurf, built = a.surface, a.plan_surface, a.built
-	local area = built.area
-	local gp = built.gp
-	local real = vs.real
-	local result = a.result or {}
-	local plan = built.plan or {}
-	local groups = vs.groups
-	local ents = scan_ents(s, area)
-	local belts, poles, consumers, crafters = classify(ents)
-	local routes = built.routes or { unrouted = {}, unmerged = 0, lane_overloads = 0 }
-	local pipes_r = built.pipes or { unpiped = {} }
-	-- V7 reads the belt on each tail tile (belts_analyse's by_tile)
-	local net = { by_tile = {} }
-	for _, e in ipairs(belts) do
-		for _, k in ipairs(tiles_of(e)) do net.by_tile[k] = e end
-	end
+-- The slow audits share one fixed view of a candidate and advance between ticks.
+local B = {}
 
+function B.scan(a, vs)
+	local ents = scan_ents(a.surface, a.built.area)
+	local belts, poles, consumers, crafters = classify(ents)
+	vs.b = {ents = ents, belts = belts, poles = poles, consumers = consumers, crafters = crafters}
+	return "geometry"
+end
+
+function B.geometry(a, vs)
+	local s, psurf, area = a.surface, a.plan_surface, a.built.area
+	local ents, groups = vs.b.ents, vs.groups
 	-- geometry (V12) ------------------------------------------------------
 	local occ, overlaps = {}, {}
 	local n_overlap = 0
@@ -1844,7 +1847,7 @@ function verify.check_b(a, vs)
 			v = false
 			local ok, conds = pcall(function() return e.prototype.surface_conditions end)
 			if ok and conds and psurf then
-				local good, c = conditions_ok(conds, psurf)
+				local good, c = protos.conditions_ok(conds, psurf)
 				if not good then v = { property = c.property } end
 			end
 			unplaceable_by[e.name] = v
@@ -1873,6 +1876,12 @@ function verify.check_b(a, vs)
 	g_geo.pass = n_overlap == 0 and n_outside == 0 and n_unplaceable == 0
 	groups.geometry = g_geo
 
+	return "power"
+end
+
+function B.power(a, vs)
+	local s, gp, groups = a.surface, a.built.gp, vs.groups
+	local poles, consumers = vs.b.poles, vs.b.consumers
 	-- power (V10, V11) ----------------------------------------------------
 	local g_pow = { poles = #poles, consumers = #consumers, global_power = gp and true or false }
 	if gp then
@@ -1918,6 +1927,14 @@ function verify.check_b(a, vs)
 	end
 	groups.power = g_pow
 
+	return "fluids"
+end
+
+function B.fluids(a, vs)
+	local result = a.result or {}
+	local ents, crafters = vs.b.ents, vs.b.crafters
+	local real, groups = vs.real, vs.groups
+	local pipes_r = a.built.pipes or {unpiped = {}}
 	-- fluids (V8 piper, V9) -------------------------------------------------
 	local external_fluid = {}
 	for k in pairs(result.missing or {}) do
@@ -2001,6 +2018,17 @@ function verify.check_b(a, vs)
 		and fnet.unsupplied == 0 and fnet.undrained == 0 and fnet.product_supplied == 0
 	groups.fluids = g_fl
 
+	return "compact"
+end
+
+function B.compact(a, vs)
+	local built, groups = a.built, vs.groups
+	local plan, routes = built.plan or {}, built.routes or {}
+	local ents, belts = vs.b.ents, vs.b.belts
+	local by_tile = {}
+	for _, e in ipairs(belts) do
+		for _, k in ipairs(tiles_of(e)) do by_tile[k] = e end
+	end
 	-- compact (V2, V5, V7, V13) ---------------------------------------------
 	local g_c = { geometry_mismatch = plan.geometry_mismatch or 0,
 		lane_slack = 0, lane_slack_at = {}, tails = 0, tails_at = {},
@@ -2066,23 +2094,14 @@ function verify.check_b(a, vs)
 					demand = round(d, 3), supply = round(sup, 3) }, 10)
 			end
 		end
-		-- V15: delivered flow over the built belts (flow_deliver above).
-		-- Inside the u block like V5/V14: compact candidates AND the
-		-- engine's in-job classic reference (the job's u rides every eval),
-		-- never the classic GUI build (no verify) - classic blueprints
-		-- cannot move (G-HASH); the reference's ok_classic can.
-		local fd = flow_deliver(belts, plan, verify.FLOW_TOL,
-			result.missing)
-		g_c.flow_short = fd.short
-		g_c.flow_short_at = fd.short_at
-		if #fd.cyclic > 0 then g_c.flow_cyclic = fd.cyclic end
+
 	end
 	-- V7: tail integrity. One perpendicular input turns a tail into a curve
 	-- (both lanes kept); two inputs on a tail is the defect
 	for i, sk in ipairs(plan.sinks or {}) do
 		if not sk.item:match("^drain/") then
 			local c = (sk.cells or {})[1]
-			local e = c and net.by_tile[key(c.x, c.y)]
+			local e = c and by_tile[key(c.x, c.y)]
 			if e and e.type == "transport-belt" then
 				local ok, bn = pcall(function() return e.belt_neighbours end)
 				local n = (ok and bn and bn.inputs) and #bn.inputs or 0
@@ -2156,9 +2175,34 @@ function verify.check_b(a, vs)
 	end
 	g_c.pass = g_c.geometry_mismatch == 0 and g_c.lane_slack == 0
 		and g_c.tails == 0 and g_c.slots == 0 and g_c.trunk_cover == 0
-		and (g_c.flow_short or 0) == 0
 	groups.compact = g_c
 
+	return "flow"
+end
+
+function B.flow(a, vs)
+	if a.u and a.built.belt_set then
+		local g_c = vs.groups.compact
+		-- V15: delivered flow over the built belts (flow_deliver above).
+		-- Inside the u block like V5/V14: compact candidates AND the
+		-- engine's in-job classic reference (the job's u rides every eval),
+		-- never the classic GUI build (no verify) - classic blueprints
+		-- cannot move (G-HASH); the reference's ok_classic can.
+		local fd = flow_deliver(vs.b.belts, a.built.plan or {}, verify.FLOW_TOL,
+			(a.result or {}).missing)
+		g_c.flow_short = fd.short
+		g_c.flow_short_at = fd.short_at
+		if #fd.cyclic > 0 then g_c.flow_cyclic = fd.cyclic end
+		g_c.pass = g_c.pass and fd.short == 0
+	end
+	vs.b = nil
+	return "verdict"
+end
+
+function B.verdict(a, vs)
+	local s, psurf, built = a.surface, a.plan_surface, a.built
+	local area, gp, plan = built.area, built.gp, built.plan or {}
+	local groups = vs.groups
 	-- verdict -------------------------------------------------------------
 	local fails = {}
 	local COUNTERS = {
@@ -2166,7 +2210,7 @@ function verify.check_b(a, vs)
 			"overloaded_steps" },
 		route = { "unrouted", "unmerged", "lane_overloads", "unpiped" },
 		belts = { "sinks_unfed", "joined_flows", "stray_dead_ends", "orphans",
-			"stranded_sources", "row_overruns", "extra_exits" },
+			"stranded_sources", "row_overruns", "extra_exits", "rate_outlet_issues" },
 		feeds = { "unfed_ingredients", "foreign_drops", "no_output", "bad_supplies",
 			"unliftable_ends", "tap_steals" },
 		fluids = { "unconnected", "unpiped", "mixed", "unsupplied", "undrained",
@@ -2177,6 +2221,14 @@ function verify.check_b(a, vs)
 			"trunk_cover", "flow_short" },
 	}
 	local ok = true
+	if heat.required(psurf) then
+		local issue = heat.check(s, psurf, area, a.force, plan.heat)
+		groups.heat = {pass = not issue, issue = issue}
+		if issue then
+			ok = false
+			failure(fails, "heat", issue, 1)
+		end
+	end
 	for _, gname in ipairs({ "plan", "route", "belts", "feeds", "fluids",
 		"geometry", "power", "compact" }) do
 		local gr = groups[gname]
@@ -2222,6 +2274,15 @@ function verify.check_b(a, vs)
 		end
 	end
 	return { ok = ok, groups = groups, failures = fails }
+end
+
+function verify.check_b(a, vs, sliced)
+	repeat
+		local stage = vs.b_step or "scan"
+		local next_step = B[stage](a, vs)
+		if stage == "verdict" then return next_step end
+		vs.b_step = next_step
+	until sliced
 end
 
 -- the harness-comparable digest: pass per group (the S1 gate compares it

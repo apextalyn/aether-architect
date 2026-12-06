@@ -18,13 +18,9 @@
 -- Solving and building live in scripts/pipeline.lua (shared with the
 -- remote interface the test harness drives); this file is only the UI.
 --
--- Layout "Compact & tidy" (prefs.layout_mode = "compact", the checkbox in
--- Hardware): Create blueprint starts a tick-chunked job (scripts/jobs.lua,
--- the engine of scripts/compact.lua) instead of building at once. The
--- button row shows "Designing compact layout... k/N" and a Cancel button
--- while it runs; when it ends the blueprint is delivered exactly like a
--- classic one (deliver). Unticked, the classic build runs as it always
--- has, byte for byte. Debug runs the engine synchronously (run_sync).
+-- Factory blueprints are built by tick-chunked jobs (scripts/jobs.lua).
+-- The button row shows progress and Cancel while the job runs. Debug jobs
+-- export to a file and leave the cursor alone.
 
 local pipeline = require("scripts.pipeline")
 local supply = require("scripts.supply")
@@ -56,12 +52,7 @@ local function unit_index(unit)
 	return 2
 end
 
--- Plans above pipeline.CLASSIC_SYNC_MACHINES are built by the tick-chunked
--- job (scripts/jobs.lua), so they no longer freeze a tick.
--- pipeline.MAX_PLAN_MACHINES is only a memory/save-size ceiling: a plan this
--- large cannot be snapshotted safely as one blueprint, and no finite routing
--- budget makes it smaller.
-local DEBUG_SYNC_MACHINES = 200
+local DEBUG_MAX_MACHINES = 200
 
 local function state_of(player, create)
 	storage.ui = storage.ui or {}
@@ -91,6 +82,13 @@ local function signal_of(kind, name)
 	return { type = kind, name = name }
 end
 
+local function target_unit(st, target)
+	local unit = st.prefs.unit
+	-- "belts" applies to items. Fluid rates use units per second.
+	if unit == "belt" and target.kind == "fluid" then return "s" end
+	return unit
+end
+
 -- key "item/iron-plate" -> "[item=iron-plate]" rich text
 local function rich(k)
 	local kind, name = k:match("^(%w+)/(.+)$")
@@ -113,11 +111,8 @@ local function render_targets(table_el, st)
 			tags = { af = "target-rate", index = i },
 		}
 		rate.style.width = 60
-		-- "belts" is an item unit — a fluid row's number is plain per-second
-		local unit = st.prefs.unit
-		if t.kind == "fluid" and unit == "belt" then unit = "s" end
 		table_el.add{ type = "label",
-			caption = UNIT_LABELS[unit_index(unit)] }
+			name = "target-unit-" .. i, caption = UNIT_LABELS[unit_index(target_unit(st, t))] }
 		table_el.add{
 			type = "sprite-button", sprite = "utility/trash",
 			style = "tool_button_red",
@@ -207,10 +202,7 @@ local function render_result(flow, st)
 	end
 	local machine_choices = (st.choices or {}).machines or {}
 
-	local scroll = flow.add{ type = "scroll-pane",
-		vertical_scroll_policy = "auto", horizontal_scroll_policy = "never" }
-	scroll.style.maximal_height = 360
-	local tree = scroll.add{ type = "flow", direction = "vertical" }
+	local tree = flow.add{ type = "flow", direction = "vertical" }
 
 	local function external_box(row, k, state)
 		row.add{ type = "checkbox", state = state,
@@ -316,8 +308,7 @@ function gui.destroy(player)
 	if frame then frame.destroy() end
 end
 
--- "Designing compact layout... k/N" for the search, or the step count of a
--- large classic build (both are tick-chunked jobs)
+-- "Designing compact layout... k/N" for the search, or the Classic step count.
 local function progress_caption(job)
 	if job.kind == "classic" then
 		return { "autoprint.classic-progress", job.slices or 0 }
@@ -368,7 +359,9 @@ function gui.open(player)
 	titlebar.add{ type = "sprite-button", sprite = "utility/close",
 		style = "frame_action_button", tags = { af = "close" } }
 
-	local body = frame.add{ type = "frame", direction = "vertical",
+	local scroll = frame.add{ type = "scroll-pane", name = "planner-scroll",
+		vertical_scroll_policy = "auto", horizontal_scroll_policy = "auto" }
+	local body = scroll.add{ type = "frame", direction = "vertical",
 		style = "inside_shallow_frame_with_padding" }
 
 	local thead = body.add{ type = "flow", direction = "horizontal" }
@@ -430,7 +423,7 @@ function gui.open(player)
 	buttons.add{ type = "button", caption = { "autoprint.solve" }, tags = { af = "solve" } }
 	local job = jobs.of_player(player.index)
 	if job then
-		-- a compact job is designing this player's blueprint: its progress
+		-- a job is designing this player's blueprint: its progress
 		-- and Cancel take the Create button's place until it ends
 		buttons.add{ type = "label", name = "compact-progress",
 			caption = progress_caption(job) }
@@ -442,6 +435,16 @@ function gui.open(player)
 	end
 
 	player.opened = frame
+	gui.resize(player)
+end
+
+function gui.resize(player)
+	local frame = player.gui.screen[FRAME]
+	local scroll = frame and frame["planner-scroll"]
+	if not scroll then return end
+	local resolution, scale = player.display_resolution, player.display_scale
+	scroll.style.maximal_height = math.max(120, math.floor(resolution.height / scale) - 112)
+	scroll.style.maximal_width = math.max(280, math.floor(resolution.width / scale) - 36)
 end
 
 function gui.toggle(player)
@@ -461,17 +464,25 @@ end
 local function do_solve(player, st)
 	-- surface conditions come from where the player is standing — plan a
 	-- platform factory while on the platform (scripts/pipeline.lua)
-	local result, err = pipeline.solve{
+	local result, err, detail = pipeline.solve{
 		plan_surface = player.surface,
 		force = player.force,
 		targets = st.targets,
 		prefs = st.prefs,
 	}
-	if err == "no-targets" then
-		player.print({ "autoprint.err-no-targets" })
-		return
-	end
 	st.result = result
+	if detail and err == "target-surface-conditions" then
+		local subject = detail.machine and "[entity=" .. detail.machine .. "]"
+			or "[recipe=" .. detail.recipe .. "]"
+		player.print({ "autoprint.err-target-surface-conditions", subject,
+			{ "surface-property-name." .. detail.property }, detail.value,
+			detail.min or "−∞", detail.max or "+∞" })
+	elseif detail and err == "target-unavailable" then
+		player.print({ "autoprint.err-target-unavailable", "[" .. detail.type .. "=" .. detail.name .. "]" })
+	elseif err == "no-targets" then
+		player.print({ "autoprint.err-no-targets" })
+	end
+	return result, err
 end
 
 local function scratch_surface()
@@ -498,8 +509,7 @@ local function blueprint_label(player, st, built)
 	local parts = {}
 	for _, t in ipairs(st.targets) do
 		if t.name then
-			local u = st.prefs.unit
-			if t.kind == "fluid" and u == "belt" then u = "s" end
+			local u = target_unit(st, t)
 			local unit = units[unit_index(u)]
 			local sep = (u == "belt") and " " or ""
 			parts[#parts + 1] = string.format("%s%s%s [%s=%s]",
@@ -517,43 +527,13 @@ local function blueprint_label(player, st, built)
 	return "Aether Architect: " .. table.concat(parts, "  ") .. suffix
 end
 
--- LuaItemStack.blueprint_description is a plain string (not a localised
--- string), so pick the text from the player's locale when handing a
--- blueprint over. Remote builds keep the English default in supply.lua.
-local BLUEPRINT_DESCRIPTION = {
-	ru = "Aether Architect: подведите ресурсы к отмеченным входам конвейеров и труб, подайте питание и отведите продукцию.",
-	en = "Aether Architect: connect resources at the marked belt and pipe inputs, supply power and collect the outputs.",
-}
-local function blueprint_description(player, plan)
-	local ru = russian(player)
-	local text = ru and BLUEPRINT_DESCRIPTION.ru or BLUEPRINT_DESCRIPTION.en
-	local fallback = 0
-	for _, port in ipairs(plan and plan.supply_ports or {}) do
-		if port.display and port.display.fallback then fallback = fallback + 1 end
-	end
-	if fallback > 0 then
-		text = text .. (ru and " Дисплеев с отступом от входа: "
-			or " Displays without direct adjacency: ") .. fallback .. "."
-	end
-	local b, f, i, c, p = supply.issue_counts(plan or {})
-	if b+f+i+c+p > 0 then
-		text = text .. string.format(ru
-			and " Частичный чертёж: непроложенные ленты — %d, трубы — %d, дополнительные ингредиенты — %d, превышения ёмкости входов — %d, ошибки размещения — %d."
-			or " Partial: %d unrouted belt links, %d unpiped links, %d unsupported ingredients, %d over-capacity inputs, %d placement failures.", b, f, i, c, p)
-	end
-	return text
-end
-
 -- each player's patch of the scratch lab (so parallel plans can't collide)
 local function origin_of(player)
 	return { x = (player.index % 64) * 512, y = 0 }
 end
 
--- The stamping half of "Create blueprint": scripts/pipeline.lua stamps the
--- plan on this player's patch of the scratch lab, snapshots it into `bp`
--- and clears the patch again. `mode` overrides the planner's layout mode.
-local function build_into(player, st, bp, mode)
-	return pipeline.build{
+local function build_args(player, st, mode)
+	return {
 		plan_surface = player.surface,
 		stamp_surface = scratch_surface(),
 		force = player.force,
@@ -562,13 +542,11 @@ local function build_into(player, st, bp, mode)
 		prefs = st.prefs,
 		origin = origin_of(player),
 		keep = false,
-		blueprint = bp,
-		mode = mode or st.prefs.layout_mode,
+		mode = mode,
 	}
 end
 
--- The delivery half of "Create blueprint", shared by the classic build and
--- a finished compact job: the unpiped warning, the label, the blueprint
+-- The delivery half of "Create blueprint": the unpiped warning, the label, the blueprint
 -- into the cursor (or the inventory), the chat notes, the planner closed.
 -- `st` holds the targets and prefs the blueprint was built for; `headline`
 -- (optional) is printed right after the "blueprint ready" line. Returns
@@ -611,7 +589,7 @@ local function deliver(player, st, bp, built, headline)
 		player.print({ "autoprint.unpiped", unpiped_details(pipes.unpiped) })
 	end
 	pcall(function() bp.label = blueprint_label(player, st, built) end)
-	pcall(function() bp.blueprint_description = blueprint_description(player, plan) end)
+	pcall(function() bp.blueprint_description = supply.blueprint_description(plan, russian(player)) end)
 
 	local delivered = false
 	if player.clear_cursor() and player.cursor_stack then
@@ -658,65 +636,33 @@ local function deliver(player, st, bp, built, headline)
 	if plan.skipped_ingredients > 0 then
 		player.print({ "autoprint.ingredients-note", plan.skipped_ingredients })
 	end
+	if (plan.rate_outlet_issues or 0) > 0 then
+		player.print({ "autoprint.rate-outlets-note", plan.rate_outlet_issues })
+	end
 	gui.destroy(player) -- clear the way for placing
 	return true
 end
 
--- Create blueprint with Compact & tidy on: a job (scripts/jobs.lua) designs
--- the layout over the next ticks, one candidate evaluation per slice, and
--- jobs.owners.gui (below) delivers it. The job keeps its own copy of the
--- plan, so editing the planner meanwhile doesn't change what it builds.
-local function start_compact(player, st)
+local function start_build(player, st, debugging)
+	local mode = st.prefs.layout_mode == "compact" and "compact" or "classic"
 	local id, err = jobs.start{
 		owner = "gui",
 		player_index = player.index,
-		args = {
-			plan_surface = player.surface,
-			stamp_surface = scratch_surface(),
-			force = player.force,
-			result = st.result,
-			targets = st.targets,
-			prefs = st.prefs,
-			origin = origin_of(player),
-			keep = false,
-			mode = "compact",
-		},
+		debug = debugging,
+		args = build_args(player, st, mode),
 	}
-	if not id then player.print({ "autoprint.compact-error", log_build_error(err) }) end
+	if not id then
+		player.print({ mode == "classic" and "autoprint.classic-error" or "autoprint.compact-error",
+			log_build_error(err) })
+	end
 	refresh(player)
+	return id, err
 end
 
--- A large classic plan: same build as Create blueprint always ran, split
--- into tick-sized stages so the game stays responsive. The blueprint is
--- delivered by jobs.owners.gui when the last stage ends.
-local function start_classic(player, st)
-	local id, err = jobs.start{
-		owner = "gui",
-		player_index = player.index,
-		args = {
-			plan_surface = player.surface,
-			stamp_surface = scratch_surface(),
-			force = player.force,
-			result = st.result,
-			targets = st.targets,
-			prefs = st.prefs,
-			origin = origin_of(player),
-			keep = false,
-			mode = "classic",
-		},
-	}
-	if not id then player.print({ "autoprint.classic-error", log_build_error(err) }) end
-	refresh(player)
-end
-
--- Copy a failed compact job's live args for the classic fallback. The
--- staged path builds its own blueprint; the small synchronous path passes
--- one in.
-local function classic_args(args, bp)
-	local a = {}
-	for k, v in pairs(args) do a[k] = v end
-	a.blueprint, a.mode, a.keep = bp, "classic", false
-	return a
+local function build_mine(player, st, bp)
+	local args = build_args(player, st, "classic")
+	args.blueprint = bp
+	return pipeline.build(args)
 end
 
 -- A drill field for a mined target (scripts/miner.lua): stamped on the
@@ -727,7 +673,7 @@ local function do_mine_blueprint(player, st, dbg)
 	local bp = inventory[1]
 	bp.set_stack("blueprint")
 	-- drill fields are classic in both layout modes (decision 13.5)
-	local ok, built = pcall(build_into, player, st, bp, "classic")
+	local ok, built = pcall(build_mine, player, st, bp)
 	if not ok then
 		inventory.destroy()
 		player.print({ "autoprint.err-blueprint", log_build_error(built) })
@@ -737,7 +683,7 @@ local function do_mine_blueprint(player, st, dbg)
 	local width, height, field = built.w, built.h, built.field
 	local step = built.step
 	pcall(function() bp.label = blueprint_label(player, st) end)
-	pcall(function() bp.blueprint_description = blueprint_description(player) end)
+	pcall(function() bp.blueprint_description = supply.blueprint_description({}, russian(player)) end)
 	local entity_count = bp.is_blueprint_setup() and bp.get_blueprint_entity_count() or 0
 	if dbg then
 		dbg.size = { width = width, height = height }
@@ -765,14 +711,16 @@ local function do_mine_blueprint(player, st, dbg)
 	gui.destroy(player)
 end
 
--- dbg: when set, do_blueprint runs the whole pipeline but records what it
--- did into this table instead of handing the blueprint to the cursor (with
--- Compact & tidy on, the engine runs synchronously: compact.run_sync)
+-- dbg captures failures before a Debug job can be queued, or a mining dump.
 local function do_blueprint(player, st, dbg)
 	-- a new blueprint replaces the player's running compact job
 	if not dbg then jobs.cancel_player(player.index, "restart") end
 	-- always re-solve: targets/prefs may have changed since the last preview
-	do_solve(player, st)
+	local solved, err = do_solve(player, st)
+	if not solved then
+		if dbg then dbg.stopped = err end
+		return
+	end
 	if not (st.result and #st.result.steps > 0) then
 		player.print({ "autoprint.err-nothing-to-place" })
 		if dbg then dbg.stopped = "nothing to place" end
@@ -785,8 +733,7 @@ local function do_blueprint(player, st, dbg)
 	for _, s in ipairs(st.result.steps) do
 		if s.count > biggest.count then biggest = s end
 	end
-	local plan_kind = pipeline.plan_build_kind(total_machines)
-	if plan_kind == "too-big" then
+	if total_machines > pipeline.MAX_PLAN_MACHINES then
 		if dbg then dbg.stopped = "too big: " .. total_machines .. " machines" end
 		local biggest_label = biggest.kind == "mine"
 			and string.format("%d × [entity=%s]", biggest.count, biggest.machine)
@@ -814,83 +761,21 @@ local function do_blueprint(player, st, dbg)
 		return do_mine_blueprint(player, st, dbg)
 	end
 
-	if dbg and total_machines > DEBUG_SYNC_MACHINES then
-		dbg.stopped = "too big for the synchronous debug build"
-		player.print({ "autoprint.debug-too-big", DEBUG_SYNC_MACHINES })
+	if dbg and total_machines > DEBUG_MAX_MACHINES then
+		dbg.stopped = "too big for the debug build"
+		player.print({ "autoprint.debug-too-big", DEBUG_MAX_MACHINES })
 		return
 	end
 
-	-- Compact & tidy: designed over the next ticks (start_compact), the
-	-- blueprint arrives when the job ends
-	if st.prefs.layout_mode == "compact" and not dbg then
-		start_compact(player, st)
-		return
-	end
-
-	-- Classic plans above the synchronous threshold use the same staged
-	-- build over several ticks (start_classic)
-	if plan_kind == "staged" and not dbg then
-		start_classic(player, st)
-		return
-	end
-
-	-- stamp, route, pipe and prune on the scratch lab, snapshot into a
-	-- blueprint (scripts/pipeline.lua — the harness runs the same code)
-	local inventory = game.create_inventory(1)
-	local bp = inventory[1]
-	bp.set_stack("blueprint")
-	local ok, built = pcall(build_into, player, st, bp)
-	if not ok then
-		inventory.destroy()
-		player.print({ "autoprint.err-blueprint", log_build_error(built) })
-		refresh(player)
-		return
-	end
-
-	if dbg then
-		local plan, routes, pipes = built.plan, built.routes, built.pipes
-		local width, height = built.w, built.h
-		-- a fluid the solver expanded MUST reach its consumers — a silent
-		-- routing failure ships a blueprint with disconnected plumbing
-		if #pipes.unpiped > 0 then
-			player.print({ "autoprint.unpiped", unpiped_details(pipes.unpiped) })
-		end
-		pcall(function() bp.label = blueprint_label(player, st, built) end)
-		pcall(function() bp.blueprint_description = blueprint_description(player, plan) end)
-		dbg.size = { width = width, height = height }
-		dbg.entity_count = bp.is_blueprint_setup() and bp.get_blueprint_entity_count() or 0
-		dbg.routes = routes
-		dbg.unpiped = pipes.unpiped
-		dbg.plan_notes = { loaders = plan.loaders, pipes = plan.pipes,
-			chest_fed = plan.chest_fed, skipped_fluids = plan.skipped_fluids,
-			skipped_ingredients = plan.skipped_ingredients }
-		-- the Compact & tidy engine's report (DESIGN.md 3.4)
-		dbg.compact = built.compact
-		dbg.blueprint = bp.is_blueprint_setup() and bp.export_stack() or nil
-		inventory.destroy()
-		return
-	end
-
-	deliver(player, st, bp, built)
-	inventory.destroy()
+	local id, reason = start_build(player, st, dbg ~= nil)
+	if dbg and not id then dbg.error = reason end
+	return id
 end
 
 local DEBUG_FILE = "aether-architect-debug.txt"
 
--- Debug button: everything needed to reproduce a plan outside the game —
--- surface context, GUI state, the full solve and the finished blueprint
--- string (feed it to tests/bp2lua.py + tests/frombp.lua)
-local function do_debug(player, st)
-	-- the player's compact job owns their patch of the scratch lab's
-	-- results until it ends: Debug waits for it
-	if jobs.of_player(player.index) then
-		player.print({ "autoprint.compact-busy" })
-		return
-	end
-	local dbg = {}
-	local ok, err = pcall(do_blueprint, player, st, dbg)
-	if not ok then dbg.error = tostring(err) end
-	local surface = player.surface
+-- Record the original inputs and the blueprint string after a Debug build.
+local function write_debug(player, st, dbg, surface)
 	local props = {}
 	for name in pairs(prototypes.surface_property) do
 		local okp, v = pcall(surface.get_property, name)
@@ -918,6 +803,17 @@ local function do_debug(player, st)
 	helpers.write_file(DEBUG_FILE, text, false, player.index)
 	player.print({ "autoprint.debug-written", DEBUG_FILE })
 	refresh(player)
+end
+
+local function do_debug(player, st)
+	if jobs.of_player(player.index) then
+		player.print({ "autoprint.compact-busy" })
+		return
+	end
+	local dbg = {}
+	local ok, result = pcall(do_blueprint, player, st, dbg)
+	if not ok then dbg.error = tostring(result) end
+	if not (ok and result) then write_debug(player, st, dbg, player.surface) end
 end
 
 ----------------------------------------------------------------------- events
@@ -959,17 +855,24 @@ function gui.on_elem_changed(event)
 	if not st then return end
 
 	local signal = el.elem_value
-	if signal and signal.type == "virtual" then
-		el.elem_value = nil
-		player.print({ "autoprint.err-virtual-signal" })
+	local t = st.targets[el.tags.index]
+	if not t then return end
+	local kind = signal and (signal.type or "item") or "item"
+	if (kind ~= "item" and kind ~= "fluid") or (signal and signal.quality and signal.quality ~= "normal") then
+		el.elem_value = t.name and signal_of(t.kind, t.name) or nil
+		player.print({ "autoprint.err-target-signal" })
 		return
 	end
-	local t = st.targets[el.tags.index]
-	if t then
-		t.kind = signal and (signal.type or "item") or "item"
-		t.name = signal and signal.name or nil
-		st.result = nil -- the previewed plan no longer matches the targets
+	t.kind = kind
+	t.name = signal and signal.name or nil
+	st.result = nil -- the previewed plan no longer matches the targets
+	local unit = el.parent["target-unit-" .. el.tags.index]
+	if not unit then
+		refresh(player) -- a planner left open in an older save
+		return
 	end
+	unit.caption = UNIT_LABELS[unit_index(target_unit(st, t))]
+	el.parent.parent.results.clear()
 end
 
 function gui.on_selection_changed(event)
@@ -980,10 +883,8 @@ function gui.on_selection_changed(event)
 	if not (st and st.choices) then return end
 	if el.tags.af == "pref-belt" then
 		st.prefs.belt = st.choices.belts[el.selected_index]
-		if st.prefs.unit == "belt" then
-			st.result = nil -- "belts" rates scale with the chosen tier
-			refresh(player)
-		end
+		st.result = nil -- both belt units and machine throughput depend on the tier
+		refresh(player)
 	elseif el.tags.af == "pref-inserter" then
 		st.prefs.inserter = st.choices.inserters[el.selected_index]
 		st.result = nil -- machine counts depend on inserter throughput
@@ -1067,6 +968,7 @@ function gui.on_text_changed(event)
 	if t then
 		t.rate = el.text
 		st.result = nil -- the previewed plan no longer matches the targets
+		el.parent.parent.results.clear()
 	end
 end
 
@@ -1092,7 +994,7 @@ end
 -- what the job's blueprint is built for: its own copies, the planner may
 -- have been edited meanwhile
 local function job_state(job)
-	return { targets = job.args.targets, prefs = job.args.prefs }
+	return { targets = job.args.targets, prefs = job.args.prefs, result = job.args.result }
 end
 
 jobs.owners.gui = {
@@ -1103,9 +1005,29 @@ jobs.owners.gui = {
 		local label = row and row["compact-progress"]
 		if label then label.caption = progress_caption(job) end
 	end,
-	finished = function(job, built, bp)
+	finished = function(job, built, bp, args)
 		local player = job_player(job)
 		if not player then return end
+		local st = job_state(job)
+		if job.debug then
+			local plan, pipes = built.plan, built.pipes
+			if #pipes.unpiped > 0 then
+				player.print({ "autoprint.unpiped", unpiped_details(pipes.unpiped) })
+			end
+			pcall(function() bp.label = blueprint_label(player, st, built) end)
+			pcall(function() bp.blueprint_description = supply.blueprint_description(plan, russian(player)) end)
+			local setup = bp.is_blueprint_setup()
+			write_debug(player, st, {
+				size = { width = built.w, height = built.h },
+				entity_count = setup and bp.get_blueprint_entity_count() or 0,
+				routes = built.routes, unpiped = pipes.unpiped, compact = built.compact,
+				plan_notes = { loaders = plan.loaders, pipes = plan.pipes,
+					chest_fed = plan.chest_fed, skipped_fluids = plan.skipped_fluids,
+					skipped_ingredients = plan.skipped_ingredients },
+				blueprint = setup and bp.export_stack() or nil,
+			}, args.plan_surface)
+			return
+		end
 		local c = built.compact or {}
 		local headline
 		if built.classic_job then
@@ -1118,7 +1040,7 @@ jobs.owners.gui = {
 		else
 			headline = { "autoprint.compact-fallback" }
 		end
-		if not deliver(player, job_state(job), bp, built, headline) then
+		if not deliver(player, st, bp, built, headline) then
 			refresh(player)
 			return
 		end
@@ -1133,9 +1055,11 @@ jobs.owners.gui = {
 	failed = function(job, err, args)
 		local player = job_player(job)
 		if not player then return end
+		if job.debug then
+			write_debug(player, job_state(job), { error = err }, args and args.plan_surface or player.surface)
+			return
+		end
 		if job.kind == "classic" then
-			-- the large classic build is already the fallback; retrying it
-			-- synchronously is exactly the freeze the job exists to avoid
 			player.print({ "autoprint.classic-error", log_build_error(err) })
 			refresh(player)
 			return
@@ -1153,8 +1077,7 @@ jobs.owners.gui = {
 		end
 		local machines = pipeline.plan_machines(args.result)
 		if machines == 0 then machines = job.machines or 0 end
-		local plan_kind = pipeline.plan_build_kind(machines)
-		if plan_kind == "too-big" then
+		if machines > pipeline.MAX_PLAN_MACHINES then
 			-- defensive: the launch points and the per-slice check refuse
 			-- this before a build starts
 			player.print({ "autoprint.plan-too-big", machines,
@@ -1162,33 +1085,14 @@ jobs.owners.gui = {
 			refresh(player)
 			return
 		end
-		if plan_kind == "staged" then
-			-- A large plan must never fall back to a synchronous build:
-			-- that is exactly the tick freeze the job exists to avoid.
-			local id, e = jobs.start{ owner = "gui",
-				player_index = job.player_index, args = classic_args(args) }
-			if id then
-				player.print({ "autoprint.compact-failed", log_build_error(err) })
-			else
-				player.print({ "autoprint.compact-error", log_build_error(e) })
-			end
-			refresh(player)
-			return
-		end
-		local inventory = game.create_inventory(1)
-		local bp = inventory[1]
-		bp.set_stack("blueprint")
-		local ok, built = pcall(pipeline.build, classic_args(args, bp))
-		if ok then
-			if not deliver(player, job_state(job), bp, built,
-				{ "autoprint.compact-failed", log_build_error(err) }) then
-				refresh(player)
-			end
+		args.mode, args.keep = "classic", false
+		local id, reason = jobs.start{ owner = "gui", player_index = job.player_index, args = args }
+		if id then
+			player.print({ "autoprint.compact-failed", log_build_error(err) })
 		else
-			player.print({ "autoprint.compact-error", log_build_error(built) })
-			refresh(player)
+			player.print({ "autoprint.compact-error", log_build_error(reason) })
 		end
-		inventory.destroy()
+		refresh(player)
 	end,
 	cancelled = function(job, why)
 		local player = job_player(job)

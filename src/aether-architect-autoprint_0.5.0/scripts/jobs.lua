@@ -16,7 +16,7 @@
 -- job (compact.job_new). No closures, no coroutines, no LuaObjects, so it
 -- survives save/load and a player joining mid-job sees the same state.
 --
--- Pacing: one slice every PACE ticks for all jobs together, round robin
+-- Pacing: one compact slice per tick (classic: every PACE ticks) for all jobs together, round robin
 -- (the queue), and a slice is one engine step: ONE STAGE of an evaluation
 -- or of the final build (stamp, a share of the routing, piping or pole
 -- pruning, a third of verify, metrics, the removal ...), a chunk of the
@@ -53,12 +53,9 @@ local jobs = {}
 
 jobs.PACE = 2
 jobs.owners = {}
--- A classic plan above this many machines is built by the same staged
--- pipeline the compact engine uses: one stage (or a budgeted part of a
--- route/pipe/prune stage) per slice, so a big chain never blocks a tick.
--- Budgets are counted in work units, not wall time, so every client gets
--- the same layout. The GUI keeps small classic plans synchronous.
-jobs.CLASSIC_BUDGET = { exp = 1200, pops = 3000, prune = 15000 }
+-- Classic uses the same staged pipeline as Compact. Count work units
+-- independently of wall time to keep the result deterministic.
+jobs.CLASSIC_BUDGET = { pops = 3000, prune = 2400 }
 
 local function root(create)
 	local r = storage.compact_jobs
@@ -138,6 +135,7 @@ function jobs.start(spec)
 		id = r.seq,
 		owner = spec.owner,
 		player_index = spec.player_index,
+		debug = spec.debug or nil,
 		on_done = copy(spec.on_done),
 		profile = spec.profile,
 		blueprint_out = spec.blueprint_out and true or false,
@@ -157,7 +155,7 @@ function jobs.start(spec)
 		},
 	}
 	job.machines = pipeline.plan_machines(job.args.result)
-	-- classic large plans use the staged build (pipeline.build_begin /
+	-- classic plans use the staged build (pipeline.build_begin /
 	-- build_step); compact plans keep the engine's own job
 	job.kind = (job.args.mode == "classic") and "classic" or "compact"
 	if job.kind == "classic" then
@@ -299,7 +297,7 @@ local function live_args(job)
 end
 jobs.live_args = live_args
 
--- A classic large plan: pipeline.build_begin once, then one staged build
+-- A classic plan: pipeline.build_begin once, then one staged build
 -- step per slice (gen, stamp, route budget, emit, pipe budget, prune
 -- budget). The build's inserters are created disabled while the plan
 -- stands on the lab, exactly like the compact engine's staged builds.
@@ -317,8 +315,8 @@ local function run_classic_slice(job, args)
 	end
 	local bs = job.bs
 	local inv, bp
-	if bs.stage == "prune" then
-		-- this slice may be the one that finishes and snapshots
+	if bs.stage == "finish" then
+		-- The temporary blueprint stack only needs to live for the export.
 		inv = game.create_inventory(1)
 		bp = inv[1]
 		bp.set_stack("blueprint")
@@ -421,10 +419,10 @@ function jobs.on_tick(event)
 	local r = storage.compact_jobs
 	if not (r and r.queue[1]) then return end
 	if event.tick < r.next_tick then return end
-	r.next_tick = event.tick + jobs.PACE
 	local id = table.remove(r.queue, 1)
 	local job = r.jobs[id]
 	if not job then return end
+	r.next_tick = event.tick + (job.engine and 1 or jobs.PACE)
 	-- back of the queue first: an owner handler may start or cancel jobs
 	r.queue[#r.queue + 1] = id
 	local ok, err = pcall(run_slice, job)

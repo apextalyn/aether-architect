@@ -321,6 +321,8 @@ function anatomy.context(params)
 		long_ips = params.long_ips or ips,
 		missing = params.missing or {},
 		fuel_of = params.fuel_of,
+		force = params.force,
+		belt_input = params.belt_input,
 		-- S10 fix12 (s10v-eswp additivity): the solve NEVER packs.
 		-- params.lane2 arrives from prefs.lane2 (the harness's
 		-- compact-anatprobe-lane2 kind) and used to switch eff_crafts
@@ -375,13 +377,10 @@ function anatomy.eff_crafts(proto, machine, anat)
 	for i, ing in ipairs(items) do
 		if i > 3 then break end
 		local through = (i == 2) and long_ips or ips
+		through = anat.belt_input(through, i, ing.name)
 		cap = math.min(cap, through / ing.amount)
 	end
-	local out_items = 0
-	for _, p in pairs(proto.products) do
-		if p.type == "item" then out_items = out_items + expected_amount(p) end
-	end
-	out_items = out_items * (1 + protos.prod_bonus(proto, machine))
+	local out_items = protos.item_output(proto, protos.prod_bonus(proto, machine, anat.force))
 	if out_items > 0 then cap = math.min(cap, anat.output_ips / out_items) end
 	return cap
 end

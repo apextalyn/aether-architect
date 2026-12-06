@@ -22,8 +22,11 @@ __pycache__/
 /archive/previous-development/dist/
 /archive/previous-development/tests/fixtures/*-upgrade.zip
 /dist/*.zip
-!/dist/aether-architect-autoprint_0.4.[2-8].zip
+!/dist/aether-architect-autoprint_0.4.[2-9].zip
 /dist/0.4.8/*
 !/dist/0.4.8/reference.json
 !/dist/0.4.8/manifest.json
 !/dist/0.4.8/*-acceptance.json
+
+/dist/0.5.0/*
+!/dist/0.5.0/reference.json

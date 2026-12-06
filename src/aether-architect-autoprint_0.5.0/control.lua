@@ -32,8 +32,8 @@ local layout = require("scripts.layout")
 remote.add_interface("aether-autoprint", {
 	version = function() return script.active_mods[script.mod_name] end,
 	solve = function(args)
-		local result, err = pipeline.solve(args)
-		return result or { error = err }
+		local result, err, detail = pipeline.solve(args)
+		return result or { error = err, detail = detail }
 	end,
 	build = function(args)
 		if type(args) ~= "table" then
@@ -41,15 +41,17 @@ remote.add_interface("aether-autoprint", {
 		end
 		local solved
 		if not args.result then
-			local err
-			solved, err = pipeline.solve(args)
-			if not solved then return { error = err } end
+			local err, detail
+			solved, err, detail = pipeline.solve(args)
+			if not solved then return { error = err, detail = detail } end
 			args.result = solved
 		end
 		local too_big = pipeline.plan_limit_error(args.result)
 		if too_big then return { error = too_big } end
 		local ok, built = pcall(pipeline.build, args)
 		if not ok then return { error = tostring(built) } end
+		local thermal = built.plan and built.plan.heat
+		if thermal and thermal.error then return { error = thermal.error } end
 		local out = pipeline.summary(built)
 		out.result = solved
 		return out
@@ -71,8 +73,8 @@ remote.add_interface("aether-autoprint", {
 		local bad = jobs.check_args(args)
 		if bad then return { error = bad } end
 		if not args.result then
-			local solved, err = pipeline.solve(args)
-			if not solved then return { error = err } end
+			local solved, err, detail = pipeline.solve(args)
+			if not solved then return { error = err, detail = detail } end
 			args.result = solved
 		end
 		local too_big = pipeline.plan_limit_error(args.result)
@@ -157,3 +159,7 @@ script.on_event(defines.events.on_gui_text_changed, gui.on_text_changed)
 script.on_event(defines.events.on_gui_selection_state_changed, gui.on_selection_changed)
 script.on_event(defines.events.on_gui_checked_state_changed, gui.on_checked_changed)
 script.on_event(defines.events.on_gui_closed, gui.on_closed)
+script.on_event(defines.events.on_player_display_resolution_changed,
+	function(event) gui.resize(game.get_player(event.player_index)) end)
+script.on_event(defines.events.on_player_display_scale_changed,
+	function(event) gui.resize(game.get_player(event.player_index)) end)

@@ -8,12 +8,19 @@ import json
 import re
 import shutil
 import zipfile
+from uuid import uuid4
 
 from common import DIST, EVIDENCE, ROOT, SOURCE, VERSION, VENDOR, check, run, sha, sha_bytes
 from factorio import add_factorio_option, fresh_profile, run_harness
 
 TEST = ROOT / "tests/game/external_supply.lua"
 REPORT = "supply-acceptance.json"
+CASES = (
+    "military", "production", "circuits", "chemical", "chemical100", "battery250", "accumulator250",
+    "rails", "iron", "battery-chain", "chemical-capacity", "superconductor", "casting", "shared-battery",
+    "agricultural", "bioflux", "molten-copper-export", "molten-iron-export-reuse", "metallurgic",
+    "metallurgic-lava", "casting-lava-reuse", "electromagnetic", "lithium", "lithium-smelting", "ice-platform",
+)
 
 
 def main():
@@ -21,21 +28,24 @@ def main():
     add_factorio_option(parser)
     parser.add_argument("--original", action="store_true",
                         help="run the untouched AutoPrint Fixed 0.2.2 instead")
-    parser.add_argument("--case", action="append", choices=["military", "production", "circuits",
-                                           "chemical", "chemical100", "battery250", "accumulator250", "rails", "iron",
-                                           "battery-chain", "chemical-capacity"])
+    parser.add_argument("--case", action="append", choices=CASES)
     version_options = parser.add_mutually_exclusive_group()
     version_options.add_argument("--baseline", nargs="?", const="0.4.5", choices=["0.4.5", "0.4.4", "0.4.3"],
                                  help="test the previous install ZIP (default: 0.4.5)")
     version_options.add_argument("--package", action="store_true", help="test the current install ZIP")
     parser.add_argument("--mode", choices=["classic", "compact"])
+    parser.add_argument("--planet", choices=["nauvis", "vulcanus", "fulgora", "gleba", "aquilo"],
+                        help="run the Space Age cases on the actual planet in a new profile")
     parser.add_argument("--staged-classic", action="store_true",
                         help="profile Classic through the same staged build and budgets as the GUI")
     parser.add_argument("--quick", action="store_true", help="diagnostic: 5+2 simulated minutes")
     parser.add_argument("--measure-minutes", type=int, default=10,
                         help="measurement duration after the standard 20-minute warm-up")
     parser.add_argument("--require-target", action="store_true", help="fail if a scenario misses its requested rate")
+    parser.add_argument("--accuracy", action="store_true", help="check the five-percent production tolerance")
     args = parser.parse_args()
+    if args.planet and (args.original or args.baseline or args.package):
+        parser.error("--planet uses working sources")
     if not 1 <= args.measure_minutes <= 60 or (args.quick and args.measure_minutes != 10):
         parser.error("--measure-minutes must be 1–60 and cannot be used with --quick")
     if args.staged_classic and (args.mode != "classic" or args.original):
@@ -48,7 +58,8 @@ def main():
     suffix = "-".join(filter(None, [version, *(args.case or []), args.mode,
                                     "staged" if args.staged_classic else None, duration,
                                     "package" if args.package else None]))
-    work, mods = fresh_profile(f"aa-acceptance-{VERSION}-{suffix}")
+    profile = f"aa-planet-{args.planet}-{uuid4().hex[:8]}" if args.planet else f"aa-acceptance-{VERSION}-{suffix}"
+    work, mods = fresh_profile(profile)
     package = DIST / f"{source.name}.zip" if args.baseline or args.package else None
 
     if args.original:
@@ -62,37 +73,50 @@ def main():
         shutil.copytree(source, mods / source.name)
 
     test = TEST.read_text(encoding="utf8").replace("__MOD__", "__" + name + "__")
+    if args.planet:
+        test = test.replace("local planet_name=nil", f'local planet_name="{args.planet}"')
     if args.staged_classic:
         test = test.replace("local staged_classic=false", "local staged_classic=true")
+    if args.accuracy:
+        test = test.replace("local accuracy=false", "local accuracy=true")
     warmup, window = (18000, 7200) if args.quick else (72000, args.measure_minutes * 3600)
     test = test.replace("72000,36000", f"{warmup},{window}")
     if args.case:
         cases = " or ".join(f's[1]=="{case}"' for case in args.case)
-        selector = (f'local selected={{}};for _,s in ipairs(specs)do if {cases} '
-                    "then selected[#selected+1]=s end end;specs=selected\nlocal report=")
+        selector = (("for _,s in ipairs(additional_cases)do specs[#specs+1]=s end\n" if not args.planet else "") +
+                    f'local selected={{}};for _,s in ipairs(specs)do if {cases} '
+                    'then selected[#selected+1]=s end end;assert(#selected>0,"no cases for this surface");specs=selected\nlocal report=')
         test = test.replace("local report=", selector, 1)
     if args.mode:
         test = test.replace("#specs*2", "#specs").replace(
             "specs[math.floor((index-1)/2)+1]", "specs[index]").replace(
             'index%2==1 and "classic"or "compact"', f'"{args.mode}"')
 
+    # The benchmark stops when the report is ready. Leave enough ticks for
+    # each requested warm-up and measurement, including long matrix runs.
+    runs = len(args.case or CASES) * (1 if args.mode else 2)
+    ticks = max(1_500_000, (warmup + window + 10_000) * runs)
     report, engine_log, seconds, save_unchanged = run_harness(
         args.factorio, work, mods,
         mod_name=name,
         harness_name="supply-tests",
         harness_title="Isolated external supply checks",
         harness_dependency=f"{name} = {version}",
-        test_source=test, report_name=REPORT, ticks=1500000)
+        test_source=test, report_name=REPORT, ticks=ticks)
     report["wall_seconds"] = round(seconds, 2)
     report["source_save_unchanged"] = save_unchanged
     for row in report.get("scenarios", []):
-        row["blueprint_sha256"] = sha(work / "userdata/script-output" / f"{row['name']}.txt")
+        if row.get("blueprint_export_import"):
+            row["blueprint_sha256"] = sha(work / "userdata/script-output" / f"{row['name']}.txt")
         timings = [float(ms) for scenario, ms in re.findall(
             r"NEXT_SLICE ([\w-]+) [^ ]+ Duration: ([\d.]+)ms", engine_log)
             if scenario == row["name"]]
         if timings:
             row["timing"] = {"slices": len(timings), "total_ms": sum(timings),
                              "maximum_ms": max(timings)}
+        wait = re.search(r"NEXT_WAIT " + re.escape(row["name"]) + r" Duration: ([\d.]+)ms", engine_log)
+        if wait and timings:
+            row["timing"]["wait_ms"] = float(wait[1])
     if not args.original:
         if package:
             report["package_sha256"] = sha(package)
@@ -103,20 +127,27 @@ def main():
             tested = mods / source.name
             report["tested_sha256"] = {path.relative_to(tested).as_posix(): sha(path)
                                        for path in tested.rglob("*") if path.is_file()}
-        report["source_matches_tested_lua"] = source.exists() and all(
-            sha(path) == report["tested_sha256"][path.relative_to(source).as_posix()]
-            for path in source.rglob("*.lua"))
+        source_lua = {path.relative_to(source).as_posix(): sha(path) for path in source.rglob("*.lua")}
+        tested_lua = {name: digest for name, digest in report["tested_sha256"].items()
+                      if name.endswith(".lua")}
+        report["source_matches_tested_lua"] = bool(source_lua) and source_lua == tested_lua
 
     print(report.get("status"), report.get("error"), "seconds:", round(seconds, 2))
     for row in report.get("scenarios", []):
         print({key: row.get(key) for key in
                ("name", "area", "objects", "supply_points", "fluid_supply_points",
-                "delivered_per_minute", "ok")})
+                "delivered_per_minute", "error", "ok")})
     check(report.get("status") in ("passed", "failed"), report.get("error", "incomplete run"))
 
-    EVIDENCE.mkdir(parents=True, exist_ok=True)
-    (EVIDENCE / f"{suffix}.json").write_text(
+    evidence = work if args.planet else EVIDENCE
+    evidence.mkdir(parents=True, exist_ok=True)
+    output = evidence / (REPORT if args.planet else f"{suffix}.json")
+    output.write_text(
         json.dumps(report, ensure_ascii=False, indent=2), encoding="utf8")
+    if args.planet:
+        print(output)
+    if not args.original and not package:
+        check(report["source_matches_tested_lua"], "working Lua sources changed during the game run")
     if args.require_target:
         check(report["status"] == "passed", "one or more production targets were missed")
 

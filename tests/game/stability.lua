@@ -88,6 +88,38 @@ local function setup()
 	check("limit-staged", P.plan_build_kind(81) == "staged")
 	check("limit-too-big", P.plan_build_kind(2001) == "too-big")
 
+	local fluid_key = "fluid/holmium-solution"
+	local fluid_args = shallow(args)
+	fluid_args.targets = { { kind = "item", name = "holmium-plate", rate = 60 } }
+	fluid_args.prefs = shallow(args.prefs)
+	local automatic = P.solve(fluid_args)
+	local choices = automatic.candidates[fluid_key] or {}
+	check("fluid-auto-import", automatic.missing[fluid_key]
+		and table.concat(choices, ",") == "holmium-solution")
+	fluid_args.prefs.recipe_for = { [fluid_key] = "holmium-solution" }
+	local selected = P.solve(fluid_args)
+	local makes_solution = false
+	for _, step in ipairs(selected.steps) do
+		if step.recipe == "holmium-solution" then makes_solution = true end
+	end
+	check("fluid-explicit-recipe", makes_solution and not selected.missing[fluid_key]
+		and selected.missing["item/holmium-ore"])
+	fluid_args.prefs.external = { [fluid_key] = true }
+	check("fluid-external-wins", P.solve(fluid_args).missing[fluid_key])
+
+	local segment_args = shallow(args)
+	segment_args.targets = { {kind="item", name="accumulator", rate=500} }
+	segment_args.prefs = shallow(args.prefs)
+	segment_args.prefs.segments = 2
+	segment_args.prefs.external = { ["item/battery"]=true, ["item/iron-plate"]=true }
+	local segment = assert(P.solve(segment_args))
+	check("rate-segment", math.abs(segment.requested["item/accumulator"] * 60 - 250) < 1e-9
+		and segment.steps[1].count == 14)
+	segment_args.prefs.surplus = "5"
+	local reserve = assert(P.solve(segment_args))
+	check("rate-headroom", reserve.steps[1].count == 15
+		and math.abs(reserve.steps[1].crafts_per_sec / segment.steps[1].crafts_per_sec - 1.05) < 1e-9)
+
 	local fake = { plan_surface = args.plan_surface, stamp_surface = lab,
 		force = force, origin = { x = 0, y = 0 },
 		result = { missing = {}, steps = { { count = 2001 } } } }
@@ -111,6 +143,42 @@ local function setup()
 	}
 	check("blocked-approach", blocked.routed == 0 and blocked.expansions == 0
 		and blocked.failed_sinks[1].reason == "blocked-approach")
+
+	-- A wall requires an underground crossing. Resume inside A* and compare
+	-- the actual construction operations with the uninterrupted solution.
+	local wall, tail, lower_head = {}, {x=34, y=13}, {x=5, y=12}
+	for y=0,17 do wall[#wall+1]={x=15,y=y} end
+	local route = {surface=lab,force=force,build="real",fast=true,cand={costs="tidy"},
+		area={left_top={x=0,y=0},right_bottom={x=36,y=18}},
+		belt_set=Protos.belt_set(Protos.buildable_items(force),"transport-belt"),
+		plan={flows={[item]={sources={{head=head,cells={head},rate=1},
+			{head=lower_head,cells={lower_head},rate=1}}}},
+			sinks={{item=item,cells={tail},rate=1},
+				{item=item,cells={{x=34,y=8}},rate=1}},blocked=wall}}
+	local uninterrupted = Router.route_begin(route)
+	while not uninterrupted.done do Router.route_pass(route,uninterrupted) end
+	local sliced, slices = Router.route_begin(route), 0
+	while not sliced.done do
+		Router.route_pass(route,sliced,7)
+		slices=slices+1
+	end
+	check("routed-wall-slice-equivalence", slices>1 and sliced.best.result.routed==2
+		and sliced.best.result.merged>0
+		and sliced.total_expansions==uninterrupted.total_expansions
+		and helpers.table_to_json(sliced.best.ops)==helpers.table_to_json(uninterrupted.best.ops), slices)
+	local emit_lab = game.create_surface("route-emit-test")
+	emit_lab.generate_with_lab_tiles = true
+	emit_lab.request_to_generate_chunks({16, 8}, 2)
+	emit_lab.force_generate_chunk_requests()
+	route.surface = emit_lab
+	local emitted, emits = nil, 0
+	repeat
+		emitted = Router.route_finish(route, sliced, 3)
+		emits = emits + 1
+	until emitted
+	check("routed-wall-sliced-emit", emits>1 and emitted.build_failed==0
+		and emit_lab.count_entities_filtered{force=force}>0, emits)
+	game.delete_surface(emit_lab)
 
 	local function pipe(x, y)
 		return assert(lab.create_entity{name="pipe", position={x+.5,y+.5}, force=force})
@@ -280,7 +348,8 @@ script.on_event(defines.events.on_tick, function()
 			start_classic()
 		elseif stage == "cancel-start" and not cancel_id then
 			start_cancel()
-		elseif stage == "cancel" and game.tick >= cancel_tick then
+		elseif stage == "cancel" and game.tick >= cancel_tick and (clean_area() > 0 or game.tick > cancel_tick + 600) then
+			check("cancel-during-construction", clean_area() > 0)
 			run_cancel()
 		elseif stage == "fallback-start" then
 			start_fallback()

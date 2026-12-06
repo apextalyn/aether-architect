@@ -1,4 +1,17 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.5.0
+Date: 2026-12-06
+  Features:
+    - Show estimated output and limiting factors for the generated factory, with output control for supported chains and shared production.
+    - Check recipes and machines against the current surface. On Aquilo, route heat to the factory and label the heat inlets with their power and temperature requirements.
+    - Run Classic factory generation, Compact fallback, and Debug through the job queue. Cancel factory generation from the planner.
+  Changes:
+    - Spread Compact routing, layout checks, power network pruning, output control, heating, and blueprint delivery across ticks. Retain the active search when routing resumes.
+    - Improve row spacing, item and fluid routing, shared recipe outputs, and disposal of surplus by-products.
+    - Make long target lists scroll, refresh rate units when the resource type changes, and clarify normal-quality planning and blueprint notes.
+  Bugfixes:
+    - Account for machine productivity, shared recipe outputs, and constrained supply when estimating output. Check fluid isolation and heat coverage before delivery.
+---------------------------------------------------------------------------------------------------
 Version: 0.4.9
 Date: 2026-11-23
   Changes:

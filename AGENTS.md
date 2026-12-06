@@ -1,12 +1,12 @@
 # Aether Architect
 
-- Рабочие исходники 0.4.9 находятся в `src/aether-architect-autoprint_0.4.9/`. Команды сборки и игровых стендов описаны в [docs/BUILD_RU.md](docs/BUILD_RU.md).
+- Рабочие исходники 0.5.0 находятся в `src/aether-architect-autoprint_0.5.0/`. Команды сборки и игровых стендов описаны в [docs/BUILD_RU.md](docs/BUILD_RU.md).
 - Для офлайн-проверки запускайте `python -m unittest discover -s tests`. Тесты собирают мод во временной копии. Для игровых стендов используйте временную копию проекта, если нужно сохранить существующие отчёты в `dist/`.
 - После изменений Lua запускайте из корня проекта установленный локально LuaLS. Он пишет JSON с диагностикой в `.runtime/dev-tools/luals-log/check.json` и возвращает код `1` при найденных проблемах. Сравнивайте предупреждения с исходной версией затронутого кода. Совместимость с движком подтверждают игровые стенды.
 
 ```powershell
 $dev = (Resolve-Path .runtime/dev-tools).Path
-$mod = (Resolve-Path src/aether-architect-autoprint_0.4.9).Path
+$mod = (Resolve-Path src/aether-architect-autoprint_0.5.0).Path
 & "$dev/luals/bin/lua-language-server.exe" "--check=$mod" "--configpath=$dev/luals-factorio.json" "--logpath=$dev/luals-log" "--metapath=$dev/luals-meta" --checklevel=Warning --check_format=json
 ```
 
