@@ -4692,7 +4692,7 @@ function layout.stamp(params)
 				-- of the incoming flow into one)
 				near_ext = input_row(ing_items[1], r_near, bx + math.floor(mw / 2),
 					true, geo.ings[1].amount,
-					last_left + math.floor(mw / 2), nil, nil)
+					last_left + math.floor(mw / 2), nil)
 			end
 			if chest_pair then
 				far_ext = ing_items[2] -- chest-fed by construction (A8)

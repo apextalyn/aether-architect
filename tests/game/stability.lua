@@ -149,9 +149,14 @@ local function setup()
 	report.factorio = script.active_mods.base
 	report.mod_version = script.active_mods["aether-architect"]
 	check("mod-version", remote.call("aether-architect", "version") == report.mod_version)
-	check("limit-sync", P.plan_build_kind(80) == "sync")
-	check("limit-staged", P.plan_build_kind(81) == "staged")
-	check("limit-too-big", P.plan_build_kind(2001) == "too-big")
+	check("limit-2000", P.plan_limit_error{steps = {{count = 2000}}} == nil)
+	check("limit-2001", P.plan_limit_error{steps = {{count = 2001}}} ~= nil)
+	local invalid, invalid_reason, invalid_row = P.solve{
+		plan_surface = game.surfaces.nauvis, force = game.forces.player,
+		targets = {{name = "electronic-circuit", rate = "60", kind = "item"},
+			{name = "iron-gear-wheel", rate = "0", kind = "item"}},
+	}
+	check("invalid-target-rate", not invalid and invalid_reason == "invalid-target-rate" and invalid_row == 2)
 	check_supply_belts()
 
 	local fluid_key = "fluid/holmium-solution"

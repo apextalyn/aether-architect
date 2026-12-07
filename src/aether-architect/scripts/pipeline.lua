@@ -44,10 +44,6 @@ pipeline.DEFAULT_MODE = "classic"
 -- One ceiling for every launch point: the planner GUI, the remote build and
 -- the remote job. It is a memory/save-size limit, not a timeout.
 pipeline.MAX_PLAN_MACHINES = 2000
--- Classic plans up to this size stay synchronous in the GUI; larger ones use
--- the tick-chunked build in scripts/jobs.lua.
-pipeline.CLASSIC_SYNC_MACHINES = 80
-
 function pipeline.plan_machines(result)
 	local n = 0
 	local steps = result and result.steps
@@ -65,14 +61,6 @@ function pipeline.plan_limit_error(result)
 		return string.format("plan-too-big: %d machines (limit %d)",
 			n, pipeline.MAX_PLAN_MACHINES)
 	end
-end
-
--- "sync" (small classic build), "staged" (tick-chunked classic build) or
--- "too-big". The GUI and its failure fallback both use this decision.
-function pipeline.plan_build_kind(machines)
-	if machines > pipeline.MAX_PLAN_MACHINES then return "too-big" end
-	if machines > pipeline.CLASSIC_SYNC_MACHINES then return "staged" end
-	return "sync"
 end
 
 -- surplus headroom choices: solver params.headroom values by key
@@ -127,7 +115,7 @@ function pipeline.target_keys(targets)
 	return keys
 end
 
-local function mixed_fluid_exports(targets, steps)
+local function fluid_exports(targets, steps)
 	local requested, exports = {}, {}
 	for _, target in ipairs(targets or {}) do
 		if target.kind == "fluid" and target.name then requested[target.name] = true end
@@ -135,15 +123,9 @@ local function mixed_fluid_exports(targets, steps)
 	if not next(requested) then return exports end
 	for _, step in ipairs(steps) do
 		local recipe = step.recipe and prototypes.recipe[step.recipe]
-		local has_item = false
 		for _, product in ipairs(recipe and recipe.products or {}) do
-			if product.type == "item" then has_item = true break end
-		end
-		if recipe and has_item then
-			for _, product in ipairs(recipe.products) do
-				if product.type == "fluid" and requested[product.name] then
-					exports[product.name] = true
-				end
+			if product.type == "fluid" and requested[product.name] then
+				exports[product.name] = true
 			end
 		end
 	end
@@ -164,13 +146,16 @@ function pipeline.solve(args)
 	-- one segment carries 1/N of the asked rate; everything downstream
 	-- (tree, machine counts, blueprint) then describes that single tile
 	local segments = pipeline.segments_of(prefs)
-	for _, t in ipairs(args.targets or {}) do
+	for i, t in ipairs(args.targets or {}) do
 		local rate = tonumber(t.rate)
 		-- fluid rows: "belts" doesn't apply (pipes, not belts) — the
 		-- number is read as plain per-second instead
 		local m = (t.kind == "fluid" and prefs.unit == "belt") and 1 or mult
-		if t.name and rate and rate > 0 then
-			targets[#targets + 1] = { type = t.kind, name = t.name,
+		if t.name then
+			if not rate or not (rate > 0 and rate * m < math.huge) then
+				return nil, "invalid-target-rate", i
+			end
+			targets[#targets + 1] = { type = t.kind or "item", name = t.name,
 				rate = rate * m / segments }
 		end
 	end
@@ -597,7 +582,7 @@ function pipeline.build_begin(args, cand)
 		targets = pipeline.target_keys(args.targets),
 		edges = result.edges, heating = heat.required(args.plan_surface),
 		classic_extra = pipeline.MAX_PLAN_MACHINES - pipeline.plan_machines(result) }
-	local exports = mixed_fluid_exports(args.targets, result.steps)
+	local exports = fluid_exports(args.targets, result.steps)
 	local geometry
 	if cand then
 		-- the compact ctx (DESIGN.md 3.2): one ctx for measure,
@@ -730,7 +715,7 @@ end
 -- Route work and world changes are budgeted separately from search limits.
 function STAGE.route(args, bs, budget)
 	local params = route_params(args, bs, build_surface(args, bs))
-	local work = budget and router.SLICE_WORK
+	local work = budget and (budget.route or router.SLICE_WORK)
 	bs.rs = bs.rs or router.route_begin(params)
 	repeat
 		if not router.route_pass(params, bs.rs, work) then return end
@@ -825,7 +810,7 @@ function STAGE.prune(args, bs, budget)
 end
 
 function STAGE.rate(args, bs)
-	rate.apply(args, args.stamp_surface, bs.area, bs.plan, bs.belt_set)
+	rate.apply(args, args.stamp_surface, bs.area, bs.plan, bs.belt_set, bs.routes.output_ports)
 	bs.stage = "heat"
 end
 

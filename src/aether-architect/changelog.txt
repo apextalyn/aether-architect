@@ -1,4 +1,15 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.6.1
+Date: 2026-12-07
+  Changes:
+    - Compare verified Compact layouts by footprint, shape, equipment, and connections.
+    - Speed up costly Compact searches and show generation stages for Classic.
+    - Mark item and fluid outputs using the same display style as inputs.
+  Bugfixes:
+    - Regulate excess production using physical crafting speed and clarify uncertain estimates.
+    - Reject invalid target rates and isolate each player's temporary build surface.
+    - Cancel unfinished builds and remove empty legacy scratch surfaces on upgrade while preserving planner settings.
+---------------------------------------------------------------------------------------------------
 Version: 0.6.0
 Date: 2026-12-07
   Changes:

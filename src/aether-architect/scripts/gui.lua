@@ -292,9 +292,22 @@ function gui.destroy(player)
 	if frame then frame.destroy() end
 end
 
+local CLASSIC_PHASES = {
+	gen = 1, stamp = 1, route = 2, emit = 2, pipe = 2,
+	prune = 3, rate = 3, heat = 3, finish = 4,
+}
+local CLASSIC_PHASE_NAMES = {
+	"aether-architect.classic-phase-1", "aether-architect.classic-phase-2",
+	"aether-architect.classic-phase-3", "aether-architect.classic-phase-4",
+}
+
 local function progress_caption(job)
 	if job.debug then return { "aether-architect.debug-progress" } end
-	if job.kind == "classic" then return { "aether-architect.classic-progress" } end
+	if job.kind == "classic" then
+		local stage = job.bs and job.bs.stage or "gen"
+		local phase = CLASSIC_PHASES[stage] or 4
+		return { "aether-architect.classic-progress", { CLASSIC_PHASE_NAMES[phase] }, phase, #CLASSIC_PHASE_NAMES }
+	end
 	local e = job.engine
 	return { "aether-architect.compact-progress", e.st.evals, e.max_evals or 1 }
 end
@@ -473,19 +486,36 @@ local function do_solve(player, st)
 			detail.min or "−∞", detail.max or "+∞" }
 	elseif detail and err == "target-unavailable" then
 		st.solve_error = { "aether-architect.err-target-unavailable", "[" .. detail.type .. "=" .. detail.name .. "]" }
+	elseif err == "invalid-target-rate" then
+		st.solve_error = { "aether-architect.err-invalid-target-rate", detail }
 	elseif err == "no-targets" then
 		st.solve_error = { "aether-architect.err-no-targets" }
 	end
 	return result, err
 end
 
-local function scratch_surface()
-	local surface = game.surfaces[SCRATCH]
+local function scratch_surface(player)
+	local name = SCRATCH .. "-" .. player.index
+	local surface = game.surfaces[name]
 	if not surface then
-		surface = game.create_surface(SCRATCH)
+		surface = game.create_surface(name)
 		surface.generate_with_lab_tiles = true
 	end
 	return surface
+end
+
+function gui.remove_legacy_scratch()
+	local surface = game.surfaces[SCRATCH]
+	if not surface or surface.count_entities_filtered{} ~= 0 then return end
+	for _, player in pairs(game.players) do
+		if player.surface == surface or player.physical_surface == surface then return end
+	end
+	game.delete_surface(surface)
+end
+
+function gui.remove_scratch(index)
+	local surface = game.surfaces[SCRATCH .. "-" .. index]
+	if surface then game.delete_surface(surface) end
 end
 
 -- Blueprint metadata is exported as plain strings.
@@ -518,20 +548,15 @@ local function blueprint_label(player, st, built)
 	return "Aether Architect: " .. table.concat(parts, "  ") .. suffix
 end
 
--- each player's patch of the scratch lab (so parallel plans can't collide)
-local function origin_of(player)
-	return { x = (player.index % 64) * 512, y = 0 }
-end
-
 local function build_args(player, st, mode)
 	return {
 		plan_surface = player.surface,
-		stamp_surface = scratch_surface(),
+		stamp_surface = scratch_surface(player),
 		force = player.force,
 		result = st.result,
 		targets = st.targets,
 		prefs = st.prefs,
-		origin = origin_of(player),
+		origin = { x = 0, y = 0 },
 		keep = false,
 		mode = mode,
 		russian = russian(player),
@@ -646,6 +671,7 @@ local function do_mine_blueprint(player, st, dbg)
 	local ok, built = pcall(build_mine, player, st, bp)
 	if not ok then
 		inventory.destroy()
+		gui.remove_scratch(player.index)
 		player.print({ "aether-architect.err-blueprint", log_build_error(built) })
 		refresh(player)
 		return
@@ -845,13 +871,14 @@ function gui.on_elem_changed(event)
 	t.kind = kind
 	t.name = signal and signal.name or nil
 	st.result, st.solve_error = nil, nil -- the previewed plan no longer matches the targets
-	local unit = el.parent["target-unit-" .. el.tags.index]
-	if not unit then
+	local parent = el.parent
+	local unit = parent and parent["target-unit-" .. el.tags.index]
+	if not (unit and parent and parent.parent) then
 		refresh(player) -- a planner left open in an older save
 		return
 	end
 	unit.caption = target_unit_caption(st, t)
-	render_result(el.parent.parent.results, st)
+	render_result(parent.parent.results, st)
 end
 
 function gui.on_selection_changed(event)
@@ -973,7 +1000,14 @@ jobs.owners.gui = {
 		local frame = player and player.gui.screen[FRAME]
 		local row = frame and frame["buttons"]
 		local label = row and row["compact-progress"]
-		if label then label.caption = progress_caption(job) end
+		if label then
+			if job.kind == "classic" then
+				local phase = CLASSIC_PHASES[job.bs.stage]
+				if phase == job.display_phase then return end
+				job.display_phase = phase
+			end
+			label.caption = progress_caption(job)
+		end
 	end,
 	finished = function(job, built, bp, args)
 		local player = job_player(job)

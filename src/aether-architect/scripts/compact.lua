@@ -1271,7 +1271,7 @@ end
 
 function EV.metrics(job, args, P, ev)
 	local rec, cand, kind, built, v = ev.rec, ev.cand, ev.kind, ev.built, ev.v
-	local m = measure(args, built)
+	local m = (not cand or v.ok) and measure(args, built)
 	ev.v = nil
 	rec.ok = v.ok
 	rec.verify = verify.digest(v)
@@ -1282,9 +1282,30 @@ function EV.metrics(job, args, P, ev)
 	local gc = v.groups.compact
 	if (gc.lane_slack or 0) > 0 then rec.lane_slack_at = gc.lane_slack_at end
 	if (gc.trunk_cover or 0) > 0 then rec.trunk_cover_at = gc.trunk_cover_at end
-	rec.A, rec.T = m.A, m.T
-	rec.supply_ports = #(built.plan.supply_ports or {})
-	rec.real_w, rec.real_h = m.real_w, m.real_h
+	if m then
+		rec.A, rec.T = m.A, m.T
+		rec.real_w, rec.real_h = m.real_w, m.real_h
+		rec.supply_ports = #(built.plan.supply_ports or {})
+		rec.logistics = m.n.routed_belts + m.n.Rp + m.n.ugG + m.n.ptgG
+		rec.equipment = #ev.created
+	end
+	rec.rate_error = 0
+	for _, target in pairs(built.plan.target_rates or {}) do
+		if target.expected and target.requested > 0 then
+			rec.rate_error = math.max(rec.rate_error, math.abs(target.expected / target.requested - 1))
+		end
+	end
+	-- Classic does not promise the extra Compact lane reserve. Its physical
+	-- routing, geometry, feeds, power and thermal checks still matter here.
+	rec.comparable_classic = not cand
+	for _, failure in ipairs(v.failures) do
+		if failure.group ~= "compact" or failure.counter ~= "lane_slack" then
+			rec.comparable_classic = false
+			break
+		end
+	end
+	rec.usable_classic = rec.comparable_classic
+		and (not rec.lane_worst or rec.lane_worst * job.st.u <= 1.00005)
 	rec.W, rec.H, rec.WH = built.w, built.h, built.w * built.h
 	rec.west_excluded = built.geometry and built.geometry.west_excluded
 	rec.expansions = built.routes and built.routes.expansions
@@ -1896,10 +1917,22 @@ end
 
 -- area first, beauty inside the band (DESIGN.md 1.4). `a_cap`: the
 -- verified classic reference's area. The band never reaches past it, so
--- G-AREA (A(compact) <= A(classic) wherever classic verifies, DESIGN.md
--- 8) holds by construction: inside (1 + eps) x A_min a tidier candidate
--- still wins, but never one larger than a classic build that verified
-local function select_winner(recs, eps, a_cap)
+-- Rank only verified candidates. A smaller area can pay for extra logistics,
+-- but charging for these costs keeps narrow, connection-heavy layouts honest.
+local function practical_cost(rec, ref)
+	local function ratio(value, baseline)
+		return math.log((1 + (value or 0)) / (1 + (baseline or 0)))
+	end
+	return ratio(rec.A, ref.A)
+		+ 0.30 * ratio(math.max(rec.real_w, rec.real_h), math.max(ref.real_w, ref.real_h))
+		+ 0.25 * ratio(rec.supply_ports, ref.supply_ports)
+		+ 0.18 * ratio(rec.logistics, ref.logistics)
+		+ 0.12 * ratio(rec.equipment, ref.equipment)
+		+ 2 * math.max(0, (rec.rate_error or 0) - 0.05)
+end
+
+local function select_winner(recs, a_cap)
+	local ref = recs[1]
 	local eligible = {}
 	for _, r in ipairs(recs) do
 		-- S11 (strict additivity): a DI arm whose stamp never emitted
@@ -1907,8 +1940,10 @@ local function select_winner(recs, eps, a_cap)
 		-- with the di scan perturbing G (the band reservation shifts
 		-- rows; the arm then dodges the P1 signature dedup and ships
 		-- a geometry no plain arm enumerated). Never a winner.
-		if r.ok and r.A
-				and not (r.cand and r.cand.di and r.di_fused == false)
+		if r.ok and r.A and r.cand
+				and (not a_cap or r.A <= a_cap)
+				and (not ref.usable_classic or practical_cost(r, ref) < -0.02)
+				and not (r.cand.di and r.di_fused == false)
 				-- S12 (strict additivity): the bulk twin of an arm
 				-- that stamped zero bulk inserters is the plain
 				-- search wearing the knob - never a winner. A bulk
@@ -1986,28 +2021,23 @@ local function select_winner(recs, eps, a_cap)
 			if r.A < amin then amin = r.A end
 		end
 	end
-	local lim = (1 + eps) * amin
-	if a_cap and a_cap < lim then lim = a_cap end
-	local band = {}
+	local winner, best_cost
 	for _, r in ipairs(eligible) do
-		if r.A <= lim + 1e-9 then band[#band + 1] = r end
-	end
-	table.sort(band, function(a, b)
-		if (a.supply_ports or 0) ~= (b.supply_ports or 0) then
-			return (a.supply_ports or 0) < (b.supply_ports or 0)
+		local cost = ref.A and practical_cost(r, ref) or math.log(r.A)
+		if not winner or cost < best_cost or (cost == best_cost
+			and (r.T > winner.T or (r.T == winner.T and r.key < winner.key))) then
+			winner, best_cost = r, cost
 		end
-		if a.T ~= b.T then return a.T > b.T end
-		if a.A ~= b.A then return a.A < b.A end
-		if a.WH ~= b.WH then return a.WH < b.WH end
-		return a.key < b.key
-	end)
-	return band[1], amin, #band
+	end
+	return winner, amin, #eligible
 end
 
 local function digest(rec)
 	return { key = rec.key, ok = rec.ok, A = rec.A, T = rec.T, W = rec.W,
 		H = rec.H, real_w = rec.real_w, real_h = rec.real_h,
 		lane_worst = rec.lane_worst, expansions = rec.expansions,
+		supply_ports = rec.supply_ports, logistics = rec.logistics,
+		equipment = rec.equipment, rate_error = rec.rate_error,
 		failures = rec.verify and rec.verify.failures or nil,
 		unmerged = rec.unmerged,
 		area_floor = rec.area_floor, error = rec.error, bug = rec.bug, forced = rec.forced,
@@ -2489,7 +2519,7 @@ end
 -- work the route slices
 function PHASE.P0(job, args, P)
 	local st, kind = job.st, job.kind
-	job.large = job.machines > P.CLASSIC_SYNC_MACHINES
+	job.large = job.machines > 80
 	-- 0.2.2: the plain compact job re-solves ONCE with the packing and
 	-- direct-insertion solve flags (prefs.anatomy/lane2/di - the planner
 	-- never sets them, so FEATURES.lane2/di were inert in 0.2.0-0.2.1).
@@ -2552,6 +2582,7 @@ function PHASE.P0(job, args, P)
 	job.recs = { strip(ref) }
 	local max_evals = job.max_evals
 	local X0 = ref.expansions or 0
+	job.expensive_routes = job.machines >= 32 and X0 >= 100000
 	job.max_exp = math.max(compact.EXP_PER_EVAL * max_evals * X0,
 		compact.EXP_FLOOR)
 	job.per_eval = math.max(compact.EVAL_FACTOR * X0, compact.EVAL_FLOOR)
@@ -2776,7 +2807,15 @@ local function enter_rescue(job, args)
 end
 
 local function p1_done(job, seeds, facts, m, pred_ref, n_all)
-	if job.large and job.resolve then
+	if job.resolve and (job.expensive_routes or job.large) then
+		-- Expensive searches spent most of their time retrying tidy routes with
+		-- the classic costs. Start with those costs and keep polish in P3.
+		if job.expensive_routes then
+			for _, seed in ipairs(seeds) do
+				seed.cand.costs = "classic"
+				seed.cand.key = compact.key(seed.cand)
+			end
+		end
 		-- The structural families already have independent budgets. Visit
 		-- the smallest forecast first to establish a physical area limit.
 		table.sort(seeds, function(a, b)
@@ -3065,6 +3104,17 @@ function PHASE.P2(job, args, P)
 		p.c = c2
 		return
 	end
+	-- Stop once a complex plan has a substantial verified improvement.
+	-- The final rebuild still goes through every verification group.
+	local ref = job.recs[1]
+	if job.resolve and job.expensive_routes and ref.comparable_classic
+		and rec.ok and rec.A <= ref.A * 0.70
+		and (not c.bulk or rec.bulk_fused) and (not c.di or rec.di_fused)
+		and practical_cost(rec, ref) < -0.08 then
+		report.search_stop = "verified practical improvement"
+		job.phase = "P4"
+		return
+	end
 	-- the seed is done: a verified layout tightens the skip rule
 	if job.large and job.resolve and rec.ok and rec.A and
 		(not c.bulk or rec.bulk_fused) and (not c.di or rec.di_fused) then
@@ -3294,9 +3344,8 @@ local function p4_select(job)
 		winner = recs[2]
 		winner.forced_win = true
 	elseif job.kind ~= "seed" then
-		-- G-AREA by construction: never larger than a verified classic build
-		report.band_cap = (ref.ok and ref.A) or nil
-		winner, amin, band_n = select_winner(recs, compact.EPSILON, report.band_cap)
+		report.band_cap = (ref.usable_classic and ref.A) or nil
+		winner, amin, band_n = select_winner(recs, report.band_cap)
 	end
 	report.A_min, report.band = amin, band_n
 	-- S12: the WINNER's bulk stamping count rides the report top level
@@ -3315,7 +3364,7 @@ local function p4_select(job)
 	end
 	if not winner or winner.cand == nil then
 		job.p4 = { step = "classic", deact = job.sliced and {} or nil,
-			reason = winner and "the classic reference won"
+			reason = ref.usable_classic and "no practical improvement over Classic"
 				or "no candidate passed verification" }
 	else
 		job.p4 = { step = "build", winner = winner, created = {},
@@ -3414,7 +3463,7 @@ local function p4_decide(job, p4)
 			winner.ok = false
 			report.p4_retry = report.p4_retry or {}
 			report.p4_retry[#report.p4_retry + 1] = { key = winner.key, why = why }
-			local w = select_winner(job.recs, compact.EPSILON, report.band_cap)
+			local w = select_winner(job.recs, report.band_cap)
 			if w and w.cand ~= nil then
 				report.bulk_n, report.bulk_fused = w.bulk_n, w.bulk_fused
 				job.p4 = { step = "build", winner = w, created = {},
@@ -3439,7 +3488,7 @@ function P4.deliver(job, args, P, p4)
 	if args.keep then reactivate(p4.deact) end
 	report.winner = "compact"
 	report.key = p4.winner.key
-	report.reason = "smallest verified layout"
+	report.reason = "best verified practical layout"
 	report.A, report.T = m.A, m.T
 	-- the shipped layout's real-entity bbox (the GUI's chat line)
 	report.real_w, report.real_h = m.real_w, m.real_h

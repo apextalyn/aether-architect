@@ -41,7 +41,7 @@ local function inspect(name,bp,expected)
   s.force_generate_chunk_requests()
   local ghosts=bp.build_blueprint{surface=s,force=force,position={0,0},build_mode=defines.build_mode.forced}
   assert(#ghosts==#entries,"blueprint placement count")
-  local ports,panels,seen,matched={},{},{},{}
+  local ports,products,panels,seen,matched={},{},{},{},{}
   local row={name=name,objects=#entries,machines=0,ports={},fallbacks=0,geometry_errors={}}
   for _,g in ipairs(ghosts) do
     local tags=g.tags;local _,e=g.revive();assert(e,"blueprint entity did not revive")
@@ -51,8 +51,25 @@ local function inspect(name,bp,expected)
       local id=key(p);assert(not seen[id],"duplicate port "..id);seen[id]=true
       ports[#ports+1]={port=p,entity=e}
     end
+    local product=tags and tags["aether-architect-product"]
+    if product then products[#products+1]={port=product,entity=e} end
   end
-  assert(#ports==#panels and #ports>0,name..": port/display count")
+  assert(#ports>0,name..": missing inputs")
+  if name~="fixture" then assert(#products>0,name..": missing product outlet") end
+  row.product_ports={}
+  for _,r in ipairs(products) do
+    local p,e=r.port,r.entity
+    if p.display then
+      local panel=assert(s.find_entity("display-panel",point(e,p.display.x-p.x,p.display.y-p.y)),
+        "missing product display "..key(p))
+      assert(panel.display_panel_text==(locale=="ru" and "Продукция" or "Product"),"wrong output label")
+      local icon=panel.display_panel_icon
+      assert(icon and icon.name==p.name and (icon.type or "item")==p.type,"wrong output icon")
+      assert(not matched[panel.unit_number],"shared product display")
+      matched[panel.unit_number]=true
+    end
+    row.product_ports[#row.product_ports+1]=p
+  end
   if expected then
     assert(#ports==#expected,"missing or extra port")
     for _,p in ipairs(expected) do assert(seen[key(p)],"lost external port "..key(p)) end
@@ -76,6 +93,13 @@ local function inspect(name,bp,expected)
     r.panel=panel;r.distance=distance;r.adjacent=adjacent;r.delta={x=x,y=y}
   end
   table.sort(row.ports,function(a,b) return a.id<b.id end)
+  for _,r in ipairs(products) do
+    if r.port.display then
+      local p=r.port
+      r.delta={x=p.display.x-p.x,y=p.display.y-p.y}
+      ports[#ports+1]=r
+    end
+  end
   -- Remove only labels so physical availability is measured independently of
   -- placement. Other panels' assigned positions still count as unavailable.
   for _,panel in ipairs(panels) do panel.destroy() end
@@ -96,7 +120,8 @@ local function inspect(name,bp,expected)
     return touches==(math.abs(x)+math.abs(y)==1 and 1 or 0)
       and s.can_place_entity{name="display-panel",position=pos,force=force}
   end
-  for _,r in ipairs(ports) do
+  for i,r in ipairs(ports) do
+    if i>#row.ports then break end
     local p,e=r.port,r.entity
     local dx,dy=r.delta.x,r.delta.y
     local function geometry(ok,message)
@@ -117,6 +142,7 @@ local function inspect(name,bp,expected)
     local pos=point(r.entity,r.delta.x,r.delta.y)
     assert(s.create_entity{name="display-panel",position=pos,force=force})
   end
+  for i=#ports,#row.ports+1,-1 do ports[i]=nil end
   for _,r in ipairs(ports) do
     local p,e=r.port,r.entity;local v=dirs[p.direction]
     if p.type=="item" then
@@ -188,7 +214,10 @@ local function build_gui(spec,player)
   if not gui_started then
     gui_started=game.tick
     remote.call("aether-architect-gui-test","create",player,target,rate,prefs(mode),locale)
-    if mode=="compact" then assert(#remote.call("aether-architect","jobs")==1,"no Compact GUI job") end
+    if name~="mining" then
+      local queued=remote.call("aether-architect","jobs")
+      assert(#queued==1 and queued[1].owner=="gui","no factory GUI job")
+    end
     if name=="large-classic" then
       local jobs=remote.call("aether-architect","jobs")
       assert(#jobs==1 and jobs[1].phase=="gen" and jobs[1].machines>80,"no staged Classic GUI job")
@@ -213,7 +242,7 @@ local function build_gui(spec,player)
       end
       assert(drills>0 and belts>0,"drill field is missing drills or belts")
       assert(not player.gui.screen["aether-architect-frame"],"mining GUI did not close after delivery")
-      assert(game.surfaces["aether-architect-scratch"].count_entities_filtered{force=force}==0,"drill scratch not clean")
+      assert(game.surfaces["aether-architect-scratch-"..player.index].count_entities_filtered{force=force}==0,"drill scratch not clean")
       report.cases[#report.cases+1]={name="gui-mining",gui_delivery=true,
         blueprint_export_import=true,drills=drills,belts=belts,label=bp.label,description=bp.blueprint_description}
       inv.destroy();gui_started=nil;index=index+1;write()

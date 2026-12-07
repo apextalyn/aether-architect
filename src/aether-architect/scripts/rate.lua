@@ -142,7 +142,10 @@ local function split_outlet(args, surface, area, plan, belt_set, head, filter)
 					end
 					plan.placed = plan.placed + (product and 2 or 1)
 					return {x = math.floor(exit.position.x), y = math.floor(exit.position.y),
-						direction = (facing + 8) % 16}
+						direction = (facing + 8) % 16}, product and {
+						x = math.floor(product.position.x), y = math.floor(product.position.y),
+						direction = (facing + 8) % 16, type = "item", name = filter,
+					}
 				end
 				if product then product.destroy() end
 				exit.destroy()
@@ -244,8 +247,9 @@ local function waste_outlets(args, surface, area, plan, belt_set)
 		local added = 0
 		for _, site in ipairs(sites) do
 			if not filter and site.sources < #sources then break end
-			local exit = split_outlet(args, surface, area, plan, belt_set, site, filter)
+			local exit, product = split_outlet(args, surface, area, plan, belt_set, site, filter)
 			if exit then
+				if product then plan.item_exports[#plan.item_exports + 1] = product end
 				if requested[key] and edges[key] then
 					exit.name = key:sub(6)
 					plan.item_exports[#plan.item_exports + 1] = exit
@@ -266,7 +270,7 @@ local function waste_outlets(args, surface, area, plan, belt_set)
 	return warnings
 end
 
-function rate.apply(args, surface, area, plan, belt_set)
+function rate.apply(args, surface, area, plan, belt_set, output_ports)
 	local rows = plan.rate_machines
 	plan.rate_machines = nil
 	plan.production = {}
@@ -283,17 +287,17 @@ function rate.apply(args, surface, area, plan, belt_set)
 			local desired = step.crafts_per_sec + margin
 			local reason = "machine-count"
 			local trimmed = 0
+			local per_machine = step.crafts_per_machine
+			local transport_limited = per_machine < physical * 0.999
 			if capacity > step.crafts_per_sec + tolerance then
-				if step.crafts_per_machine < physical * 0.999 then
-					reason = "transport"
-				elseif args.result.rate_control_unavailable then
+				if args.result.rate_control_unavailable then
 					reason = "circuit-unavailable"
 				else
-					-- Keep as many machines running continuously as possible.
-					-- Distribute the trim if the layout added more than one spare.
-					local excess = (capacity - desired) / physical
-					local clocks = math.min(#machines, math.ceil(excess / 0.95))
-					local duty = 1 - excess / clocks
+					-- Belts and inserters can fill buffers during the off part of a cycle.
+					-- Size the on interval using crafting speed, capped by sustained logistics.
+					local excess = capacity - desired
+					local clocks = math.min(#machines, math.ceil(excess / (0.95 * per_machine)))
+					local duty = (per_machine - excess / clocks) / physical
 					local period = step.rate_perishable and MIN_PERIOD
 						or math.min(MAX_PERIOD, math.max(MIN_PERIOD, math.ceil(25 / duty)))
 					local on = math.min(period, math.ceil(period * duty))
@@ -306,15 +310,31 @@ function rate.apply(args, surface, area, plan, belt_set)
 							plan.placed = plan.placed + 2
 						end
 					end
-					trimmed = added * physical * (1 - on / period)
+					trimmed = added * (per_machine - math.min(per_machine, physical * on / period))
 					reason = added == clocks and "circuit" or "circuit-placement"
 				end
+			elseif transport_limited and capacity < step.crafts_per_sec - tolerance then
+				reason = "transport"
 			end
-			plan.production[step.recipe] = { crafts_per_sec = capacity - trimmed, reason = reason }
+			plan.production[step.recipe] = {
+				crafts_per_sec = capacity - trimmed, reason = reason,
+				uncertain = transport_limited and reason ~= "circuit",
+			}
 		end
 	end
 
 	local warnings = waste_outlets(args, surface, area, plan, belt_set)
+	for _, port in ipairs(output_ports or {}) do
+		local e = surface.find_entities_filtered{
+			position = {port.x + 0.5, port.y + 0.5}, force = args.force,
+			type = {"transport-belt", "underground-belt"},
+		}[1]
+		if e and #e.belt_neighbours.outputs == 0 then
+			plan.item_exports[#plan.item_exports + 1] = {
+				x = port.x, y = port.y, direction = port.direction, type = port.type, name = port.name,
+			}
+		end
+	end
 	plan.rate_outlet_issues = 0
 	local backpressure = false
 	for _, warning in pairs(warnings) do
@@ -337,7 +357,10 @@ function rate.apply(args, surface, area, plan, belt_set)
 				local target = targets[key]
 				if target then
 					target.expected = target.expected + crafts * protos.product_amount(recipe, i, product, step.productivity)
-					if row then target.reasons[row.reason] = true end
+					if row then
+						target.reasons[row.reason] = true
+						if row.uncertain then target.reasons.transport = true end
+					end
 					if warnings[key] then target.reasons[warnings[key]] = true end
 				end
 			end
@@ -351,7 +374,7 @@ function rate.apply(args, surface, area, plan, belt_set)
 	end
 	for _, target in pairs(targets) do
 		if backpressure then target.reasons["coupled-output"] = true end
-		if target.reasons["shared-output"] or target.reasons["coupled-output"] then
+		if target.reasons.transport or target.reasons["shared-output"] or target.reasons["coupled-output"] then
 			target.expected = nil
 		end
 	end

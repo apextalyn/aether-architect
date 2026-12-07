@@ -126,7 +126,6 @@ function supply.displays(surface, force, area, plan, ru)
     end
   end
   collect(plan.supply_ports, ru and "Вход" or "Input")
-  collect(plan.item_exports, ru and "Продукция" or "Product")
   collect(plan.waste_ports, ru and "Порча и избыток" or "Spoilage and surplus")
   for _,p in ipairs(plan.heat and plan.heat.ports or {})do
     p.type="item"
@@ -134,6 +133,13 @@ function supply.displays(surface, force, area, plan, ru)
       p.watts/1e6,p.temperature)
     ports[#ports+1]=p
   end
+  local required=#ports
+  local product=ru and "Продукция" or "Product"
+  collect(plan.item_exports,product)
+  for _,port in ipairs(plan.fluid_exports or {})do
+    port.name,port.type,port.direction=port.fluid,"fluid",defines.direction.south
+  end
+  collect(plan.fluid_exports,product)
   local outward,ends,lanes={},{},{}
   for _,v in ipairs(vectors)do outward[v.direction]=v;lanes[v.direction]={} end
   for _,p in ipairs(ports)do
@@ -144,11 +150,6 @@ function supply.displays(surface, force, area, plan, ru)
     local lane=lanes[p.direction]
     lane[row]=math.min(lane[row] or along,along)
   end
-  local north=lanes[defines.direction.south]
-  for _,port in ipairs(plan.fluid_exports or {})do
-    north[port.x]=math.min(north[port.x] or -port.y,-port.y)
-  end
-
   local function in_lane(x,y)
     for _,v in ipairs(vectors)do
       local start=lanes[v.direction][v.dx~=0 and y or x]
@@ -193,14 +194,16 @@ function supply.displays(surface, force, area, plan, ru)
 
   -- No side cell is shared between different ends. Assign all side cells
   -- before a fallback can consume one (including mixed inputs on one end).
-  for i,p in ipairs(ports)do
+  local function nearby(i,p)
     local v=outward[p.direction]
     if not choose(i,candidate(p.x-v.dy,p.y+v.dx,true)) then
       choose(i,candidate(p.x+v.dy,p.y-v.dx,true))
     end
   end
+  for i=1,required do nearby(i,ports[i]) end
   local offsets
   for i,p in ipairs(ports)do
+    if i>required then nearby(i,p) end
     if not spots[i] then
       if not offsets then
         -- shortcut: don't leave a label farther than 8 tiles from its input;
@@ -221,27 +224,33 @@ function supply.displays(surface, force, area, plan, ru)
         local c=candidate(p.x+o.a*v.dx-o.b*v.dy,p.y+o.a*v.dy+o.b*v.dx,false)
         if choose(i,c) then break end
       end
-      if not spots[i] then return nil,nil,{},"no-display:" .. p.type .. "/" .. p.name end
+      if not spots[i] and i<=required then return nil,nil,{},"no-display:" .. p.type .. "/" .. p.name end
     end
   end
 
   local created={}
+  plan.unlabelled_products=0
   for i,port in ipairs(ports)do
-    local x,y=spots[i].x,spots[i].y
-    local panel=surface.create_entity{name="display-panel",
-      position={x+0.5,y+0.5},force=force}
-    if not panel then
-      return nil,nil,created,"display-create:" .. (port.type or "item") .. "/" .. port.name
+    local spot=spots[i]
+    if spot then
+      local x,y=spot.x,spot.y
+      local panel=surface.create_entity{name="display-panel",
+        position={x+0.5,y+0.5},force=force}
+      if not panel then
+        return nil,nil,created,"display-create:" .. (port.type or "item") .. "/" .. port.name
+      end
+      created[#created+1]=panel
+      panel.display_panel_icon={type=port.type or "item",name=port.icon or port.name}
+      panel.display_panel_text=labels[port]
+      panel.display_panel_always_show=true
+      panel.display_panel_show_in_chart=true
+      plan.placed=plan.placed+1
+      area.left_top={x=math.min(area.left_top.x,x),y=math.min(area.left_top.y,y)}
+      area.right_bottom={x=math.max(area.right_bottom.x,x+1),y=math.max(area.right_bottom.y,y+1)}
+      port.display={x=x,y=y,fallback=(math.abs(x-port.x)+math.abs(y-port.y)~=1) or nil}
+    else
+      plan.unlabelled_products=plan.unlabelled_products+1
     end
-    created[#created+1]=panel
-    panel.display_panel_icon={type=port.type or "item",name=port.icon or port.name}
-    panel.display_panel_text=labels[port]
-    panel.display_panel_always_show=true
-    panel.display_panel_show_in_chart=true
-    plan.placed=plan.placed+1
-    area.left_top={x=math.min(area.left_top.x,x),y=math.min(area.left_top.y,y)}
-    area.right_bottom={x=math.max(area.right_bottom.x,x+1),y=math.max(area.right_bottom.y,y+1)}
-    port.display={x=x,y=y,fallback=(math.abs(x-port.x)+math.abs(y-port.y)~=1) or nil}
   end
   return area.right_bottom.x-area.left_top.x,area.right_bottom.y-area.left_top.y,created
 end
@@ -290,6 +299,7 @@ function supply.blueprint_description(plan, ru)
   note(i, "ingredients without belts: %d", "ингредиенты без конвейеров: %d")
   note(c, "overloaded inputs: %d", "перегруженные входы: %d")
   note(p, "placement failures: %d", "ошибки размещения: %d")
+  note(plan.unlabelled_products or 0, "outputs without display space: %d", "выходы без места для дисплея: %d")
   if #warnings > 0 then
     text = text .. (ru and "\nПроверьте подключения: " or "\nCheck connections: ") .. table.concat(warnings, "; ") .. "."
   end
@@ -379,6 +389,7 @@ function supply.blueprint(stack, surface, force, area, plan, keep, belt, created
       return nil,nil,"fluid-export:" .. port.fluid
     end
     stack.set_blueprint_entity_tag(number,"aether-architect-fluid-export",port.fluid)
+    stack.set_blueprint_entity_tag(number,"aether-architect-product",port)
   end
   for _,port in ipairs(plan.waste_ports or {})do
     local number=assert(connectors[port.x .. ":" .. port.y], "missing waste outlet in blueprint")
@@ -387,6 +398,7 @@ function supply.blueprint(stack, surface, force, area, plan, keep, belt, created
   for _,port in ipairs(plan.item_exports or {})do
     local number=assert(connectors[port.x .. ":" .. port.y], "missing item outlet in blueprint")
     stack.set_blueprint_entity_tag(number,"aether-architect-item-export",port.name)
+    stack.set_blueprint_entity_tag(number,"aether-architect-product",port)
   end
   stack.blueprint_description=supply.blueprint_description(plan,ru)
   -- a non-kept build leaves the scratch lab clean: the outer labels were

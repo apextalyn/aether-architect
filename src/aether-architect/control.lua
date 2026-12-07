@@ -102,13 +102,14 @@ script.on_init(function()
 	jobs.init()
 end)
 
-script.on_configuration_changed(function()
+script.on_configuration_changed(function(event)
 	storage.ui = storage.ui or {}
 	jobs.init()
 	-- a job of the old code stops: its state may not fit the new code.
 	-- Cancelling removes what it has standing on the lab (the candidate
 	-- between two slices, compact.job_abort)
 	jobs.cancel_all("configuration")
+	if event.mod_changes[script.mod_name] then gui.remove_legacy_scratch() end
 	-- a planner left open in the save is restored with its OLD layout;
 	-- rebuild it so new buttons/fields show up after an update
 	for _, player in pairs(game.players) do
@@ -116,8 +117,7 @@ script.on_configuration_changed(function()
 	end
 end)
 
--- one Compact & tidy slice every jobs.PACE ticks while a job runs (an
--- idle tick returns at once)
+-- One generation slice per tick while the queue has work.
 script.on_event(defines.events.on_tick, jobs.on_tick)
 
 -- a player who leaves or is removed takes their job along
@@ -126,6 +126,7 @@ script.on_event(defines.events.on_player_left_game, function(event)
 end)
 script.on_event(defines.events.on_player_removed, function(event)
 	jobs.cancel_player(event.player_index, "removed")
+	gui.remove_scratch(event.player_index)
 end)
 
 script.on_event(defines.events.on_lua_shortcut, function(event)

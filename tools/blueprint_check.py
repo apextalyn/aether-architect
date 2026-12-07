@@ -70,6 +70,11 @@ exercise=function(player, stage)
     if stage==1 then
         storage.gui_test_locale = player.locale
         storage.gui_test_translations = {}
+        local other=game.create_surface("aether-architect-scratch-"..(player.index+64))
+        other.generate_with_lab_tiles=true
+        other.request_to_generate_chunks({0,0},1)
+        other.force_generate_chunk_requests()
+        storage.gui_test_sentinel=assert(other.create_entity{name="constant-combinator",position={0,0},force=player.force})
         player.request_translations({
             {"shortcut-name.aether-architect-planner"},
             {"mod-name.aether-architect"},
@@ -95,6 +100,12 @@ exercise=function(player, stage)
         assert(rate.parent["target-unit-1"].caption[1]=="aether-architect.unit-second")
         fire(player,"pref-unit","on_gui_selection_state_changed",{"selected_index",2})
         fire(player,"target-elem","on_gui_elem_changed",{"elem_value",{type="item",name="electronic-circuit"}})
+        fire(player,"target-rate","on_gui_text_changed",{"text","0"})
+        fire(player,"solve")
+        assert(storage.ui[player.index].solve_error[1]=="aether-architect.err-invalid-target-rate")
+        inspect(player,frame_of(player)["planner-scroll"].children[1].results)
+        fire(player,"blueprint")
+        assert(#remote.call("aether-architect","jobs")==0,"invalid goal enqueued")
         fire(player,"target-rate","on_gui_text_changed",{"text","120"})
         fire(player,"solve")
         local machine=assert(find_action(frame_of(player),"tree-machine"),"no machine choice")
@@ -158,6 +169,9 @@ exercise=function(player, stage)
         shot(player,"03-compact-progress")
     elseif stage==4 then
         fire(player,"compact-cancel")
+        assert(storage.gui_test_sentinel.valid,"another player's scratch was cleared")
+        game.delete_surface(storage.gui_test_sentinel.surface)
+        storage.gui_test_sentinel=nil
         assert(#remote.call("aether-architect","jobs")==0 and find_action(frame_of(player),"blueprint"),
             "cancel did not restore planner")
         fire(player,"pref-layout","on_gui_selection_state_changed",{"selected_index",1})
@@ -232,10 +246,10 @@ end})
 def validate_gui_locale(report, locale):
     units, shortcut, fragments = {
         "ru": ({"/с", "/мин", "конвейеры"}, "Планировщик Aether Architect",
-               ("чертёж готов", "Сборка чертежа…", "Проверка вариантов…", "Добавьте продукт",
+               ("чертёж готов", "Размещение машин", "Проверка вариантов…", "Добавьте продукт", "положительный темп",
                 "цикл./с", "· труба", "генерация отменена", "диагностика сохранена")),
         "en": ({"/s", "/min", "belts"}, "Aether Architect planner",
-               ("blueprint ready", "Building blueprint…", "Testing layouts…", "Add a product",
+               ("blueprint ready", "Placing machines", "Testing layouts…", "Add a product", "positive production rate",
                 "crafts/s", "· pipe", "generation cancelled", "diagnostics saved")),
     }[locale]
     translated = {row["result"] for row in report.pop("translations")}

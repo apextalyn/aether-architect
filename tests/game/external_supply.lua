@@ -68,6 +68,12 @@ local additional_cases={
  {"superconductor","superconductor",60},
  {"casting","iron-plate",1800},
  {"shared-battery","accumulator",72,coproduct={kind="item",name="battery",rate=65}},
+ {"segment","electronic-circuit",240,segments=2,expected={["electronic-circuit"]="electromagnetic-plant"}},
+ {"sulfuric-export","sulfuric-acid",120,kind="fluid",external={"item/sulfur"},
+  recipe_for={["fluid/sulfuric-acid"]="sulfuric-acid"}},
+ {"electric-engine","electric-engine-unit",120},
+ {"rocket-fuel","rocket-fuel",45},
+ {"low-density","low-density-structure",180},
 }
 local requested={__CASES__}
 if next(requested) then
@@ -320,6 +326,12 @@ local function finish(c,built)
  local row={name=c.name,target=c.target,requested=c.rate,mode=c.mode,objects=#entities,machines=#f.machines,area=(xmax-xmin)*(ymax-ymin),width=xmax-xmin,height=ymax-ymin,belts=belts,underground_endpoints=underground,counts=counts,raw=c.args.result.missing,steps=c.args.result.steps,blueprint_export_import=true,supply_points=#f.feeds,fluid_supply_points=#f.fluidpipes,ports=f.ports,compact=built.compact,routes=built.routes,pipes=built.pipes,target_rates=built.plan.target_rates}
  row.waste_supply_points=#f.waste_ports
  row.item_export_points=#(built.plan.item_exports or {})
+ if c.spec.segments then
+  row.segments,row.total_goal=c.spec.segments,c.spec[3]
+  local target=assert(row.target_rates["item/"..c.target])
+  assert(target.expected and math.abs(target.expected*60/c.rate-1)<=0.05,"segment estimate outside tolerance")
+  assert(row.item_export_points>0,"segment has no marked product outlet")
+ end
  assert(#f.waste_ports==#(built.plan.waste_ports or {}),"blueprint lost a waste export")
  if #f.waste_ports>0 then row.waste_collected={} end
  if planet_name then
@@ -483,6 +495,7 @@ script.on_event(defines.events.on_tick,function(ev)
    args.targets[1].kind=spec.kind or "item"
    args.prefs.belt=spec.belt or args.prefs.belt
    args.prefs.recipe_for=spec.recipe_for
+   args.prefs.segments=spec.segments
    if spec.coproduct then
     args.targets[#args.targets+1]=spec.coproduct
     args.prefs.external["item/"..spec.coproduct.name]=nil
@@ -521,7 +534,7 @@ script.on_event(defines.events.on_tick,function(ev)
     assert(not result.missing["item/stone"],"co-product was replaced by imported stone")
    end
    local inv=game.create_inventory(1);inv[1].set_stack("blueprint");args.blueprint=inv[1]
-   current={wait=wait,args=args,inv=inv,bp=inv[1],target=spec[2],rate=spec[3],name=spec[1].."-"..mode,mode=mode,prof=helpers.create_profiler(true),spec=spec}
+   current={wait=wait,args=args,inv=inv,bp=inv[1],target=spec[2],rate=spec[3]/(spec.segments or 1),name=spec[1].."-"..mode,mode=mode,prof=helpers.create_profiler(true),spec=spec}
    if mode=="compact"then current.job=Compact.job_new(args);current.job.sliced=true end
    if mode=="classic" and staged_classic then
     current.build=P.build_begin(args,nil);args.fast=true;args.deact={}

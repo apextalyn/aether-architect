@@ -481,7 +481,7 @@ function protos.pair_fluid_boxes(fluid_names, accepts, allowed)
 					end
 				end
 				if cnt == 0 then return nil end
-				if cnt == 1 then
+				if cnt == 1 and avail then
 					pair[i] = avail
 					taken[avail] = true
 					left = left - 1

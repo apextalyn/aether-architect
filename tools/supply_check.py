@@ -15,7 +15,8 @@ TEST = ROOT / "tests/game/external_supply.lua"
 REPORT = "supply-acceptance.json"
 CASES = (
     "military", "production", "circuits", "chemical", "chemical100", "battery250", "accumulator250",
-    "rails", "iron", "battery-chain", "chemical-capacity", "superconductor", "casting", "shared-battery",
+    "rails", "iron", "segment", "battery-chain", "chemical-capacity", "superconductor", "casting", "shared-battery",
+    "sulfuric-export", "electric-engine", "rocket-fuel", "low-density",
     "agricultural", "bioflux", "blocked-recipe", "blocked-machine", "molten-copper-export", "molten-iron-export-reuse", "metallurgic",
     "metallurgic-lava", "casting-lava-reuse", "electromagnetic", "lithium", "lithium-smelting", "ice-platform",
 )

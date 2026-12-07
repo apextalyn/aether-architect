@@ -212,7 +212,9 @@ local function astar(g, item, seeds, sinkset, sink_list, max_span, banned, opts)
 	local banned_cell = (banned and banned.cell) or {}
 	local backfeed_only = opts and opts.backfeed_only
 	local join = opts and opts.join
-	local W = g.W
+	local W, x0, y0 = g.W, g.x0, g.y0
+	local xmax, ymax = x0 + W - 1, y0 + g.H - 1
+	local occ = g.occ
 	local best = search and search.best or {}
 	local rec = search and search.rec or {}
 	local open = search and search.open or {}
@@ -292,8 +294,8 @@ local function astar(g, item, seeds, sinkset, sink_list, max_span, banned, opts)
 	-- the goal — facing a foreign belt side-loads the wrong item into it.
 	local function face_ok(x, y, d)
 		local tx, ty = x + DX[d], y + DY[d]
-		if not inb(g, tx, ty) then return true end
-		local o = g.occ[cid(g, tx, ty)]
+		if tx < x0 or ty < y0 or tx > xmax or ty > ymax then return true end
+		local o = occ[(ty - y0) * W + tx - x0 + 1]
 		return not (type(o) == "table" and o.item) or sink_goal(x, y, d)
 	end
 	-- the tie profile's insertion counter (plain data: it rides the
@@ -302,7 +304,7 @@ local function astar(g, item, seeds, sinkset, sink_list, max_span, banned, opts)
 	local seq = search and search.seq or 0
 	local tie = cfg.tie
 	local function push(x, y, d, cost, parent, move, seed)
-		local sid = sid_of(x, y, d)
+		local sid = ((y - y0) * W + x - x0) * 4 + d
 		if best[sid] and best[sid] <= cost then return end
 		best[sid] = cost
 		if parent then
@@ -470,7 +472,6 @@ local function astar(g, item, seeds, sinkset, sink_list, max_span, banned, opts)
 		return out, seed
 	end
 	local stride = {-W, 1, W, -1}
-	local xmax, ymax = g.x0 + W - 1, g.y0 + g.H - 1
 	while #open > 0 do
 		if work then
 			if work.left <= 0 then suspend() end
@@ -484,8 +485,6 @@ local function astar(g, item, seeds, sinkset, sink_list, max_span, banned, opts)
 		local sid = node.sid
 		if node.gc <= (best[sid] or huge) then
 			local x, y, d = node.x, node.y, node.d
-
-
 			if sink_goal(x, y, d) then
 				return done(build_pieces(sid))
 			end
@@ -493,7 +492,8 @@ local function astar(g, item, seeds, sinkset, sink_list, max_span, banned, opts)
 			local fx, fy = x + DX[d], y + DY[d]
 			local offset = stride[d]
 			local front = floor((sid - 1) / 4) + 1 + offset
-			if inb(g, fx, fy) and free_for(g, front, item) and not banned_cell[front] then
+			if fx >= x0 and fy >= y0 and fx <= xmax and fy <= ymax and not banned_cell[front]
+				and free_for(g, front, item) then
 				-- belt step (straight or turn)
 				for nd = 1, 4 do
 					if nd ~= OPP[d] and face_ok(fx, fy, nd) then
@@ -533,8 +533,9 @@ local function astar(g, item, seeds, sinkset, sink_list, max_span, banned, opts)
 				local reserved = g.ugres[axis]
 				if not reserved[front] and not banned_ug[front] then
 					local crossing = false
-					local room = (d == 1 and fy - g.y0) or (d == 2 and xmax - fx)
-						or (d == 3 and ymax - fy) or (fx - g.x0)
+					local room = (d == 1 and fy - y0) or (d == 2 and xmax - fx)
+						or (d == 3 and ymax - fy) or (fx - x0)
+					local dx, dy = DX[d], DY[d]
 					for span = 2, math.min(max_span, room) do
 						local exit = front + offset * span
 						local middle = exit - offset
@@ -543,7 +544,7 @@ local function astar(g, item, seeds, sinkset, sink_list, max_span, banned, opts)
 							local o = g.occ[middle]
 							crossing = o == true or (type(o) == "table" and o.item ~= nil)
 						end
-						local ex, ey = fx + DX[d] * span, fy + DY[d] * span
+						local ex, ey = fx + dx * span, fy + dy * span
 						if not reserved[exit] and not banned_ug[exit] and not banned_cell[exit]
 							and free_for(g, exit, item) and face_ok(ex, ey, d) then
 							if ug_free == ug_cross then
@@ -1100,7 +1101,7 @@ function router.route_pass(params, rs, budget)
 	-- Rip-up priorities may cycle. A repeated order sees the same stamped
 	-- grid; reuse its outcome only when the remaining budget can finish it.
 	local order_key
-	if cand and params.fast then
+	if params.fast then
 		order_key = table.concat(order, ",")
 		rs.history = rs.history or {}
 		local old = rs.history[order_key]
@@ -1787,6 +1788,12 @@ function router.route_pass(params, rs, budget)
 			a.pos = p + 1
 		end
 
+		result.output_ports = result.output_ports or {}
+		local function add_output(item, x, y, d)
+			result.output_ports[#result.output_ports + 1] = {
+				x = x, y = y, direction = D2GAME[OPP[d]], type = "item", name = item:sub(6),
+			}
+		end
 		-- converge TARGET outputs: nothing consumes them, so their rows never
 		-- merge on their own — five rows of gears means five dead-end belts.
 		-- The bottom row becomes the canonical output, extended into a short
@@ -1868,6 +1875,7 @@ function router.route_pass(params, rs, budget)
 									{ kind = "belt", x = sx2, y = sy2 + 2, dir = 3 },
 								}, ctx)
 								remove_head(g, net, canon)
+								add_output(item, sx2, sy2 + 2, 3)
 								-- the stub's end: a voider loader, or failing
 								-- that it stays a true dead end
 								if not void_at(sx2, sy2 + 3, 3)
@@ -1907,6 +1915,18 @@ function router.route_pass(params, rs, budget)
 		end
 
 		checkpoint(g, #plan.sinks / 4 + 4)
+		local marked = {}
+		for _, port in ipairs(result.output_ports) do marked[cid(g, port.x, port.y)] = true end
+		for _, item in ipairs(targets) do
+			local net = nets[item]
+			for _, head in ipairs(net and net.heads or {}) do
+				local id = cid(g, head.x, head.y)
+				if not marked[id] then
+					marked[id] = true
+					add_output(item, head.x, head.y, head.dir)
+				end
+			end
+		end
 		-- lane-budget audit: a trunk lane loaded far beyond half a belt
 		-- means some row's flow can never inject (it stalls completely)
 		result.lane_overloads = 0

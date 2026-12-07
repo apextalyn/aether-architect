@@ -41,7 +41,7 @@ Requires **Factorio 2.1**. Space Age is optional.
 
 1. Open **Aether Architect planner** from the shortcut bar. Add a product and its target rate.
 2. Select **Calculate**. Review the machines, recipes, and external inputs. Use **Settings** to choose belts and inserters or split the plan into segments.
-3. Select **Classic** or **Compact**, then **Create blueprint**. Supply power, connect the marked inputs, and keep the outputs clear.
+3. Select **Classic** or **Compact**, then **Create blueprint**. Supply power, connect the marked inputs, and keep the marked outputs clear.
 
 [User guide](src/aether-architect/README.md) · [Руководство на русском](src/aether-architect/README_RU.md)
 

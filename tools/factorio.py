@@ -9,7 +9,8 @@ import tempfile
 
 from common import INSTALL, MOD, PACKAGE, SOURCE, check, require, sha
 
-DEFAULT_INSTALL = Path(r"C:\Program Files (x86)\Steam\steamapps\common\Factorio")
+DEFAULT_INSTALL = (Path(r"C:\Program Files (x86)\Steam\steamapps\common\Factorio")
+                   if os.name == "nt" else Path("/opt/factorio"))
 BASE_MODS = ("base", "space-age", "quality", "elevated-rails")
 
 
@@ -17,12 +18,13 @@ def add_factorio_option(parser):
     parser.add_argument(
         "--factorio", type=Path,
         default=Path(os.environ.get("FACTORIO_ROOT", DEFAULT_INSTALL)),
-        help="Factorio 2.1.24+ install directory (default: $FACTORIO_ROOT or Steam)")
+        help="Factorio 2.1.24+ install directory (default: $FACTORIO_ROOT, Windows Steam or /opt/factorio)")
 
 
 def find_executable(install):
-    executable = install / "bin" / "x64" / "factorio.exe"
-    check(executable.exists(), f"Factorio not found: {install} (use --factorio or FACTORIO_ROOT)")
+    executable = install / "bin" / "x64" / ("factorio.exe" if os.name == "nt" else "factorio")
+    check(executable.is_file() and os.access(executable, os.X_OK),
+          f"Factorio not found: {executable} (use --factorio or FACTORIO_ROOT)")
     return executable
 
 

@@ -28,7 +28,10 @@ python -m unittest discover -s tests
 создаются в каталоге `aether-architect` системной временной папки.
 Чтобы использовать вынесенный runtime, задайте `AETHER_RUNTIME`
 абсолютным путём к его корню. Тест записывает путь профиля в протокол.
-Для оконных прогонов используется Sandbox.
+Для оконных прогонов используется Sandbox. На Linux распакуйте официальный
+headless-архив Factorio и передайте его корень через `--factorio` или
+`FACTORIO_ROOT` (по умолчанию `/opt/factorio`). Стенды без `--locale`
+запускают `bin/x64/factorio`. Для `--locale` нужен оконный клиент.
 
 ```powershell
 $env:AETHER_RUNTIME = 'D:\Factorio-dev\aether-architect'

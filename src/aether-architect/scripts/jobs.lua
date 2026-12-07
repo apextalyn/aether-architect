@@ -15,7 +15,7 @@
 -- job (compact.job_new). No closures, no coroutines, no LuaObjects, so it
 -- survives save/load and a player joining mid-job sees the same state.
 --
--- Pacing: one compact slice per tick (classic: every PACE ticks) for all jobs together, round robin
+-- Pacing: one slice per tick across all jobs, round robin
 -- (the queue), and a slice is one engine step: ONE STAGE of an evaluation
 -- or of the final build (stamp, a share of the routing, piping or pole
 -- pruning, a third of verify, metrics, the removal ...), a chunk of the
@@ -50,11 +50,10 @@ local pipeline = require("scripts.pipeline")
 
 local jobs = {}
 
-jobs.PACE = 2
 jobs.owners = {}
 -- Classic uses the same staged pipeline as Compact. Count work units
 -- independently of wall time to keep the result deterministic.
-jobs.CLASSIC_BUDGET = { pops = 3000, prune = 2400 }
+jobs.CLASSIC_BUDGET = { pops = 3000, prune = 2400, route = 1000 }
 
 local function root(create)
 	local r = storage.compact_jobs
@@ -421,7 +420,7 @@ function jobs.on_tick(event)
 	local id = table.remove(r.queue, 1)
 	local job = r.jobs[id]
 	if not job then return end
-	r.next_tick = event.tick + (job.engine and 1 or jobs.PACE)
+	r.next_tick = event.tick + 1
 	-- back of the queue first: an owner handler may start or cancel jobs
 	r.queue[#r.queue + 1] = id
 	local ok, err = pcall(run_slice, job)

@@ -22,7 +22,7 @@ PYTHON = sys.executable
 
 sys.path.insert(0, str(TOOLS))
 import common  # noqa: E402
-from factorio import fresh_profile  # noqa: E402
+from factorio import find_executable, fresh_profile  # noqa: E402
 
 
 def run_tool(*args, cwd=None):
@@ -96,6 +96,14 @@ class Locales(unittest.TestCase):
 
 
 class CommandLine(unittest.TestCase):
+    def test_find_native_factorio_executable(self):
+        with tempfile.TemporaryDirectory() as temp:
+            install = Path(temp)
+            executable = install / "bin" / "x64" / ("factorio.exe" if os.name == "nt" else "factorio")
+            executable.parent.mkdir(parents=True)
+            executable.touch(mode=0o755)
+            self.assertEqual(find_executable(install), executable)
+
     def test_external_runtime_gets_distinct_profiles(self):
         with tempfile.TemporaryDirectory() as temp:
             runtime = Path(temp).resolve() / "external runtime"
