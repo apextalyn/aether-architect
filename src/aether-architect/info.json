@@ -4,7 +4,7 @@
   "title": "Aether Architect",
   "author": "Aether contributors, edm, AikoKiss",
   "factorio_version": "2.1",
-  "description": "Create factory and mining blueprints from target rates. Choose recipes, machines and layout, then connect the marked inputs.",
+  "description": "Generate factory blueprints from target production rates. Choose recipes, machines and layout, then connect the marked inputs.",
   "dependencies": [
     "base >= 2.1.0",
     "? space-age"

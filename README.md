@@ -4,7 +4,14 @@
 
 <h1 align="center">Aether Architect</h1>
 
-<p align="center">Plan factory and mining blueprints from target production rates in Factorio 2.1.</p>
+<p align="center">Generate factory blueprints from target production rates in Factorio.</p>
+
+<p align="center">
+  <a href="https://github.com/apextalyn/aether-architect/releases/latest"><img src="https://img.shields.io/github/v/release/apextalyn/aether-architect?label=Release&amp;color=285d91&amp;style=flat-square" alt="Latest release"></a>
+  <a href="https://github.com/apextalyn/aether-architect/actions/workflows/offline.yml"><img src="https://img.shields.io/github/actions/workflow/status/apextalyn/aether-architect/offline.yml?branch=main&amp;event=push&amp;label=CI&amp;style=flat-square" alt="Offline CI on main"></a>
+  <a href="#install"><img src="https://img.shields.io/badge/Factorio-2.1-9c4c24?style=flat-square" alt="Factorio 2.1"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-596274?style=flat-square" alt="MIT License"></a>
+</p>
 
 <p align="center">
   <a href="#install">Install</a> ·
@@ -15,7 +22,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/screenshots/planner.png" width="760" alt="The Aether Architect planner showing a production target of 120 electronic circuits per minute, with recipes, machines, and external inputs">
+  <img src="assets/screenshots/planner.png" width="686" alt="The Aether Architect planner showing a production target of 120 electronic circuits per minute, with recipes, machines, and external inputs">
 </p>
 
 The planner works on the current surface and accounts for its recipes and machines. Choose a Classic layout or let Compact search for a smaller one. [See a generated factory](#example-factory).
@@ -31,7 +38,7 @@ Requires **Factorio 2.1**. Space Age is optional.
 
 1. Open **Aether Architect planner** from the shortcut bar. Add a product and its target rate.
 2. Select **Calculate**. Review the machines, recipes, and external inputs. Use **Settings** to choose belts and inserters or split the plan into segments.
-3. Select **Classic** or **Compact**, then **Create blueprint**. For a factory, supply power, connect the marked inputs, and keep the outputs clear. Place a mining blueprint on the matching deposit.
+3. Select **Classic** or **Compact**, then **Create blueprint**. Supply power, connect the marked inputs, and keep the outputs clear.
 
 [User guide](src/aether-architect/README.md) · [Руководство на русском](src/aether-architect/README_RU.md)
 

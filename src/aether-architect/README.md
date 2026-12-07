@@ -1,6 +1,6 @@
 # Aether Architect
 
-A production and mining blueprint planner for Factorio 2.1. Space Age is optional.
+Generate factory blueprints from target production rates in Factorio 2.1. Space Age is optional.
 
 Place the ZIP in the Factorio mods folder without extracting it and enable the mod.
 
