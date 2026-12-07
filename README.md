@@ -31,8 +31,9 @@ The planner works on the current surface and accounts for its recipes and machin
 
 ## Install
 
-1. Download the install ZIP from the [latest GitHub release](https://github.com/apextalyn/aether-architect/releases/latest).
-2. Put the ZIP in your Factorio mods folder without extracting it and enable **Aether Architect** in the Mods menu.
+In Factorio, open **Mods → Explore**, search for **Aether Architect**, and select **Install**. You can also find it on the [Factorio Mod Portal](https://mods.factorio.com/mod/aether-architect).
+
+For manual installation, download the ZIP from the [latest GitHub release](https://github.com/apextalyn/aether-architect/releases/latest). Put the ZIP in your Factorio mods folder without extracting it and enable **Aether Architect** in the Mods menu.
 
 Requires **Factorio 2.1**. Space Age is optional.
 
