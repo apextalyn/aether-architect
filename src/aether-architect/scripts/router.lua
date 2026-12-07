@@ -64,6 +64,7 @@ local MAX_EXPANSIONS = 500000
 local MAX_PASSES = 4
 local SPLITTER_COST = 4
 local UG_EXTRA_COST = 2
+local SPARSE_FLOW_IPS = 1
 
 -- Routing cost profiles. route() picks
 -- COSTS[params.cand.costs] (classic without a compact candidate) and keeps
@@ -637,8 +638,14 @@ local function commit(g, net, pieces, ctx)
 		elseif p.kind == "splitter" then
 			ops[#ops + 1] = { remove_belt = true, x = p.px, y = p.py }
 			ops[#ops + 1] = { remove_belt = true, x = p.sx, y = p.sy }
+			local priority
+			if p.cell and net.sparse then
+				local branch_side = (p.sx - p.px) * DY[p.dir] - (p.sy - p.py) * DX[p.dir]
+				priority = branch_side < 0 and "left" or "right"
+			end
 			ops[#ops + 1] = { name = bs.splitter,
-				x = (p.px + p.sx) / 2, y = (p.py + p.sy) / 2, dir = D2GAME[p.dir] }
+				x = (p.px + p.sx) / 2, y = (p.py + p.sy) / 2,
+				dir = D2GAME[p.dir], priority = priority }
 			if p.cell then
 				p.cell.kind = "splitter"
 				if p.cell.record then p.cell.record.kind = "splitter" end
@@ -1166,6 +1173,11 @@ function router.route_pass(params, rs, budget)
 			end)
 			for _, so in ipairs(sources) do
 				total_supply = total_supply + (so.rate or 0)
+			end
+			-- Sparse feeds should stock the established path before filling new branches.
+			if #isinks > 1 and total_demand <= SPARSE_FLOW_IPS then
+				local prototype = prototypes.item[item:match("^item/(.+)$") or ""]
+				net.sparse = prototype and prototype.get_spoil_ticks() == 0
 			end
 			if total_demand > cap * 1.02
 				or (total_demand <= cap * 1.02 and total_supply > cap * 1.02
@@ -2031,9 +2043,11 @@ function router.route_finish(params, rs, budget)
 		if op.remove_belt then
 			destroy_belt(surface, op.x, op.y)
 		else
-			if not build(surface, params.force, op.name, op.x, op.y, op.dir,
-				op.belt_type, real) then
+			local entity = build(surface, params.force, op.name, op.x, op.y, op.dir, op.belt_type, real)
+			if not entity then
 				build_failed = build_failed + 1
+			elseif real and op.priority then
+				entity.splitter_output_priority = op.priority
 			end
 		end
 	end

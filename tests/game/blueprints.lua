@@ -1,4 +1,5 @@
 local P=require("__MOD__/scripts/pipeline")
+local Layout=require("__MOD__/scripts/layout")
 local Supply=require("__MOD__/scripts/supply")
 local locale=__LOCALE__
 local graphical=locale~=nil
@@ -269,6 +270,21 @@ script.on_event(defines.events.on_tick,function()
     local player=graphical and game.connected_players[1]
     if graphical and (not player or game.tick<60) then return end
     if not force then
+      if not graphical then
+        local chain={
+          {recipe="electronic-circuit",machine="assembling-machine-2",count=4,crafts_per_sec=4},
+          {recipe="copper-cable",machine="assembling-machine-2",count=4,crafts_per_sec=6},
+        }
+        local ctx={belt_ips=15}
+        assert(Layout.plan_margin(chain,ctx)==Layout.consts(ctx).MARGIN_X,
+          "12 cables/s need one trunk even with both a producer and a consumer")
+        chain[2].crafts_per_sec=12
+        assert(Layout.plan_margin(chain,ctx)==Layout.consts(ctx).MARGIN_X+2,
+          "24 cables/s need a second trunk even when demand is lower")
+        chain[1].crafts_per_sec=12;chain[2].crafts_per_sec=18
+        assert(Layout.plan_margin(chain,ctx)==Layout.consts(ctx).MARGIN_X+8,
+          "parallel trunks retain the full margin for branches and merges")
+      end
       if locale then
         assert(player.locale==locale,"expected locale "..locale..", got "..player.locale)
         report.locale=player.locale

@@ -1106,9 +1106,12 @@ local function step_geometry(step, ctx, si)
 		out_items = out_items, out_names = out_names }
 end
 
--- Item flow totals (items/s per item name) the margins are sized for
-local function item_flows(steps)
-	local flows = {}
+-- Supply and demand normally use the same trunk. Preserve the full routing
+-- margin when many parallel lanes and their joins compete for space.
+local EXTRA_MARGIN_LIMIT = 4
+local function extra_trunks(steps, belt_ips)
+	if not belt_ips or belt_ips <= 0 then return 0 end
+	local demand, supply = {}, {}
 	for _, step in ipairs(steps) do
 		local recipe = step_recipe(step)
 		local prod = step_prod(step, recipe)
@@ -1123,13 +1126,13 @@ local function item_flows(steps)
 					amt = cat.partial and (ing.amount - cat.back) or nil
 				end
 				if amt then
-					flows[ing.name] = (flows[ing.name] or 0)
+					demand[ing.name] = (demand[ing.name] or 0)
 						+ step.crafts_per_sec * amt
 				end
 			end
 		end
 		if step.fuel and step.fuel.per_craft > 0 then
-			flows[step.fuel.name] = (flows[step.fuel.name] or 0)
+			demand[step.fuel.name] = (demand[step.fuel.name] or 0)
 				+ step.crafts_per_sec * step.fuel.per_craft
 		end
 		for i, p in ipairs(recipe.products) do
@@ -1138,12 +1141,22 @@ local function item_flows(steps)
 				if cat and p.name == cat.name then
 					amount = amount - cat.amount
 				end
-				flows[p.name] = (flows[p.name] or 0)
+				supply[p.name] = (supply[p.name] or 0)
 					+ step.crafts_per_sec * amount
 			end
 		end
 	end
-	return flows
+	local peak, combined, internal = 0, 0, 0
+	for _, rate in pairs(demand) do peak = math.max(peak, rate) end
+	for name, rate in pairs(supply) do
+		peak = math.max(peak, rate)
+		combined = math.max(combined, rate + (demand[name] or 0))
+		if demand[name] and demand[name] > 0 and rate > 0 then internal = internal + 1 end
+	end
+	local capacity = belt_ips * 1.02
+	local crowded = internal > MARGIN_X or combined > EXTRA_MARGIN_LIMIT * capacity
+	if crowded then peak = math.max(peak, combined) end
+	return math.max(0, math.ceil(peak / capacity) - 1), crowded
 end
 
 -- Routing margin scales with parallel trunks: each extra belt-width of a
@@ -1151,13 +1164,8 @@ end
 -- margins. Deterministic: max over flows.
 local function plan_margin(steps, ctx)
 	if not (ctx and ctx.belt_ips) then return MARGIN_X end
-	local flows = item_flows(steps)
-	local extra = 0
-	for _, f in pairs(flows) do
-		local t = math.ceil(f / (ctx.belt_ips * 1.02)) - 1
-		if t > extra then extra = t end
-	end
-	local m = math.min(MARGIN_X + 2 * extra, 12)
+	local extra, crowded = extra_trunks(steps, ctx.belt_ips)
+	local m = MARGIN_X + 2 * math.min(extra, EXTRA_MARGIN_LIMIT)
 	-- the twin drain columns (exit + gap + east collector) permanently
 	-- occupy the three outermost east columns, and their feeder hops
 	-- cross the margin: extra working corridors. Spoilage-class drains
@@ -1175,7 +1183,7 @@ local function plan_margin(steps, ctx)
 			m = m + 1 + math.max(0, (step.count or 1) - 1)
 		end
 	end
-	return m
+	return m, crowded
 end
 layout.plan_margin = plan_margin
 
@@ -3422,11 +3430,7 @@ function layout.compact_facts(steps, ctx)
 	-- extra trunks at the candidate's trunk-bin cap (bins open past
 	-- cap * 1.02, layout.bin_cap)
 	local cap = layout.bin_cap(sctx.belt_ips, cand.u and cand or nil) or 0
-	f.extra = 0
-	for _, v in pairs(item_flows(steps)) do
-		local t = (cap > 0) and (math.ceil(v / (cap * 1.02)) - 1) or 0
-		if t > f.extra then f.extra = t end
-	end
+	f.extra = extra_trunks(steps, cap)
 	f.drains = layout.needs_drain(steps, sctx)
 	f.spoily = layout.needs_drain_spoily(steps, sctx)
 	return f
@@ -3756,13 +3760,13 @@ function layout.stamp(params)
 	local x1 = math.ceil(area.right_bottom.x)
 	local y1 = math.ceil(area.right_bottom.y)
 	local width = x1 - x0
-	local margin, bx
+	local margin, bx, crowded
 	if compact then
 		-- G's west margin, sized with the one full ctx (no G1)
 		margin = G.west
 		bx = x0 + G.west
 	else
-		margin = plan_margin(params.steps,
+		margin, crowded = plan_margin(params.steps,
 			{ belt_ips = params.belt_set.items_per_sec })
 		-- G1 (DESIGN.md decision 13.4, classic): that margin ctx lacks the
 		-- externals and the loader flag measure and suggest_width sized the
@@ -4259,6 +4263,14 @@ function layout.stamp(params)
 		pipe = params.pipe ~= nil, classic_extra = params.classic_extra,
 		heating = params.ctx and params.ctx.heating,
 		targets = params.ctx and params.ctx.targets, edges = params.ctx and params.ctx.edges }
+	-- Keep the longer leads where pipes and belts share the routing grid.
+	local short_runout = not compact and not crowded and not geo_ctx.heating
+	for key in pairs(geo_ctx.edges or {}) do
+		if key:sub(1, 6) == "fluid/" then
+			short_runout = false
+			break
+		end
+	end
 	-- drain columns will claim the three outermost east columns (plus
 	-- the underground approach at x1-4): output-belt run-outs must stop
 	-- west of them, exactly like the fluid headers and spur drains
@@ -5631,7 +5643,7 @@ function layout.stamp(params)
 			-- two run-out cells into the margin: splitter merges and branches
 			-- need straight-fed trunk cells with approachable sides, and the
 			-- strip beside the machines is too cramped to guarantee any
-			local out_right = math.min(right + 2,
+			local out_right = math.min((short_runout and last_drop or right) + 2,
 				will_drain and (x1 - 5) or (x1 - 2))
 			if head_x then
 				out_right = head_x
