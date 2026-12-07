@@ -11,8 +11,8 @@
 <p align="center">
   <a href="https://github.com/apextalyn/aether-architect/actions/workflows/offline.yml"><img src="https://github.com/apextalyn/aether-architect/actions/workflows/offline.yml/badge.svg?branch=main&amp;event=push" alt="Offline CI on main"></a>
   <a href="https://github.com/apextalyn/aether-architect/releases/latest"><img src="assets/release-badge.svg" alt="Latest release"></a>
-  <a href="#install"><img src="https://img.shields.io/badge/Factorio-2.1-386b62?style=flat-square" alt="Factorio 2.1"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/Code%20license-MIT-596274?style=flat-square" alt="Code license MIT"></a>
+  <a href="#install"><img src="assets/factorio-badge.svg" alt="Factorio 2.1"></a>
+  <a href="LICENSE"><img src="assets/license-badge.svg" alt="Code license MIT"></a>
 </p>
 
 <p align="center">
@@ -27,17 +27,16 @@
   <img src="assets/screenshots/planner.png" width="610" alt="Planner set to 120 electronic circuits per minute, showing recipes, machines, and external inputs">
 </p>
 
-The planner uses the recipes and machines available on your current surface.
-Classic builds the standard layout. Compact compares verified layouts and uses
-Classic if it finds no practical improvement. [See an example factory](#example-factory).
+The planner uses the recipes and machines available on your current surface. Classic
+builds the standard layout. Compact compares verified layouts and uses Classic if it
+finds no practical improvement.
 
 ## Install
 
 Requires **Factorio 2.1**. Space Age is optional.
 
-In Factorio, open **Mods → Explore**, search for **Aether Architect**, and
-select **Install**. You can also find it on the
-[Factorio Mod Portal](https://mods.factorio.com/mod/aether-architect).
+In Factorio, open **Mods → Explore**, search for **Aether Architect**, and select
+**Install**. You can also find it on the [Factorio Mod Portal](https://mods.factorio.com/mod/aether-architect).
 
 To install manually, put the ZIP from the
 [latest GitHub release](https://github.com/apextalyn/aether-architect/releases/latest)
@@ -46,13 +45,19 @@ in the Mods menu.
 
 ## Use
 
-1. Open **Aether Architect planner** from the shortcut bar. Add a product and its
-   target rate.
+1. Open **Aether Architect planner** from the shortcut bar. Add a product and its target
+   rate.
 2. Select **Calculate** to review recipes, machines, and external inputs. Use
    **Settings** to choose belts and inserters or split the plan into segments.
-3. Choose **Classic** or **Compact**, then select **Create blueprint**. After
-   placing the blueprint, supply power, connect the marked inputs, and keep the
-   outputs clear. Check the description for connection warnings and heat requirements.
+3. Choose **Classic** or **Compact**, then select **Create blueprint**. After placing
+   the blueprint, supply power, connect the marked inputs, and keep the marked outputs
+   clear. Check the description for connection warnings and heat requirements.
+
+For a segmented blueprint, the title shows the total target and how many identical
+copies to place. The description shows the target per copy and an output estimate when
+available.
+
+You can also create mining blueprints. The planner is available in English and Russian.
 
 [English guide](src/aether-architect/README.md) · [Руководство на русском](src/aether-architect/README_RU.md)
 
@@ -74,5 +79,5 @@ Aether Architect is licensed under the [MIT License](LICENSE).
 
 Maintained by [apextalyn](https://github.com/apextalyn). Aether Architect builds on
 [AutoPrint](https://mods.factorio.com/mod/autoprint) by edm and
-[AutoPrint Fixed](https://mods.factorio.com/mod/autoprint-fixed) by AikoKiss.
-Screenshots show Factorio game assets by Wube Software.
+[AutoPrint Fixed](https://mods.factorio.com/mod/autoprint-fixed) by AikoKiss. Screenshots show
+Factorio game assets by Wube Software.

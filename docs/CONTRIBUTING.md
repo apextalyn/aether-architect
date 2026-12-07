@@ -30,6 +30,13 @@ Use descriptive names for modules, functions, and variables. Keep identifiers
 that saves, interfaces, or diagnostics rely on. Use comments to explain a
 constraint or decision and keep dated experiments in the development history.
 
+Use the repository as the source of truth for all public materials. Keep
+GitHub and the Factorio Mod Portal consistent in descriptions, features,
+terminology, screenshots, and release information. Adapt content to each
+platform without changing its meaning. Publish the same installation ZIP on
+both platforms. Keep shared sections in the same order. On the Mod Portal,
+let paragraphs wrap naturally.
+
 Use this sentence as the main public description.
 
 > Plan production in Factorio and generate factory blueprints from target rates.
@@ -50,8 +57,8 @@ text and bold for visible controls. Keep the logo, social preview, and
 existing badge row. Update the release badge when publishing a new version.
 Use real gameplay screenshots with useful alt text and short captions. Update
 images when what they show changes. Check rendered pages and badges in
-GitHub's light and dark themes. Keep credits and
-upstream attribution with the work they describe.
+GitHub's light and dark themes. Keep credits and upstream attribution with
+the work they describe.
 
 Put player instructions and limits in the user guides, testing steps in the
 build guide, and dated results in the history. Match both locales for meaning
@@ -66,7 +73,8 @@ Use the title `Aether Architect X.Y.Z`. Start with one sentence about the
 player benefit, then use **What's changed** and **Install and update**.
 Use **What's included** for a first release. Start every bullet in either
 section with a past-tense verb, such as **Added**, **Fixed**, or **Updated**.
-Put compatibility and any steps players need to take under **Install and update**.
+Under **Install and update**, use the shared compatibility and install copy.
+Add update steps only for the versions they affect.
 Keep the title in the release title field. Use the notes to highlight what
 matters to players and the changelog to keep the detailed record.
 

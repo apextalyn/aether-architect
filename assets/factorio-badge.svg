@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="85" height="20" role="img" aria-label="Factorio: 2.1">
+  <title>Factorio: 2.1</title>
+  <defs>
+    <linearGradient id="label" x2="0" y2="100%">
+      <stop stop-color="#444d56"/>
+      <stop offset="1" stop-color="#24292e"/>
+    </linearGradient>
+  </defs>
+  <rect width="85" height="20" rx="3" fill="#386b62"/>
+  <path d="M3 0H56V20H3A3 3 0 0 1 0 17V3A3 3 0 0 1 3 0Z" fill="url(#label)"/>
+  <g fill="#fff" text-anchor="middle" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" font-size="11">
+    <text x="28" y="14">Factorio</text>
+    <text x="70.5" y="14">2.1</text>
+  </g>
+</svg>
