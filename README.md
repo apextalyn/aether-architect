@@ -38,7 +38,7 @@ Requires **Factorio 2.1**. Space Age is optional.
 ### Example factory
 
 <p align="center">
-  <img src="assets/screenshots/factory.png" width="760" alt="A placed Compact factory with four assembling machines, belts, inserters, and power poles">
+  <img src="assets/screenshots/factory.png" width="520" alt="A placed Compact factory with four assembling machines, belts, inserters, and power poles">
   <br>
   <em>Compact layout for 45 automation science packs per minute, placed in Factorio Sandbox.</em>
 </p>
