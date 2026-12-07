@@ -47,9 +47,10 @@ and any measurements or links to evidence.
 
 Keep install, use, and example sections easy to scan. Use descriptive link
 text and bold for visible controls. Keep the logo, social preview, and
-existing badge row. Use real gameplay screenshots with useful alt text and
-short captions. Update images when what they show changes. Check rendered
-pages and badges in GitHub's light and dark themes. Keep credits and
+existing badge row. Update the release badge when publishing a new version.
+Use real gameplay screenshots with useful alt text and short captions. Update
+images when what they show changes. Check rendered pages and badges in
+GitHub's light and dark themes. Keep credits and
 upstream attribution with the work they describe.
 
 Put player instructions and limits in the user guides, testing steps in the

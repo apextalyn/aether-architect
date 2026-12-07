@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/apextalyn/aether-architect/actions/workflows/offline.yml"><img src="https://github.com/apextalyn/aether-architect/actions/workflows/offline.yml/badge.svg?branch=main&amp;event=push" alt="Offline CI on main"></a>
-  <a href="https://github.com/apextalyn/aether-architect/releases/latest"><img src="https://img.shields.io/github/v/release/apextalyn/aether-architect?label=Release&amp;color=285d91&amp;style=flat-square" alt="Latest release"></a>
+  <a href="https://github.com/apextalyn/aether-architect/releases/latest"><img src="assets/release-badge.svg" alt="Latest release"></a>
   <a href="#install"><img src="https://img.shields.io/badge/Factorio-2.1-386b62?style=flat-square" alt="Factorio 2.1"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/Code%20license-MIT-596274?style=flat-square" alt="Code license MIT"></a>
 </p>
