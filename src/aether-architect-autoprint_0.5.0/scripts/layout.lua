@@ -3975,7 +3975,7 @@ function layout.stamp(params)
 		block(right+1,r)
 		plan.loaders=plan.loaders+1
 		plan.supply_ports[#plan.supply_ports+1]={type="item",name=item_name,
-			x=x0,y=r,direction=east,rate=rate}
+			x=x0,y=r,direction=east,rate=rate,tail=math.min(bx+4,right-1)}
 	end
 
 	-- 0.2.2: BUS STUB for an external in the real-game config (no EE

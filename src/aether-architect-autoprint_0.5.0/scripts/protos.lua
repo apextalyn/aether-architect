@@ -204,6 +204,8 @@ function protos.belt_set(buildable, choice)
 	return {
 		belt = best.name,
 		items_per_sec = best.belt_speed * 60 * 8,
+		shared_supply = splitter ~= nil and underground ~= nil
+			and underground.belt_speed == best.belt_speed and protos.is_buildable(underground, buildable),
 		underground = underground and underground.name or "underground-belt",
 		max_span = math.max(2, (underground and underground.max_underground_distance or 5) - 1),
 		splitter = splitter and splitter.name or "splitter",

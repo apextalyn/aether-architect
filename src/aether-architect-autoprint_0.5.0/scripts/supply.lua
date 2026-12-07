@@ -1,5 +1,6 @@
 -- Local external connections; the solver and internal routers remain AutoPrint's.
 local supply = {}
+local supply_belts = require("scripts.supply_belts")
 local vectors = {
   {dx=1,dy=0,direction=defines.direction.west},
   {dx=-1,dy=0,direction=defines.direction.east},
@@ -312,8 +313,12 @@ function supply.blueprint_description(plan, ru)
   return text
 end
 
-function supply.blueprint(stack, surface, force, area, plan, keep)
+function supply.blueprint(stack, surface, force, area, plan, keep, belt, created_entities)
   if plan.heat and plan.heat.error then return nil,nil,plan.heat.error end
+  if plan.supply_ports then
+    supply_belts.join(surface,force,plan,belt,created_entities)
+    for _,port in ipairs(plan.supply_ports)do port.tail=nil end
+  end
   -- The display pass can expand the annotation bbox beyond the factory area;
   -- generate that complete candidate region before exporting it.
   local w,h,created,err=supply.displays(surface,force,area,plan)

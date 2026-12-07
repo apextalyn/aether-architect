@@ -6,6 +6,8 @@ local P = require("__MOD__/scripts/pipeline")
 local Piper = require("__MOD__/scripts/piper")
 local Protos = require("__MOD__/scripts/protos")
 local Router = require("__MOD__/scripts/router")
+local Verify = require("__MOD__/scripts/verify")
+local has_supply_belts, SupplyBelts = pcall(require, "__MOD__/scripts/supply_belts")
 local report = { status = "running", checks = {}, stage = "setup" }
 local callbacks, stage = {}, "setup"
 local force, lab, args, small_id, cancel_id, cancel_tick, cancel_out
@@ -51,6 +53,69 @@ local function clean_area()
 		right_bottom = { x = 2048, y = 2048 } } }
 end
 
+local function check_supply_belts()
+	-- The release ZIP can still be tested with this harness.
+	if not has_supply_belts then return end
+	local east = defines.direction.east
+	local belt = Protos.belt_set(Protos.buildable_items(force), "transport-belt")
+	local function fixture(a, b, gap, tail, crossing)
+		local x0, y0 = 48, 4
+		local created = {}
+		local function place(x, y)
+			created[#created+1] = assert(lab.create_entity{
+				name=belt.belt, position={x+.5,y+.5}, force=force, direction=east})
+		end
+		for x = x0, x0+tail+1 do place(x,y0); place(x,y0+gap) end
+		if crossing then
+			for y = y0+crossing[3], y0+(crossing[4] or crossing[3]) do
+				for x = x0+crossing[1], x0+crossing[2] do place(x,y) end
+			end
+		end
+		local original_count = #created
+		local plan = {placed=original_count, supply_ports={
+			{type="item",name="iron-plate",x=x0,y=y0,direction=east,rate=a,tail=x0+tail},
+			{type="item",name="iron-plate",x=x0,y=y0+gap,direction=east,rate=b,tail=x0+tail},
+		}}
+		SupplyBelts.join(lab,force,plan,belt,created)
+		local splitters = lab.find_entities_filtered{name=belt.splitter,force=force}
+		local connected = #splitters == 1 and #splitters[1].belt_neighbours.inputs == 1
+			and #splitters[1].belt_neighbours.outputs == 2
+		local mouths = lab.find_entities_filtered{name=belt.underground,force=force}
+		local lower = lab.find_entity(belt.belt,{x0+.5,y0+gap+.5})
+		local restored = #splitters == 0 and lower and not next(lower.belt_neighbours.inputs)
+			and #lab.find_entities_filtered{force=force} == original_count
+		if connected and #mouths == 2 then
+			local args = {surface=lab, built={plan=plan,
+				area={{x0-1,y0-1},{x0+tail+5,y0+gap+2}}}}
+			local live = Verify.check_a(args).net.orphans
+			local crossing_only = #live == crossing[2]-crossing[1]+1
+			for _, e in ipairs(live) do
+				crossing_only = crossing_only and math.floor(e.y) == y0+crossing[3]
+			end
+			check("supply-verifier-reaches-both-rows-and-reports-unconnected-crossing", crossing_only, #live)
+			for _, mouth in ipairs(mouths) do
+				if mouth.belt_to_ground_type == "output" then mouth.destroy() end
+			end
+			local broken = Verify.check_a(args).net.orphans
+			local lost_consumer = false
+			for _, e in ipairs(broken) do
+				if math.floor(e.y) == y0+gap then lost_consumer = true end
+			end
+			check("supply-verifier-reports-disconnected-branch", lost_consumer, #broken)
+		end
+		for _, entity in ipairs(created) do if entity.valid then entity.destroy() end end
+		assert(clean_area()==0, "external supply left entities outside the created list")
+		return plan, connected and #mouths==2 and not lower, restored
+	end
+	local merged, connected = fixture(4,5,6,6,{3,9,3})
+	check("supply-joins-across-unrelated-belt", connected and #merged.supply_ports==1
+		and merged.supply_ports[1].rate==9)
+	local full, _, separate = fixture(8,8,6,6)
+	check("supply-keeps-separate-above-capacity", separate and #full.supply_ports==2)
+	local blocked, _, restored = fixture(4,5,3,2,{0,0,1,2})
+	check("supply-restores-tails-on-extra-input", restored and #blocked.supply_ports==2)
+end
+
 local function setup()
 	force = game.create_force("stability")
 	force.research_all_technologies()
@@ -87,6 +152,7 @@ local function setup()
 	check("limit-sync", P.plan_build_kind(80) == "sync")
 	check("limit-staged", P.plan_build_kind(81) == "staged")
 	check("limit-too-big", P.plan_build_kind(2001) == "too-big")
+	check_supply_belts()
 
 	local fluid_key = "fluid/holmium-solution"
 	local fluid_args = shallow(args)

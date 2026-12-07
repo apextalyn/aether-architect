@@ -310,10 +310,9 @@ local function belts_analyse(belts, summary, mixed, ctx)
 			x = e.position.x, y = e.position.y }
 	end
 
-	local labels, reached_by = {}, {}
-	for i, s in ipairs(sources) do
+	local function reachable(roots)
 		local seen, q, qh = {}, {}, 1
-		for _, e in ipairs(s.ents) do
+		for _, e in ipairs(roots) do
 			if not seen[e.unit_number] then
 				seen[e.unit_number] = true
 				q[#q + 1] = e
@@ -329,6 +328,12 @@ local function belts_analyse(belts, summary, mixed, ctx)
 				end
 			end
 		end
+		return seen
+	end
+
+	local labels, reached_by = {}, {}
+	for i, s in ipairs(sources) do
+		local seen = reachable(s.ents)
 		s.reach = seen
 		local classes = s.classes or { [s.class] = true }
 		for unit in pairs(seen) do
@@ -524,6 +529,7 @@ local function belts_analyse(belts, summary, mixed, ctx)
 	local blocked = ctx.blocked or {}
 	local orphans = {}
 	if not ctx.mine then
+		local supplied
 		for _, e in ipairs(belts) do
 			local t = e.type
 			local judged = t == "transport-belt" or t == "underground-belt" or t == "splitter"
@@ -534,7 +540,20 @@ local function belts_analyse(belts, summary, mixed, ctx)
 					if blocked[k] then router_built = false end
 				end
 				if router_built then
-					orphans[#orphans + 1] = { x = e.position.x, y = e.position.y, name = e.name }
+					-- An external port is also a root, even beyond a splitter or tunnel.
+					if not supplied then
+						local roots = {}
+						for _, port in ipairs(plan.supply_ports or {}) do
+							if port.type == "item" then
+								local root = by_tile[key(port.x, port.y)]
+								if root then roots[#roots + 1] = root end
+							end
+						end
+						supplied = reachable(roots)
+					end
+					if not supplied[e.unit_number] then
+						orphans[#orphans + 1] = { x = e.position.x, y = e.position.y, name = e.name }
+					end
 				end
 			end
 		end

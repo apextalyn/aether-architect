@@ -366,7 +366,8 @@ local function finish(built, args, surface, force, area)
 		if args.clear_area and built.plan and built.plan.heat then clear_area(surface, area) end
 	end
 	if args.blueprint and built.plan then
-		local w, h, err = supply.blueprint(args.blueprint, surface, force, area, built.plan, args.keep)
+		local w, h, err = supply.blueprint(args.blueprint, surface, force, area, built.plan, args.keep,
+			built.belt_set, args.created)
 		if not w then
 			if not args.keep then clean() end
 			error(err or "external display placement failed", 0)

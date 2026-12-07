@@ -1887,7 +1887,8 @@ end
 -- the build removed again, exactly what it created
 local function deliver(args, built, created)
 	if args.blueprint then
-		local w, h, err = supply.blueprint(args.blueprint, args.stamp_surface, args.force, built.area, built.plan, args.keep)
+		local w, h, err = supply.blueprint(args.blueprint, args.stamp_surface, args.force, built.area, built.plan, args.keep,
+			built.belt_set, created)
 		if not w then error(err or "external display placement failed", 0) end
 		if w and h then built.w, built.h = w, h end
 	end
@@ -3478,7 +3479,7 @@ function P4.cdeliver(job, args, P, p4)
 	-- classic's own finish: the blueprint, then without keep the area
 	-- cleared (pipeline.lua's finish)
 	if args.blueprint then
-		local w, h, err = supply.blueprint(args.blueprint, args.stamp_surface, args.force, built.area, built.plan, args.keep)
+		local w, h, err = supply.blueprint(args.blueprint, args.stamp_surface, args.force, built.area, built.plan, args.keep, built.belt_set)
 		if not w then error(err or "external display placement failed", 0) end
 		if w and h then built.w, built.h = w, h end
 	end
