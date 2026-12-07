@@ -39,11 +39,18 @@ mining as an additional use. Use American English, sentence-case headings,
 and consistent terms. Distinguish the total target, target per copy,
 estimated output per copy, and measured output.
 
-Keep install, use, and example sections easy to scan. Keep the existing logo,
-social preview, and badges. Use real gameplay screenshots and refresh the
-images and captions when the workflow or layout they show changes. Give
-each image useful alt text. Keep credits and upstream attribution with the
-work they describe.
+Use one page title and nest headings in order. Use the same section names,
+list grammar, and indentation for the same kind of content. Match section
+order in both guides and add sections only when they help the reader. In
+the development history, use **Версия X.Y.Z**, followed by the date, changes,
+and any measurements or links to evidence.
+
+Keep install, use, and example sections easy to scan. Use descriptive link
+text and bold for visible controls. Keep the logo, social preview, and
+existing badge row. Use real gameplay screenshots with useful alt text and
+short captions. Update images when what they show changes. Check rendered
+pages and badges in GitHub's light and dark themes. Keep credits and
+upstream attribution with the work they describe.
 
 Put player instructions and limits in the user guides, testing steps in the
 build guide, and dated results in the history. Match both locales for meaning
@@ -72,6 +79,8 @@ This update makes factory connections easier to identify.
 ## Install and update
 
 Requires Factorio 2.1. Space Age is optional.
+
+Place the release ZIP in your Factorio mods folder without extracting it.
 ```
 
 ### Factorio changelog
@@ -79,8 +88,8 @@ Requires Factorio 2.1. Space Age is optional.
 Follow the [Factorio changelog format](https://lua-api.factorio.com/latest/auxiliary/changelog-format.html)
 and date each entry as `YYYY-MM-DD`. Keep the order **Features**, **Changes**,
 **Bugfixes**, **Compatibility**, **Known limitations**. Include only relevant
-categories. Start change entries with a verb in the past tense. Explain
-player-facing effects and retain significant limitations. Keep historical
+categories. Start every entry with a past-tense verb. Explain player-facing
+effects and retain significant limitations. Keep historical
 facts tied to their version and use the development history for implementation
 details and benchmark results.
 

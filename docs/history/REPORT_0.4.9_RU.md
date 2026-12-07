@@ -1,4 +1,4 @@
-# Технический выпуск Aether Architect 0.4.9
+# Aether Architect 0.4.9 — графика и сборка
 
 ## Графика
 

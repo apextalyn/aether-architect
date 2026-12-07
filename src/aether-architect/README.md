@@ -2,11 +2,17 @@
 
 Plan production in Factorio and generate factory blueprints from target rates.
 
+## Install
+
 Requires Factorio 2.1. Space Age is optional.
 
-Place the ZIP in the Factorio mods folder without extracting it and enable the mod.
+Place the ZIP in your Factorio mods folder without extracting it, then enable
+**Aether Architect** in the Mods menu.
 
-## Planning
+When updating from 0.6.0 or 0.6.1, restart any unfinished builds. Planner
+targets and settings carry over.
+
+## Plan production
 
 1. Open **Aether Architect planner** from the shortcut bar. Add a product and
    its target rate. The planner uses normal quality.
@@ -14,8 +20,8 @@ Place the ZIP in the Factorio mods folder without extracting it and enable the m
    the production tree, choose a recipe or machine, or supply a resource from
    outside. Use **Settings** to choose the belt, inserter, reserve, and number
    of segments.
-3. Choose **Classic** or **Compact**, then select **Create blueprint**.
-   Compact compares checked layouts by footprint, shape, equipment, and
+3. Under **Layout**, choose **Classic** or **Compact**, then select **Create blueprint**.
+   Compact compares verified layouts by footprint, shape, equipment, and
    connections. If it finds no practical improvement, it uses Classic.
    You can cancel factory generation while it runs.
 
@@ -40,13 +46,12 @@ and recipes with random results over several cycles.
 
 For mining, plan each resource separately and place the blueprint on a deposit.
 
-When updating from 0.6.0 or 0.6.1, restart any unfinished builds. Planner
-targets and settings carry over.
+## Diagnostics
 
 **Settings → Save diagnostics** writes a report and, when available, a
 blueprint string to `script-output/aether-architect-debug.txt`.
 
-## Credits and license
+## License and credits
 
 Aether Architect builds on [AutoPrint](https://mods.factorio.com/mod/autoprint)
 by edm and [AutoPrint Fixed](https://mods.factorio.com/mod/autoprint-fixed)

@@ -2,7 +2,7 @@
 Version: 0.6.2
 Date: 2026-12-08
   Changes:
-    - Clarified the total target, number of copies, and target and estimated output per copy in segmented blueprints.
+    - Clarified how segmented blueprints show the total target, number of copies, and target and estimate per copy.
     - Simplified blueprint warnings and made input and output labels consistent.
     - Aligned English and Russian planner text and updated both user guides.
 ---------------------------------------------------------------------------------------------------
@@ -21,7 +21,7 @@ Date: 2026-12-07
 Version: 0.6.0
 Date: 2026-12-07
   Features:
-    - First public release for Factorio 2.1, with optional Space Age support.
+    - Released Aether Architect publicly for Factorio 2.1, with optional Space Age support.
   Changes:
     - Reorganized the planner around products, layouts, and the production tree.
     - Moved belt, inserter, reserve, segment, and diagnostics controls into Settings.
@@ -111,6 +111,6 @@ Date: 2026-11-18
     - Marked each external belt or pipe input while keeping space free for connections.
     - Added cancellable Classic generation for larger factories, with progress and a 2,000-machine limit.
   Known limitations:
-    - External inputs need separate connections. Connect each input to your supply by hand.
-    - In testing, the Classic production science blueprint for 45 packs/min produced about 29 packs/min.
-    - In testing, a 259-machine Classic processing unit blueprint left some connections unfinished. The blueprint included a warning. A larger 386-machine run did not finish within the test window.
+    - Required a separate manual supply connection for each external input.
+    - Measured about 29 packs/min from a Classic production science blueprint with a target of 45 packs/min.
+    - Left some connections unfinished in a 259-machine Classic layout for processing units. The blueprint included a warning. A larger test with 386 machines did not finish within the test window.
