@@ -33,11 +33,14 @@ def main():
         harness_dependency=f"{MOD} = {VERSION}",
         test_source=test, report_name=REPORT, ticks=200000, timeout=600)
 
-    print(report.get("status"))
-    for row in report.get("checks", []):
-        print("ok  " if row.get("ok") else "FAIL", row.get("name"), row.get("detail") or "")
-    print("seconds:", round(seconds, 2))
-    check(report.get("status") == "passed", json.dumps(report, indent=2))
+    rows = report.get("checks", [])
+    passed = sum(bool(row.get("ok")) for row in rows)
+    print(f"Stability: {report.get('status')} · {passed}/{len(rows)} · {seconds:.2f} s")
+    for row in rows:
+        if not row.get("ok"):
+            print("FAIL", row.get("name"), row.get("detail") or "")
+    check(report.get("status") == "passed",
+          f"stability checks failed; report: {display(work / 'userdata/script-output' / REPORT)}")
 
     check(unchanged, "disposable save was modified")
     if args.package:
@@ -52,8 +55,11 @@ def main():
             "profile": display(work),
             "checks": report.get("checks"),
         }
-        (EVIDENCE / "stability-acceptance.json").write_text(
-            json.dumps(evidence, indent=2, ensure_ascii=False), encoding="utf8")
+        output = EVIDENCE / "stability-acceptance.json"
+        output.write_text(json.dumps(evidence, indent=2, ensure_ascii=False), encoding="utf8")
+    else:
+        output = work / "userdata/script-output" / REPORT
+    print(f"Report: {display(output)}")
 
 
 if __name__ == "__main__":

@@ -32,23 +32,29 @@ def main():
     parser.add_argument("--staged-classic", action="store_true",
                         help="profile Classic through the same staged build and budgets as the GUI")
     parser.add_argument("--quick", action="store_true", help="diagnostic: 5+2 simulated minutes")
+    parser.add_argument("--warmup-minutes", type=int, default=20,
+                        help="simulated minutes before measuring output (default: 20)")
     parser.add_argument("--measure-minutes", type=int, default=10,
-                        help="measurement duration after the standard 20-minute warm-up")
+                        help="measurement duration after warm-up")
     parser.add_argument("--require-target", action="store_true", help="fail if a scenario misses its requested rate")
     parser.add_argument("--accuracy", action="store_true", help="check the five-percent production tolerance")
     args = parser.parse_args()
+    if not 1 <= args.warmup_minutes <= 60 or (args.quick and args.warmup_minutes != 20):
+        parser.error("--warmup-minutes must be 1–60 and cannot be used with --quick")
     if not 1 <= args.measure_minutes <= 60 or (args.quick and args.measure_minutes != 10):
         parser.error("--measure-minutes must be 1–60 and cannot be used with --quick")
     if args.staged_classic and args.mode != "classic":
         parser.error("--staged-classic requires --mode classic")
 
     duration = "quick" if args.quick else f"{args.measure_minutes}min"
+    if args.warmup_minutes != 20:
+        duration = f"warmup{args.warmup_minutes}-{duration}"
     suffix = "-".join(filter(None, [args.planet, *(args.case or ["matrix"]), args.mode,
                                     "staged" if args.staged_classic else None, duration,
                                     "package" if args.package else None]))
     work, mods = fresh_profile(f"supply-{args.planet or 'lab'}")
     install_mod(mods, args.package)
-    warmup, window = (18000, 7200) if args.quick else (72000, args.measure_minutes * 3600)
+    warmup, window = (18000, 7200) if args.quick else (args.warmup_minutes * 3600, args.measure_minutes * 3600)
     substitutions = {
         "__MOD__": f"__{MOD}__",
         "__PLANET__": json.dumps(args.planet) if args.planet else "nil",
@@ -105,18 +111,26 @@ def main():
                   if name.endswith(".lua")}
     report["source_matches_tested_lua"] = source_lua == tested_lua
 
-    print(report.get("status"), report.get("error"), "seconds:", round(seconds, 2))
-    for row in report.get("scenarios", []):
-        print({key: row.get(key) for key in
-               ("name", "area", "objects", "supply_points", "fluid_supply_points",
-                "delivered_per_minute", "error", "ok")})
+    rows = report.get("scenarios", [])
+    passed = sum(bool(row.get("ok")) for row in rows)
+    print(f"Supply: {report.get('status')} · {passed}/{len(rows)} · {seconds:.2f} s")
+    if report.get("error"):
+        print(report["error"])
+    for row in rows:
+        status = "OK" if row.get("ok") else "FAIL"
+        delivered, requested = row.get("delivered_per_minute"), row.get("requested")
+        rate = (f" · {delivered:.4g}/{requested:.4g} per min"
+                if isinstance(delivered, (int, float)) and isinstance(requested, (int, float))
+                else "")
+        error = f" · {row['error']}" if row.get("error") else ""
+        print(f"{status} {row['name']}{rate}{error}")
     check(report.get("status") in ("passed", "failed"), report.get("error", "incomplete run"))
 
     EVIDENCE.mkdir(parents=True, exist_ok=True)
     output = EVIDENCE / f"supply-{suffix}.json"
     output.write_text(
         json.dumps(report, ensure_ascii=False, indent=2), encoding="utf8")
-    print(output)
+    print(f"Report: {display(output)}")
     check(save_unchanged, "disposable save was modified")
     if not args.package:
         check(report["source_matches_tested_lua"], "working Lua sources changed during the game run")
