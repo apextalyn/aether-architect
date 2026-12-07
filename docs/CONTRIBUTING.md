@@ -56,16 +56,18 @@ change affects them.
 
 Use the title `Aether Architect X.Y.Z`. Start with one sentence about the
 player benefit, then use **What's changed** and **Install and update**.
-Use **What's included** for a first release. Include compatibility and any
-action players need to take. Keep the title in the release title field and
-use the changelog for the detailed record. A small update can use one bullet.
+Use **What's included** for a first release. Start every bullet in either
+section with a past-tense verb, such as **Added**, **Fixed**, or **Updated**.
+Put compatibility and any steps players need to take under **Install and update**.
+Keep the title in the release title field. Use the notes to highlight what
+matters to players and the changelog to keep the detailed record.
 
 ```markdown
 This update makes factory connections easier to identify.
 
 ## What's changed
 
-- Item and fluid outputs are marked like inputs.
+- Added markers for item and fluid outputs.
 
 ## Install and update
 
