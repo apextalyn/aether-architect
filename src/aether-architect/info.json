@@ -1,6 +1,6 @@
 {
   "name": "aether-architect",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "title": "Aether Architect",
   "author": "Aether contributors, edm, AikoKiss",
   "factorio_version": "2.1",
@@ -8,5 +8,6 @@
   "dependencies": [
     "base >= 2.1.0",
     "? space-age"
-  ]
+  ],
+  "homepage": "https://github.com/apextalyn/aether-architect"
 }

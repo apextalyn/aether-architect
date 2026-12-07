@@ -1,4 +1,13 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.6.0
+Date: 2026-12-07
+  Changes:
+    - First public release under the aether-architect mod ID.
+    - Align production choices, group external inputs, and show validation in the planner.
+    - Move equipment, reserve, segments, and diagnostics into Settings. Show progress and cancellation during generation.
+    - Localize connection labels, blueprint notes, and notifications in English and Russian.
+    - Consolidate compatible external belt inputs and shorten routing where space permits.
+---------------------------------------------------------------------------------------------------
 Version: 0.5.0
 Date: 2026-12-06
   Features:
@@ -9,9 +18,7 @@ Date: 2026-12-06
     - Use the aether-architect mod ID for the planner, localization and blueprint tags.
     - Spread Compact routing, layout checks, power network pruning, output control, heating, and blueprint delivery across ticks. Retain the active search when routing resumes.
     - Improve row spacing, item and fluid routing, shared recipe outputs, and disposal of surplus by-products.
-    - Align production choices, group external inputs, and show validation in the planner.
-    - Move equipment, reserve, segments, and diagnostics into Settings. Show progress and cancellation during generation.
-    - Localize connection labels and shorten blueprint notes and notifications in English and Russian.
+    - Make long target lists scroll, refresh rate units when the resource type changes, and clarify normal-quality planning and blueprint notes.
   Bugfixes:
     - Account for machine productivity, shared recipe outputs, and constrained supply when estimating output. Check fluid isolation and heat coverage before delivery.
 ---------------------------------------------------------------------------------------------------

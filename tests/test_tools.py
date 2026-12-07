@@ -32,7 +32,7 @@ def run_tool(*args, cwd=None):
 
 
 def copy_project(destination):
-    for name in ("README.md", "HISTORY_RU.md", "AGENTS.md", ".gitignore", ".gitattributes"):
+    for name in ("README.md", "LICENSE", "HISTORY_RU.md", "AGENTS.md", ".gitignore", ".gitattributes"):
         shutil.copy2(ROOT / name, destination / name)
     for folder in ("src", "tools", "tests", "docs", "vendor", "assets"):
         shutil.copytree(ROOT / folder, destination / folder,
@@ -182,7 +182,7 @@ class Build(unittest.TestCase):
         with zipfile.ZipFile(self.copy / common.DEV.relative_to(ROOT)) as archive:
             self.assertIsNone(archive.testzip())
             names = [n.split("/", 1)[1] for n in archive.namelist()]
-        for required in ("README.md", "tools/build.py", "tools/common.py",
+        for required in ("README.md", "LICENSE", "tools/build.py", "tools/common.py",
                          "tests/test_tools.py", "vendor/autoprint-fixed_0.2.2.zip",
                          "assets/AA-logo.png", "assets/AA-shortcut.png", "assets/AA-shortcut-small.png",
                          common.INSTALL.relative_to(ROOT).as_posix()):

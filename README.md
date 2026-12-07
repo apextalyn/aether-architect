@@ -1,30 +1,26 @@
 # Aether Architect
 
-![Логотип Aether Architect](assets/AA-logo.png)
+Design factory and mining blueprints from target production rates in Factorio 2.1.
+Space Age is optional.
 
-Чертежи фабрик и добычи по целевому выпуску для Factorio 2.1.
-Интерфейс на русском и английском. Space Age поддерживается при наличии.
+[English guide](src/aether-architect/README.md) · [Руководство на русском](src/aether-architect/README_RU.md)
 
-## Установка
+![Aether Architect planner with equipment settings, recipes, and external inputs](assets/screenshots/planner.png)
 
-Поместите `aether-architect_<версия>.zip` в папку модов Factorio без распаковки.
-Включите **Aether Architect** и откройте планировщик на панели быстрых действий.
+## Install and use
 
-[Руководство](src/aether-architect/README_RU.md) ·
-[English guide](src/aether-architect/README.md)
+1. Download the ZIP from [Releases](https://github.com/apextalyn/aether-architect/releases) and place it in your Factorio mods folder. Enable **Aether Architect**.
+2. Open the planner from the shortcut bar. Add products and rates, then calculate the plan to review recipes, machines, and external inputs.
+3. Choose **Classic** or **Compact** and create the blueprint. Place it, connect the marked inputs, supply power, and keep the outputs clear.
 
-## Разработка
+[Compact search in Russian](assets/screenshots/compact-search-ru.png) · [Placed factory](assets/screenshots/factory.png)
 
-Python 3.11+:
+## Development
 
-```powershell
-python tools/build.py
-python -m unittest discover -s tests
-```
+Build with Python 3.11+ using `python tools/build.py`. Run the offline tests with
+`python -m unittest discover -s tests`. See the [build and test guide](docs/BUILD_RU.md)
+and [development history](HISTORY_RU.md) for details.
 
-Пакеты и протоколы находятся в `dist/aether-architect/<версия>/`.
-
-[Сборка и проверки](docs/BUILD_RU.md) ·
-[История](HISTORY_RU.md) ·
-[Лицензия MIT](src/aether-architect/LICENSE) ·
-[Происхождение](vendor/README_RU.md)
+Aether Architect builds on [AutoPrint](https://mods.factorio.com/mod/autoprint) by edm
+and [AutoPrint Fixed](https://mods.factorio.com/mod/autoprint-fixed) by AikoKiss.
+Licensed under the [MIT License](LICENSE).
