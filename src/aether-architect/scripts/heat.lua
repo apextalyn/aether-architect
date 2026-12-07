@@ -1,3 +1,4 @@
+-- Reserve and route heat inlets on cold surfaces, then check coverage.
 local protos = require("scripts.protos")
 local heat = {}
 
@@ -78,8 +79,8 @@ local function approaches(plan)
 	return cells
 end
 
--- Keep the narrowest stamped heating approaches free while belts and fluids
--- are still being routed. Wider approaches are chosen after rate controls.
+-- Reserve a tile when a machine has only one place left for a heat pipe.
+-- Plan the full heating network after placing the output controls.
 function heat.reserve(surface, area, force, plan)
 	local occupied, demands = inspect(surface, area, force)
 	local forbidden = approaches(plan)

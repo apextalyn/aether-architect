@@ -1,6 +1,4 @@
--- Aether Architect data stage: a single shortcut that opens the planner GUI.
--- The factory is synthesized on a hidden surface and handed to the player as
--- a blueprint, so no selection tool is needed.
+-- Register the shortcut that opens the planner.
 
 data:extend({
 	{

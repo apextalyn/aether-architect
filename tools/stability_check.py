@@ -1,9 +1,6 @@
-"""Targeted in-game checks in an isolated test profile.
+"""Check generation, cancellation, and cleanup in an isolated Factorio profile.
 
-Not part of the offline build. Needs Factorio 2.1.24+ with Space Age. Checks
-the module load, the shared 2000-machine limit, a staged classic job, compact
-job cancellation and a staged-build initialization failure. With --package it
-loads the built install ZIP instead of the source tree.
+Requires Factorio 2.1.24 or later in the 2.1 series and Space Age.
 """
 import argparse
 import json

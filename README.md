@@ -6,7 +6,7 @@
 
 <p align="center"><em>From production goals to factory blueprints.</em></p>
 
-<p align="center">Choose recipes, machines, and layouts in a planner built into Factorio.</p>
+<p align="center">Plan production in Factorio and generate factory blueprints from target rates.</p>
 
 <p align="center">
   <a href="https://github.com/apextalyn/aether-architect/actions/workflows/offline.yml"><img src="https://img.shields.io/github/actions/workflow/status/apextalyn/aether-architect/offline.yml?branch=main&amp;event=push&amp;label=CI&amp;style=flat-square" alt="Offline CI on main"></a>
@@ -27,7 +27,7 @@
   <img src="assets/screenshots/planner.png" width="610" alt="The Aether Architect planner showing a production target of 120 electronic circuits per minute, with recipes, machines, and external inputs">
 </p>
 
-The planner works on the current surface and accounts for its recipes and machines. Choose a Classic layout or let Compact search for a smaller one. [See a generated factory](#example-factory).
+The planner uses the recipes and machines available on your current surface. Classic builds the standard layout. Compact compares verified layouts and uses Classic if it finds no practical improvement. [See a generated factory](#example-factory).
 
 ## Install
 
@@ -41,16 +41,16 @@ Requires **Factorio 2.1**. Space Age is optional.
 
 1. Open **Aether Architect planner** from the shortcut bar. Add a product and its target rate.
 2. Select **Calculate**. Review the machines, recipes, and external inputs. Use **Settings** to choose belts and inserters or split the plan into segments.
-3. Select **Classic** or **Compact**, then **Create blueprint**. Supply power, connect the marked inputs, and keep the marked outputs clear.
+3. Select **Classic** or **Compact**, then **Create blueprint**. After placing the blueprint, supply power, connect the marked inputs, and keep the marked outputs clear. Check the blueprint description for connection warnings and heat requirements.
 
 [User guide](src/aether-architect/README.md) · [Руководство на русском](src/aether-architect/README_RU.md)
 
 ### Example factory
 
 <p align="center">
-  <img src="assets/screenshots/factory.png" width="520" alt="A placed Compact factory with four assembling machines, belts, inserters, and power poles">
+  <img src="assets/screenshots/factory.png" width="520" alt="A placed Compact factory with four assembling machines and marked input and output belts">
   <br>
-  <em>Compact layout for 45 automation science packs per minute, placed in Factorio Sandbox.</em>
+  <em>Compact factory designed for 45 automation science packs per minute, placed in Factorio Sandbox.</em>
 </p>
 
 ## Development

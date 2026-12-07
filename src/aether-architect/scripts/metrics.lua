@@ -1,5 +1,4 @@
--- Area, density and tidiness metrics for stamped Compact candidates.
--- The calculation only reads entities from the scratch surface.
+-- Measure the area, density, and routing of a Compact candidate.
 
 -- Inputs:
 --   surface       the surface the plan was stamped on
@@ -17,7 +16,7 @@
 
 local metrics = {}
 
--- never part of a plan (same list as the harness's util.IGNORED)
+-- Ignore entities that do not belong to the factory.
 local IGNORED = {
 	["resource"] = true, ["item-entity"] = true, ["character"] = true,
 	["corpse"] = true, ["character-corpse"] = true, ["highlight-box"] = true,
@@ -27,9 +26,9 @@ local IGNORED = {
 	["projectile"] = true, ["speech-bubble"] = true, ["asteroid"] = true,
 	["asteroid-chunk"] = true,
 }
--- belt-like entities for T (DESIGN 1.3)
+-- Belt entities counted toward the routing score.
 local BELT = { ["transport-belt"] = true, ["underground-belt"] = true, ["splitter"] = true }
--- the belt ratio L counts every belt-ish piece except loaders
+-- The belt ratio also includes other belt entities, except loaders.
 local BELT_L = { ["transport-belt"] = true, ["underground-belt"] = true,
 	["splitter"] = true, ["lane-splitter"] = true, ["linked-belt"] = true }
 local PIPE = { ["pipe"] = true, ["pipe-to-ground"] = true }
@@ -37,10 +36,8 @@ local CRAFTER = { ["assembling-machine"] = true, ["furnace"] = true, ["rocket-si
 
 local W_ROUTE, W_LINE, W_PIPE, W_POLE, W_SYM, W_EDGE = 0.25, 0.15, 0.10, 0.15, 0.15, 0.20
 
--- tile keys are numbers, not "x:y" strings: building a string from two
--- numbers per probe made the S_edge flood fill the slowest part of the
--- compact engine's evaluations. A bijection for |x|, |y| < 2^21, exact in a
--- double, so every map below holds the same tiles as before
+-- Number keys avoid creating strings during the edge flood fill.
+-- This encoding is exact when both coordinates are smaller than 2^21 in magnitude.
 local function key(x, y) return (x + 2097152) * 4194304 + (y + 2097152) end
 
 -- tiles covered by a bounding box (inclusive integer ranges)
@@ -126,7 +123,7 @@ function metrics.compute(a)
 		return not blocked[key(x, y)]
 	end
 
-	-- occupancy and the real entity bounding box (exactly harness static.lua)
+	-- Occupancy and bounding box of the placed entities.
 	local occ, belt_tile = {}, {}
 	local minx, miny, maxx, maxy
 	for _, e in ipairs(ents) do

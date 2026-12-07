@@ -32,7 +32,7 @@ def run_tool(*args, cwd=None):
 
 
 def copy_project(destination):
-    for name in ("README.md", "LICENSE", "HISTORY_RU.md", "AGENTS.md", ".gitignore", ".gitattributes"):
+    for name in ("README.md", "LICENSE", "HISTORY_RU.md", ".gitignore", ".gitattributes"):
         shutil.copy2(ROOT / name, destination / name)
     for folder in ("src", "tools", "tests", "docs", "vendor", "assets"):
         shutil.copytree(ROOT / folder, destination / folder,
@@ -190,11 +190,12 @@ class Build(unittest.TestCase):
         with zipfile.ZipFile(self.copy / common.DEV.relative_to(ROOT)) as archive:
             self.assertIsNone(archive.testzip())
             names = [n.split("/", 1)[1] for n in archive.namelist()]
-        for required in ("README.md", "LICENSE", "tools/build.py", "tools/common.py",
+        for required in ("README.md", "LICENSE", "docs/CONTRIBUTING.md", "tools/build.py", "tools/common.py",
                          "tests/test_tools.py", "vendor/autoprint-fixed_0.2.2.zip",
                          "assets/AA-logo.png", "assets/AA-shortcut.png", "assets/AA-shortcut-small.png",
                          common.INSTALL.relative_to(ROOT).as_posix()):
             self.assertIn(required, names)
+        self.assertNotIn("AGENTS.md", names)
         self.assertFalse([n for n in names
                           if n.startswith((".runtime/", "data/", "archive/", ".git/", "dist/0."))
                           or "__pycache__" in n])
@@ -214,6 +215,9 @@ class Build(unittest.TestCase):
     def test_build_is_deterministic(self):
         before = (common.sha(self.copy / common.INSTALL.relative_to(ROOT)),
                   common.sha(self.copy / common.DEV.relative_to(ROOT)))
+        local_instructions = self.copy / "AGENTS.md"
+        local_instructions.write_text("Local instructions\n", encoding="utf8")
+        self.addCleanup(local_instructions.unlink)
         again = run_tool(self.copy / "tools/build.py", cwd=self.temp.name)
         self.assertEqual(again.returncode, 0, again.stderr)
         after = (common.sha(self.copy / common.INSTALL.relative_to(ROOT)),

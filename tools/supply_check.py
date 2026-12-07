@@ -1,7 +1,7 @@
-"""Physical production acceptance in isolated Factorio profiles.
+"""Measure factory output in an isolated Factorio profile.
 
-Not part of the offline build. Needs Factorio 2.1.24+ with Space Age. Heavy:
-20 warm-up minutes and 10 measured minutes per run.
+Requires Factorio 2.1.24 or later in the 2.1 series and Space Age. By default,
+the test runs for 20 in-game minutes before measuring 10 minutes of output.
 """
 import argparse
 import json
@@ -37,8 +37,8 @@ def main():
                         help="simulated minutes before measuring output (default: 20)")
     parser.add_argument("--measure-minutes", type=int, default=10,
                         help="measurement duration after warm-up")
-    parser.add_argument("--require-target", action="store_true", help="fail if a scenario misses its requested rate")
-    parser.add_argument("--accuracy", action="store_true", help="check the five-percent production tolerance")
+    parser.add_argument("--require-target", action="store_true", help="exit with an error if any scenario fails")
+    parser.add_argument("--accuracy", action="store_true", help="check that output is within 5%% of the target")
     args = parser.parse_args()
     if not 1 <= args.warmup_minutes <= 60 or (args.quick and args.warmup_minutes != 20):
         parser.error("--warmup-minutes must be 1–60 and cannot be used with --quick")
@@ -136,7 +136,7 @@ def main():
     if not args.package:
         check(report["source_matches_tested_lua"], "working Lua sources changed during the game run")
     if args.require_target:
-        check(report["status"] == "passed", "one or more production targets were missed")
+        check(report["status"] == "passed", "one or more production scenarios failed (see the report above)")
 
 
 if __name__ == "__main__":

@@ -15,6 +15,7 @@ __pycache__/
 /mod-settings.dat
 
 # Local settings and transient files
+/AGENTS.md
 .env
 .env.*
 !.env.example

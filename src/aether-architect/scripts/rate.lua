@@ -1,3 +1,4 @@
+-- Regulate product output and report estimates or limiting conditions.
 local protos = require("scripts.protos")
 local rate = {}
 

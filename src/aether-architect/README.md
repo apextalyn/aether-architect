@@ -1,6 +1,8 @@
 # Aether Architect
 
-Generate factory blueprints from target production rates in Factorio 2.1. Space Age is optional.
+Plan production in Factorio and generate factory blueprints from target rates.
+
+Requires Factorio 2.1. Space Age is optional.
 
 Place the ZIP in the Factorio mods folder without extracting it and enable the mod.
 
@@ -8,33 +10,38 @@ Place the ZIP in the Factorio mods folder without extracting it and enable the m
 
 1. Open **Aether Architect planner** from the shortcut bar. Add a product and
    its target rate. The planner uses normal quality.
-2. Select **Calculate** to review recipes, machines and external inputs. Use
-   the tree to change a selection or supply an intermediate from outside.
-   **Settings** holds the belt, inserter, reserve and segment count.
+2. Select **Calculate** to review recipes, machines, and external inputs. In
+   the production tree, choose a recipe or machine, or supply a resource from
+   outside. Use **Settings** to choose the belt, inserter, reserve, and number
+   of segments.
 3. Choose **Classic** or **Compact**, then select **Create blueprint**.
-   Compact compares verified layouts by size, shape, equipment and connections.
-   It keeps Classic when the alternatives offer no practical improvement.
-   You can cancel a factory build while it runs.
+   Compact compares checked layouts by footprint, shape, equipment, and
+   connections. If it finds no practical improvement, it uses Classic.
+   You can cancel factory generation while it runs.
 
-Rates use units per second, units per minute or full belts of the selected
-tier. In belt mode, fluid rates use units per second. The planner uses the
-surface you are on. Plan each mined resource separately.
+Enter rates in units per second, units per minute, or full belts of the
+selected tier. In belt mode, enter fluid rates in units per second. The
+planner uses the recipes and machines available on your current surface.
 
 ## Using the blueprint
 
 The blueprint goes into your cursor or inventory. For a factory, supply
-power, connect the marked inputs and keep the marked outputs clear, including
-spoilage and excess by-products. On Aquilo, supply heat as specified in the
-blueprint description. For mining, place the blueprint on a deposit.
+power, connect the marked inputs, and keep the outputs clear. Use the
+separate spoilage and surplus outlets when present. On Aquilo, supply heat
+as specified in the blueprint description.
 
-Place the number of copies shown for a segmented design. If the description
-lists connections to check, review them before placing the blueprint.
-Allow belts and machines to fill before measuring output. Measure small
-batches and probabilistic recipes over several cycles. The blueprint description
-explains when a production estimate is unavailable.
+For a segmented blueprint, the title shows the total target and how many
+identical copies to place. The description shows the target and estimated
+output for one copy, or explains why the estimate is unavailable. Supply
+each copy and check the description for connection warnings.
 
-When updating the mod, restart any builds that were still running. Planner
-targets and settings are kept in the save.
+Let belts and machines fill before measuring output. Measure small batches
+and recipes with random results over several cycles.
+
+For mining, plan each resource separately and place the blueprint on a deposit.
+
+When updating from 0.6.0 or 0.6.1, restart any unfinished builds. Planner
+targets and settings carry over.
 
 **Settings → Save diagnostics** writes a report and, when available, a
 blueprint string to `script-output/aether-architect-debug.txt`.

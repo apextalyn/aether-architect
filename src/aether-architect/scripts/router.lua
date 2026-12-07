@@ -38,9 +38,8 @@
 -- is thrown away and re-run with the failed sinks routed first (ghosts are
 -- only placed for the best pass) — a lightweight rip-up-and-reroute.
 --
--- Everything here is synchronous; platform-sized grids solve in milliseconds.
--- The Compact & tidy job runs the same passes resumably, a share of the A*
--- expansions per tick (route_pass with a budget, "resumable A*" below).
+-- Staged builds can pause belt routing between ticks and resume the same
+-- search. Callers can also run the passes in one call.
 
 local router = {}
 
@@ -66,12 +65,8 @@ local SPLITTER_COST = 4
 local UG_EXTRA_COST = 2
 local SPARSE_FLOW_IPS = 1
 
--- Routing cost profiles. route() picks
--- COSTS[params.cand.costs] (classic without a compact candidate) and keeps
--- it in g.cfg for every search of the pass. `classic` IS today's router:
--- the constants above, and every knob site runs its original statement
--- when the knob has its classic value. Added costs are non-negative, so
--- the Manhattan heuristic stays admissible.
+-- A candidate usually specifies its routing costs. Classic is the default.
+-- Added costs stay nonnegative so the Manhattan distance remains admissible.
 --   turn         extra cost of a belt step that changes direction
 --   ug_cross     underground extra cost when a buried cell is occupied
 --   ug_free      ... when nothing is buried (a gratuitous underground)
@@ -133,7 +128,7 @@ end
 ------------------------------------------------------------------------ heap
 
 -- (f) is the classic order. cfg.tie adds the (h, insertion sequence)
--- tie-break (DESIGN.md 3.6): equal-f nodes expand in ascending h first
+-- tie-break: equal-f nodes expand in ascending h first
 -- (goal-ward), then in the order they were pushed, so a tidy search
 -- resolves its ties deterministically toward the sink instead of by
 -- heap geometry. Classic nodes carry no h/seq; the comparison never
@@ -510,13 +505,8 @@ local function astar(g, item, seeds, sinkset, sink_list, max_span, banned, opts)
 						local extra = 0
 						if nd ~= d then
 							extra = turn_cost
-							-- off-track vertical steps in the west
-							-- margin (DESIGN 3.6 `track`, 4.5 Tracks):
-							-- lane changes belong in the channel, not
-							-- scattered down the margin; a flow riding
-							-- ITS OWN assigned track column (G.tracks,
-							-- stamped into the plan) pays nothing -
-							-- that column is its free lane
+							-- Charge vertical steps in the west margin unless the item is using
+							-- its own reserved column. Lane changes should use the channel rows.
 							if track_cost > 0 and (nd == 1 or nd == 3)
 								and g.west_x and fx < g.west_x then
 								local own = g.track_cols and g.track_cols[item]
@@ -679,7 +669,7 @@ local function build_seeds(g, net, banned_seed, sinkset, relaxed)
 	local cfg = g.cfg or COSTS.classic
 	-- splitter-branch seed cost (classic: SPLITTER_COST)
 	local split_cost = cfg.splitter
-	-- B4 (DESIGN.md 3.6/4.3): an ALIGNED seed costs cfg.splitter_aligned.
+	-- B4: an ALIGNED seed costs cfg.splitter_aligned.
 	-- The splitter a seed places occupies the seed cell; it is aligned
 	-- when it continues a comb - a net splitter of the same direction
 	-- sharing its flow axis (x for N/S-facing, y for E/W-facing, the T
@@ -687,7 +677,7 @@ local function build_seeds(g, net, banned_seed, sinkset, relaxed)
 	-- own track: a net cell flowing in the same direction along the
 	-- seed's column (N/S) or row (E/W). Soft preference, no extra pass.
 	local aligned_cost = cfg.splitter_aligned
-		-- B4 belongs to branch="aligned" candidates (DESIGN.md 4.3): the
+		-- B4 belongs to branch="aligned" candidates: the
 		-- tidy seeds of plain ladder/seed candidates pay classic splitter
 		if g.cand_branch ~= "aligned" then aligned_cost = nil end
 	local spl_axis, trk_axis
@@ -835,10 +825,10 @@ end
 ---------------------------------------------------------------------- driver
 
 -- params: { surface, force, area, plan, inputs, belt_set,
---           cand }   -- compact candidate (DESIGN.md 3.2), nil = classic
+--           cand }   -- compact candidate, nil = classic
 -- returns { total, routed, unrouted = {item...}, merged, unmerged, passes,
 --   lane_overloads,
---   -- observation only (both modes; DESIGN.md 3.6):
+--   -- observation only (both modes):
 --   build_failed,      -- create_entity failures while emitting the ops
 --   failed_sinks,      -- { { index, item, order, slot, blk } } unrouted
 --   unmerged_items,    -- sorted item keys with stuck producer rows
@@ -942,7 +932,7 @@ function router.route_pass(params, rs, budget)
 	if rs.done then return true end
 	local plan = params.plan
 	local max_span = params.belt_set.max_span
-	-- cost profile, and the candidate's lane slack u (DESIGN.md 4.1): merge
+	-- cost profile, and the candidate's lane slack u: merge
 	-- lane budgets at half*u where classic uses half*1.02. Trunk bins use
 	-- the cap the layout planned its rows with, plan.bin_cap (compact
 	-- stamps record layout.bin_cap: belt*u/1.02 with lane slack, since bins
@@ -954,7 +944,7 @@ function router.route_pass(params, rs, budget)
 	local bin_cap = plan.bin_cap
 	local lane_tol = lane_u or 1.02
 	local total_expansions = rs.total_expansions
-	-- compact job budget (DESIGN.md 3.7, deterministic): A* expansions this
+	-- compact job budget (deterministic): A* expansions this
 	-- route() may spend over all its passes. nil (classic): unlimited. Once
 	-- spent every further search fails at once, so a runaway candidate
 	-- fails fast (unrouted) and is never shipped
@@ -968,13 +958,12 @@ function router.route_pass(params, rs, budget)
 		g.check_reachability = cand ~= nil
 		g.cand_branch = cand and cand.branch
 		if cfg.memo_h then g.memo_h = true end
-		-- the west margin's first column (the track knob, DESIGN.md 3.6):
+		-- the west margin's first column (the track knob):
 		-- vertical steps left of it are charged cfg.track
 		if cfg.track and cfg.track > 0 and cand then
 			g.west_x = (params.plan and params.plan.west_x)
 				or g.x0 + (cand.west or 0)
-			-- S7c: the flow's own track column (stamp's world mapping
-			-- of G.tracks); vertical steps there are free (DESIGN 4.5)
+			-- Allow vertical steps on each flow's assigned column without a surcharge.
 			g.track_cols = params.plan and params.plan.track_cols or nil
 		end
 		if exp_cap then g.exp_cap = exp_cap - total_expansions end
@@ -1068,12 +1057,8 @@ function router.route_pass(params, rs, budget)
 					g.occ[cid(g, gx, gy)] = true
 				end
 			end
-			-- Approach reservations: the tail entry and the side-load slots
-			-- are often the ONLY cells that can still serve this sink — keep
-			-- them for its own item. (S10 review F1: a `sink.nores` skip was
-			-- planned for the junction A/B sinks but never set anywhere;
-			-- the sinks work correctly WITH reservations, so the read is
-			-- gone rather than wiring a flag no plan needs.)
+			-- Reserve the tail and side approaches for this item. Those may be
+			-- the only places where a route can reach the input.
 			if first then
 				local pa, pb = (sdir % 4) + 1, ((sdir + 2) % 4) + 1
 				local slots = {
@@ -1083,7 +1068,7 @@ function router.route_pass(params, rs, budget)
 				}
 				for i, c in ipairs(slots) do
 					if inb(g, c[1], c[2]) and g.occ[cid(g, c[1], c[2])] == nil then
-						-- 0.2.2: a lane2 junction's B sink hands its back
+						-- a lane2 junction's B sink hands its back
 						-- cell to the near feeder (layout's back_item)
 						g.occ[cid(g, c[1], c[2])] = { front = (i == 1
 							and sink.back_item) or sink.item }
@@ -1206,7 +1191,7 @@ function router.route_pass(params, rs, budget)
 				for _, so in ipairs(sources) do
 					while gi < #bins
 						and (pair_bin[gi]
-							-- 0.2.2: full at CAPACITY (unlimited-fed rows'
+							-- full at CAPACITY (unlimited-fed rows'
 						-- full-speed rate; = supply for every other row)
 						or (bins[gi].capacity or bins[gi].supply) + 1e-9
 							>= bins[gi].demand) do
@@ -1215,16 +1200,9 @@ function router.route_pass(params, rs, budget)
 					if pair_bin[gi]
 						or (so.lanes and so.pair_rule == 1
 							and bins[gi].supply > 0) then
-						-- DESIGN 4.4 rule 1: a pair-trunk mirrored pair
-						-- is its bin's ONLY source - no merge ever
-						-- funnels it. The last bin is taken too: open a
-						-- fresh trunk (live gate: funneling a single row
-						-- onto a pair trunk put both lanes' flow on one
-						-- physical line - green-45 sandbox copper-cable
-						-- full_output 93/1674, crafts x0.943). Rule 2
-						-- (light segment) pairs side-load-share: their
-						-- whole output fits one lane's budget (S6c,
-						-- review finding 1)
+						-- Give a two-lane pair its own trunk. Side-loading would funnel both
+						-- lanes into one. A lighter pair can share a trunk if its combined
+						-- output fits one lane.
 						gi = gi + 1
 						bins[gi] = { demand = 0, supply = 0 }
 					end
@@ -1387,7 +1365,7 @@ function router.route_pass(params, rs, budget)
 					local allow = {}
 					if loads.L + rate_h <= half * lane_tol then allow.L = true end
 					if loads.R + rate_h <= half * lane_tol then allow.R = true end
-					-- 0.2.2 round 4: the layout cut this trunk's rows into
+					-- the layout cut this trunk's rows into
 					-- two lane groups that each fit one lane (row_plan's
 					-- lane); the canonical row's group rides R, so a row
 					-- of the same group joins R and the other group L.
@@ -1660,7 +1638,7 @@ function router.route_pass(params, rs, budget)
 					net.lane_trunks[trunk] = true
 				else
 				net.lane_load[trunk] = { L = 0, R = canon.rate or 0 }
-				-- 0.2.2 round 4: the canonical row's lane group rides R
+				-- the canonical row's lane group rides R
 				net.canon_seg = net.canon_seg or {}
 				net.canon_seg[trunk] = canon.lane_seg
 				end
@@ -1738,13 +1716,8 @@ function router.route_pass(params, rs, budget)
 					end
 					if not pieces and net.lane_trunks
 						and net.lane_trunks[net.active_trunk or 1] then
-						-- strict-first relaxed-retry (S6b): a lane-bearing
-						-- trunk bans mid-belt splitter taps; when NOTHING
-						-- else routes this sink, allow them once (a tap is
-						-- legal where the pair belt's lanes still drain -
-						-- real green-45's stepping stone; jamming taps are
-						-- caught by the live gate, then the repair ladder
-						-- drops pairs)
+						-- Try a mid-belt tap only when other routes fail. A tap can work when
+						-- both lanes of the shared belt still have a way out.
 						a.relaxed = true
 						pieces, seed, reason = route_once(g, sink.item, net,
 							input.set, input.list, max_span, opts, true)
@@ -1853,16 +1826,8 @@ function router.route_pass(params, rs, budget)
 								and free_for(g, cid(g, sx2, sy2), item)
 								and free_for(g, cid(g, sx2, sy2 + 1), item)
 								and free_for(g, cid(g, sx2, sy2 + 2), item)
-							-- the stub's mouth must not be someone's belt: an
-							-- interior trunk's stub would side-load its whole
-							-- flow into whatever runs below (gears into a plate
-							-- feed line). A free mouth gets blocked off below;
-							-- a solid one is a true dead end; a belt is a leak.
-							-- BOTH kinds of belt count: router-routed cells
-							-- (table records) AND belts the layout or the player
-							-- already placed (plain obstacles to the router, but
-							-- they still side-load — one such stub poured iron
-							-- ore onto the seeder's jelly input belt)
+							-- Keep the output stub from feeding any other belt. Include belts
+							-- already present when routing begins.
 							if stub_ok and inb(g, sx2, sy2 + 3)
 								and (type(g.occ[cid(g, sx2, sy2 + 3)]) == "table"
 									or g.belt_under[cid(g, sx2, sy2 + 3)]) then

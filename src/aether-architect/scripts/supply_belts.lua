@@ -1,3 +1,4 @@
+-- Join compatible item inputs while keeping their approaches open.
 local supply_belts = {}
 local east, south, north = defines.direction.east, defines.direction.south, defines.direction.north
 

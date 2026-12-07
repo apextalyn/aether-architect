@@ -78,7 +78,10 @@ exercise=function(player, stage)
         player.request_translations({
             {"shortcut-name.aether-architect-planner"},
             {"mod-name.aether-architect"},
-            {"mod-description.aether-architect"}
+            {"mod-description.aether-architect"},
+            {"aether-architect.segments-note", 2},
+            {"aether-architect.debug-too-big", 10},
+            {"aether-architect.rate-outlets-note", 1}
         })
         script.get_event_handler(defines.events.on_lua_shortcut){
             player_index=player.index,prototype_name="aether-architect-planner"}
@@ -213,7 +216,7 @@ end})
     test = (ROOT / "tests/game/blueprints.lua").read_text(encoding="utf8")
     report, engine_log, seconds, unchanged = run_harness(
         install, work, mods, harness_name="supply-tests",
-        harness_title="External input geometry", harness_dependency=f"{MOD} = {VERSION}",
+        harness_title="Blueprint geometry checks", harness_dependency=f"{MOD} = {VERSION}",
         test_source=test.replace("__MOD__", f"__{MOD}__").replace("__LOCALE__", json.dumps(locale) if locale else "nil"),
         report_name=REPORT, ticks=200000, timeout=120 if locale else 600, locale=locale)
     check(report.get("status") == "passed", report.get("error", repr(report)))
@@ -246,11 +249,13 @@ end})
 def validate_gui_locale(report, locale):
     units, shortcut, fragments = {
         "ru": ({"/с", "/мин", "конвейеры"}, "Планировщик Aether Architect",
-               ("чертёж готов", "Размещение машин", "Проверка вариантов…", "Добавьте продукт", "положительный темп",
-                "цикл./с", "· труба", "генерация отменена", "диагностика сохранена")),
+               ("чертёж готов", "Размещение машин", "Проверка вариантов…", "Добавьте продукт", "целевой выпуск больше нуля",
+                "цикл./с", "· труба", "Ресурс и расход", "Число копий для общей цели: 2",
+                "предел для диагностики — 10", "Предупреждений о выходах: 1", "генерация отменена", "диагностика сохранена")),
         "en": ({"/s", "/min", "belts"}, "Aether Architect planner",
-               ("blueprint ready", "Placing machines", "Testing layouts…", "Add a product", "positive production rate",
-                "crafts/s", "· pipe", "generation cancelled", "diagnostics saved")),
+               ("blueprint ready", "Placing machines", "Testing layouts…", "Add a product", "positive target rate",
+                "crafts/s", "· pipe", "Resource and consumption", "Copies for the total target: 2",
+                "diagnostics are limited to 10", "Outlet warnings: 1", "generation canceled", "diagnostics saved")),
     }[locale]
     translated = {row["result"] for row in report.pop("translations")}
     check(units | {"Aether Architect", shortcut} <= translated,
@@ -271,6 +276,19 @@ def validate_gui_locale(report, locale):
         opening = ("Разместите" if locale == "ru" else "Place") if row["name"] == "gui-mining" else (
             "Подведите" if locale == "ru" else "Connect")
         check(description.startswith(opening), f"{locale}: unexpected blueprint description: {description}")
+        if row["name"] != "gui-mining":
+            outputs = "держите выходы свободными" if locale == "ru" else "keep the outputs clear"
+            check(outputs in description, f"{locale}: output instructions missing")
+        if row["name"] == "gui-chemical-classic":
+            total, copies, target, estimate, instruction = {
+                "ru": ("Общая цель 200/мин", "(копий: 2)", "Цель на одну копию: 100/мин.",
+                       "Оценка на одну копию:", "Число копий для общей цели: 2."),
+                "en": ("Total target 200/min", "(place 2 copies)", "Target per copy: 100/min.",
+                       "Estimated per copy:", "Place 2 copies for the total target."),
+            }[locale]
+            check(total in label and copies in label, f"{locale}: unexpected segment title: {label}")
+            check(all(text in description for text in (target, estimate, instruction)),
+                  f"{locale}: incomplete segment description: {description}")
     report["translations"] = sorted(text for text in translated if isinstance(text, str))
 
 

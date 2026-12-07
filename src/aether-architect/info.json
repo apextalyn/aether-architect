@@ -1,10 +1,10 @@
 {
   "name": "aether-architect",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "title": "Aether Architect",
   "author": "Aether contributors, edm, AikoKiss",
   "factorio_version": "2.1",
-  "description": "Generate factory blueprints from target production rates. Choose recipes, machines and layout, then connect the marked inputs.",
+  "description": "Plan production in Factorio and generate factory blueprints from target rates.",
   "dependencies": [
     "base >= 2.1.0",
     "? space-age"

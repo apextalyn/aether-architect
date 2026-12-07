@@ -134,12 +134,12 @@ function supply.displays(surface, force, area, plan, ru)
     ports[#ports+1]=p
   end
   local required=#ports
-  local product=ru and "Продукция" or "Product"
-  collect(plan.item_exports,product)
+  local output=ru and "Выход" or "Output"
+  collect(plan.item_exports,output)
   for _,port in ipairs(plan.fluid_exports or {})do
     port.name,port.type,port.direction=port.fluid,"fluid",defines.direction.south
   end
-  collect(plan.fluid_exports,product)
+  collect(plan.fluid_exports,output)
   local outward,ends,lanes={},{},{}
   for _,v in ipairs(vectors)do outward[v.direction]=v;lanes[v.direction]={} end
   for _,p in ipairs(ports)do
@@ -271,52 +271,52 @@ end
 
 -- Blueprint descriptions are stored as plain strings, including after export.
 local rate_explanations = {
-  ["machine-count"] = {"whole machines", "целое число машин"},
-  ["transport"] = {"transport-limited machines", "ограничение транспортом"},
-  ["circuit"] = {"circuit timing", "регулирование сетью"},
-  ["circuit-placement"] = {"no safe location for a powered clock", "нет места для таймера с питанием"},
+  ["machine-count"] = {"the plan uses whole machines", "число машин округлено до целого"},
+  ["transport"] = {"belts or inserters limit output", "конвейеры или манипуляторы ограничивают выпуск"},
+  ["circuit"] = {"a circuit limits output", "выпуск регулирует сигнальная сеть"},
+  ["circuit-placement"] = {"no space for a powered timer", "нет места для таймера с питанием"},
   ["circuit-unavailable"] = {"combinators unavailable here", "комбинаторы недоступны"},
-  ["headroom"] = {"configured surplus", "заданный резерв"},
-  ["mixed-outlet"] = {"clear spoilage from the mixed output belt", "отводите порчу со смешанного выхода"},
-  ["coupled-output"] = {"by-product backpressure can reduce output", "накопление побочного продукта может снизить выпуск"},
-  ["shared-output"] = {"no separate outlet for the shared product", "нет отдельного выхода для общего продукта"},
+  ["headroom"] = {"includes reserve capacity", "учтён резерв мощности"},
+  ["mixed-outlet"] = {"clear spoilage from the output belt", "отводите порчу с выходного конвейера"},
+  ["coupled-output"] = {"a blocked by-product outlet can reduce output", "если не отводить побочный продукт, выпуск может снизиться"},
+  ["shared-output"] = {"this product feeds other machines and has no separate outlet", "продукт поступает в другие машины и не имеет отдельного выхода"},
 }
 
 function supply.blueprint_description(plan, ru)
   local text = (ru
-    and "Подведите ресурсы к отмеченным входам, подайте питание и отведите продукцию."
-    or "Connect the marked inputs, supply power, and collect the products.")
+    and "Подведите ресурсы к отмеченным входам, подайте питание и держите выходы свободными."
+    or "Connect the marked inputs, supply power, and keep the outputs clear.")
     .. heat_description(plan, ru)
-  local b,f,i,c,p = supply.issue_counts(plan)
+  local belts, pipes, ingredients, capacity, placements = supply.issue_counts(plan)
   local unmerged = (plan.routing_issues or {}).unmerged or 0
   local warnings = {}
   local function note(count, en, russian)
     if count > 0 then warnings[#warnings+1] = string.format(ru and russian or en, count) end
   end
-  note(b, "unconnected belts: %d", "неподключённые конвейеры: %d")
-  note(unmerged, "unmerged outputs: %d", "необъединённые выходы: %d")
-  note(math.max(f, plan.skipped_fluids or 0), "pipe connections to check: %d", "проверка труб: %d")
-  note(i, "ingredients without belts: %d", "ингредиенты без конвейеров: %d")
-  note(c, "overloaded inputs: %d", "перегруженные входы: %d")
-  note(p, "placement failures: %d", "ошибки размещения: %d")
-  note(plan.unlabelled_products or 0, "outputs without display space: %d", "выходы без места для дисплея: %d")
+  note(belts, "Unconnected belt inputs: %d", "Неподключённые входы конвейеров: %d")
+  note(unmerged, "Unmerged outputs: %d", "Необъединённые выходы: %d")
+  note(math.max(pipes, plan.skipped_fluids or 0), "Pipe connections to check: %d", "Трубные подключения для проверки: %d")
+  note(ingredients, "Missing ingredient feeds: %d", "Ингредиенты без подачи: %d")
+  note(capacity, "Inputs with insufficient belt capacity: %d", "Входы с недостаточной пропускной способностью: %d")
+  note(placements, "Placement failures: %d", "Ошибки размещения: %d")
+  note(plan.unlabelled_products or 0, "Unmarked outputs: %d", "Выходы без меток: %d")
   if #warnings > 0 then
-    text = text .. (ru and "\nПроверьте подключения: " or "\nCheck connections: ") .. table.concat(warnings, "; ") .. "."
+    text = text .. (ru and "\nПроверьте чертёж:" or "\nCheck the blueprint:") .. "\n• " .. table.concat(warnings, "\n• ")
   end
   local fallback=0
   for _,port in ipairs(plan.supply_ports or {})do
     if port.display and port.display.fallback then fallback=fallback+1 end
   end
   if fallback>0 then
-    text = text .. (ru and "\nДисплеев рядом со входом, с отступом: " or "\nDisplays offset from their inputs: ") .. fallback .. "."
+    text = text .. (ru and "\nМетки в стороне от входов: " or "\nMarkers offset from their inputs: ") .. fallback .. "."
   end
   if #(plan.waste_ports or {})>0 then
-    text = text .. (ru and " Освобождайте отдельные выходы порчи и избытка побочных продуктов."
-      or " Keep the spoilage and surplus outlets clear.")
+    text = text .. (ru and "\nОтводите порчу и лишние побочные продукты через отдельные выходы."
+      or "\nKeep the spoilage and surplus outlets clear.")
   end
   if (plan.rate_outlet_issues or 0)>0 then
-    text = text .. (ru and " Возможен недовыпуск. Проверьте отвод продукции и отходов."
-      or " Output may fall short. Check the product and waste outlets.")
+    text = text .. (ru and "\nВыпуск может быть ниже цели. Проверьте выходы продукции и отходов."
+      or "\nOutput may fall short. Check the product and waste outlets.")
   end
   local keys={}
   for key in pairs(plan.target_rates or {})do keys[#keys+1]=key end
@@ -328,12 +328,12 @@ function supply.blueprint_description(plan, ru)
     table.sort(reasons)
     local kind,name=key:match("^([^/]+)/(.+)$")
     local estimate=target.expected
-      and string.format(ru and "Оценка %.4g/мин на чертёж"
-        or "Estimated %.4g/min per blueprint",target.expected*60)
-      or (ru and "Оценка выпуска недоступна" or "Production estimate unavailable")
-    text = text .. string.format(ru and "\n[%s=%s] %s, запрошено %.4g/мин%s."
-      or "\n[%s=%s] %s, requested %.4g/min%s.",
-      kind,name,estimate,target.requested*60,
+      and string.format(ru and "Оценка на одну копию: %.4g/мин"
+        or "Estimated per copy: %.4g/min",target.expected*60)
+      or (ru and "Выпуск на одну копию не удалось оценить" or "No reliable estimate per copy")
+    text = text .. string.format(ru and "\n[%s=%s] Цель на одну копию: %.4g/мин. %s%s."
+      or "\n[%s=%s] Target per copy: %.4g/min. %s%s.",
+      kind,name,target.requested*60,estimate,
       #reasons>0 and " (" .. table.concat(reasons,", ") .. ")" or "")
   end
   return text

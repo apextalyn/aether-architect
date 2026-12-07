@@ -1,32 +1,6 @@
--- Layout engine, phase 2: flow-aware row blocks + routing metadata.
---
--- One horizontal block per solver step (wrapped into sub-rows if it doesn't
--- fit), stamped top-to-bottom with the DEEPEST ingredients first so material
--- flows downward. Block anatomy (rows, top to bottom):
---
---   far input belt      ingredient 2, fed by long-handed inserters  (2-ing only)
---   near input belt     ingredient 1, fed by normal inserters
---   feed inserter row   normal at machine center column, long-handed at left column
---   machine rows        recipe preset on the ghost
---   output inserter row (plus a power pole every other machine)
---   output belt         flows east; its east head is the net's growth point
---
--- All belts face EAST. The router (scripts/router.lua) connects output heads
--- to input belt tails: head-on into the west tail, or side-loading the far
--- belt from the channel row above the block.
---
--- Margins are the router's workspace: MARGIN_X columns on both sides for
--- vertical runs, CHANNEL rows between blocks for horizontal runs. Power poles
--- go in the upper channel row and down the far-left column so the whole plan
--- is one connected grid (medium-pole wire reach 9 > all our gaps) — placed
--- GENEROUSLY because the router's merge inserters aren't known yet, then
--- taken back by layout.prune_poles after routing (a pole stays only if it
--- powers something or relays between poles that do).
---
--- Deliberate gaps, still: no pipes for fluid ingredients; recipes with >2 item
--- ingredients only get their first two belted; multi-product recipes register
--- their output belt under the main product only (byproducts share the belt
--- unrouted — filter splitting is phase 3+).
+-- Place production rows and record belt and pipe connections. Compact can
+-- change row placement, flow direction, and how rows share equipment. The
+-- routers make the connections after the rows are placed.
 
 local protos = require("scripts.protos")
 
@@ -45,10 +19,8 @@ local POLE_SPACING = 7
 -- flows into parallel trunks for traffic that never flows at steady state
 local PRIME_RATE = 0.02
 
--- Inserter direction points at the PICKUP side (confirmed in-game on 2.0 —
--- inserters are the one entity whose direction is opposite to the way they
--- move items). All our inserters pick up from the north (belt or machine
--- above) and drop to the south.
+-- An inserter faces its pickup side. The standard feed row picks up from
+-- the north and drops to the south.
 local INSERTER_DIR = defines.direction.north
 
 -- build = "real" places actual entities (used on the hidden blueprint
@@ -87,11 +59,10 @@ local function place(surface, force, name, x, y, direction, recipe, real, belt_t
 	return (ok and ent) or nil
 end
 
--- Hard cap on a single row's span in tiles — belts could often feed more,
--- but blueprints shouldn't become absurd ribbons.
+-- Tile limit for one row to keep long factories usable.
 local MAX_ROW_TILES = 90
 
--- Compact & tidy : the layout constants
+-- Compact layout constants
 -- as one table. Classic code keeps reading the module upvalues above and
 -- never reads K; consts(ctx) returns CLASSIC_K when ctx.cand == nil (the
 -- classic path), else a copy flagged compact that carries the candidate.
@@ -108,14 +79,9 @@ function layout.consts(ctx)
 	return K
 end
 
--- Trunk-bin capacity (invariant 5: producer rows never straddle trunk
--- bins). row_plan and the router both open a new bin past cap * 1.02, and
--- classic bins at cap = belt. A compact candidate with lane slack u
--- (DESIGN.md 4.1) bins at belt * u, so its cap is belt * u / 1.02. ONE
--- function: the row planner sizes the compact rows with it, stamp records
--- the value as plan.bin_cap, and the router (trunk bins), verify and the
--- harness (target exits per trunk) read plan.bin_cap, so none of them can
--- bin differently. Classic never calls it (no plan.bin_cap).
+-- Use the same trunk capacity for row sizing and routing. Router bins open
+-- at `cap * 1.02`, so Compact divides its usable capacity by that factor.
+-- Producer rows must stay within one trunk's supply.
 function layout.bin_cap(belt_ips, cand)
 	if belt_ips and cand and cand.u then return belt_ips * cand.u / 1.02 end
 	return belt_ips
@@ -214,18 +180,14 @@ local function step_out_product(step, recipe, ctx)
 	return recipe.main_product or recipe.products[1]
 end
 
--- The row cap for one step's stamped rows: how many machines one row may
--- hold (row wrapping AND the per-row belt sizing). Extracted verbatim from
--- step_geometry for S11: the DI group's fused members recompute it with
--- the absorbed product's OUTPUT cap dropped (absorbed_out: the product
--- leaves through the DI inserters, never onto the output belt, so the
--- out_items block below must not size the row). Every other caller passes
--- nil and gets the byte-for-byte original math.
+-- Limit the number of machines in a row by the capacity of its belts.
+-- Direct-insertion producers move the absorbed item to the next machine,
+-- so the item's output belt capacity does not limit their row size.
 local function row_cap_for(step, recipe, ings, catalyst, ctx, cand,
 		belted, pitch, absorbed_out)
 	local row_cap = math.max(1, math.floor(MAX_ROW_TILES / pitch))
 	local belt_ips = ctx and ctx.belt_ips
-	-- lane slack (compact, DESIGN.md 4.1): every ROUTED internal belt is
+	-- lane slack (compact): every ROUTED internal belt is
 	-- planned at capacity x u (near belt x u, far/spur lane x u, output
 	-- lane x u); loader- and chest-fed externals are exempt. nil: classic
 	local u = cand and cand.u
@@ -287,15 +249,8 @@ local function row_cap_for(step, recipe, ings, catalyst, ctx, cand,
 	return row_cap
 end
 
--- Compact candidates (ctx.cand, DESIGN.md 4.1) change three things here,
--- each in its own branch (classic: cand == nil runs the original lines):
---   A9  platform_pitch on global power: no pole column per spoil chest
---       and no gap column per 2-wide catalyst machine (no poles exist)
---   A8  chest_pair: both belted ingredients chest-fed (no loader) and the
---       configured inserter at least as fast as the long-handed one the
---       solver priced slot 2 at -> no far row; geo.chest_pair. `si` (the
---       step's index) lets cand.demote[si].chest_pair switch it off
---   u   lane slack: routed internal belts sized at capacity x u
+-- Compact can omit space for poles on powered platforms, pair supply chests
+-- when the configured inserter is fast enough, and leave spare belt capacity.
 local function step_geometry(step, ctx, si)
 	local mw, mh = protos.footprint(prototypes.entity[step.machine])
 	local recipe = step_recipe(step)
@@ -382,12 +337,8 @@ local function step_geometry(step, ctx, si)
 	end
 	if fluid_out then
 		local mproto = prototypes.entity[step.machine]
-		-- S8b (DESIGN.md 4.6 B3, compact only): the manifold mode pairs
-		-- the i-th fluid ingredient with the i-th INPUT BOX (the game's
-		-- own pairing, protos.conns_by_box) instead of the facing's west
-		-- matches in list order (defect 3: the refinery drinks crude at
-		-- its SECOND box - first-match piping left 6/9 refineries dry),
-		-- and serves every box from the margin main.
+		-- In the optional manifold layout, find each ingredient's input box and
+		-- connect its own tap from the margin.
 		local fm = cand and cand.fluid_manifold and true or false
 		fluid_out.fout = protos.fluid_outputs(mproto, "east")
 		if fluid_out.fout then
@@ -407,15 +358,8 @@ local function step_geometry(step, ctx, si)
 			local boxes = drop
 				and protos.conns_by_box(mproto, drop.facing, "input")
 			local ok2 = boxes ~= nil and #boxes >= #fluid_names
-			-- filter-driven pairing (conns_by_box carries each box's
-			-- prototype `accepts` filter set): the recipe's fluid
-			-- ingredients feed the boxes whose FILTER accepts them
-			-- (defect 3: crude-oil enters the refinery's FIRST box;
-			-- the LAST-n box-order guess fed the SECOND and left every
-			-- refinery unconnected). Behind the manifold flag: when
-			-- filters say nothing (nil) the order-based fallback below
-			-- (LAST-n for manifold candidates, first-match otherwise,
-			-- byte-equal to the G-HASH corpus) still decides.
+			-- Match fluids to the boxes that accept them. When filters do not identify
+			-- a box, fall back to the order used by the selected layout.
 			local fpair
 			if ok2 and fm then
 				local acc = {}
@@ -551,19 +495,10 @@ local function step_geometry(step, ctx, si)
 	local header = #fluid_names == 1 and not fluid_out
 	local flank = #fluid_names >= 2 and not spur and not fluid_out
 		and (ctx and ctx.pipe) or false
-	-- 0.2.2 round 6 (compact only): TWO-FLUID HEADER. Two fluid inputs had
-	-- no real-game anatomy: the east flank needs infinity pipes, so both
-	-- fluids were skipped in the real config (57 fallback case-configs,
-	-- 410k tiles; classic ships them broken too - sulfur, explosives,
-	-- rockets, cannon shells, lithium). Both input boxes on the SOUTH edge
-	-- at some facing, >= 2 columns apart: A (the west box) drops one
-	-- pipe-to-ground under the output belt into a plain header row
-	-- (r_out+2) that tunnels past each B drop; B drops one row deeper,
-	-- surfacing INSIDE that tunnel, into a header row (r_out+3) built of
-	-- pipe-to-ground pairs with one plain tap per machine. Underground
-	-- ends connect only through their open end, so the two rows never
-	-- touch. One gap column per machine (pitch mw+1). Supplies: A at
-	-- (bx-1, r_out+2), B at (bx-2, r_out+3) - diagonal, never adjacent.
+	-- When two input boxes face south and are at least two columns apart,
+	-- route them to separate rows below the output belt. One drop crosses
+	-- beneath the other header so the two networks cannot touch. Stagger the
+	-- supply ports and leave one gap column per machine.
 	local header2
 	-- Under-belt drops seal the inserter row. On cold surfaces the flank
 	-- anatomy keeps the fluid connections and inserters reachable by heat.
@@ -616,38 +551,12 @@ local function step_geometry(step, ctx, si)
 		end
 	end
 	if header2 then flank = false end
-	-- S10 (DESIGN 4.7): LANE-PACKED THIRD INGREDIENT (C3) - with the
-	-- lane2 knob on, a plain three-item-ingredient two-row step drops
-	-- the east-flank spur entirely: ingredients 2 AND 3 ride one lane
-	-- each of the far belt and the far (long-handed) inserter picks up
-	-- both, so the far slot is priced long_ips/(a2+a3) (modelled in
-	-- scripts/anatomy.lua; the engine's solve keeps the classic caps and
-	-- the probe below additionally demands the packed far inserter can
-	-- sustain both items at the planned crafts - classic pricing then
-	-- stays a valid upper bound, G-HASH untouched). The junction lives
-	-- entirely in the west margin (DESIGN 4.7's ASCII: A/B one-cell
-	-- router sinks at bx-4/bx-2 on the inserter row, the north-facing
-	-- Z column at bx-3 feeding the far belt's extended tail head-on);
-	-- it needs the full four-column margin, so layout.geometry raises a
-	-- candidate's planned west margin to 4 wherever a step packs (the
-	-- enumeration pins west from the margin seeds; a floor in this gate
-	-- would diverge probe from stamp - s10-esw finding 1); conservative
-	-- spur_pairable's list: item-only rows, no fluid/hardware
-	-- complications, neither ing3 spoils nor hazards AND ing2 never
-	-- hazards (the far-row tap filters closure(A) u closure(B) u
-	-- fellows, never A/B themselves - invariant 19 - so a hatching
-	-- A could never be drained), both belted ingredients produced
-	-- (an external has no router source for its margin sink), no
-	-- burner fuel (fuel rides the far slot after the real items: four
-	-- items over two lanes - the g2 fuel lesson), mh >= 2.
+	-- Compact can put two item ingredients on separate lanes of the far belt.
+	-- The long-handed inserter must cover their combined rate. Use a west-side
+	-- junction with four clear columns and keep the near belt's approach free.
+	-- Both ingredients must be produced in the plan and safe to share a belt.
 	local lane2 = false
-	-- 0.2.2 round 5: FOUR item ingredients - near (1) + the packed far
-	-- row (2, 3) + the east spur (4). Without it the fourth was simply
-	-- skipped in both modes (plan.skipped_ingredients: 34 sweep
-	-- case-configs, 385k tiles shipped classic AND broken - bulk
-	-- inserter, pumpjack, chemical plant, flying robot frame). The spur
-	-- item must not spoil or hazard (no spur drain row beside a packed
-	-- far row)
+	-- A fourth ingredient can use the side feed if it needs no spoilage drain.
 	local four = #ings == 4 and not protos.spoil_closure(ings[4].name)[1]
 		and not protos.spoils_to_trigger(ings[4].name)
 	if cand and cand.lane2 and two and (#ings == 3 or four)
@@ -683,7 +592,7 @@ local function step_geometry(step, ctx, si)
 			end
 		end
 	end
-	-- 0.2.2 round 8: four items in another ORDER, and four items beside a
+	-- four items in another ORDER, and four items beside a
 	-- one-fluid header. Largest-first puts the two heaviest belted items
 	-- after the near one on the far row, and one long-handed inserter
 	-- often cannot lift them (train stop 5.5/s, limit 4.8) or one is a raw
@@ -773,10 +682,7 @@ local function step_geometry(step, ctx, si)
 				return b.edge == "west" or b.edge == "fin"
 			end
 			if #boxes >= n then
-				-- pairing: prototype filters when present, else the
-				-- game's own box order (the LIVE entity declares
-				-- crude-oil at box 1 for basic-oil-processing - the
-				-- LAST-n guess fed box 2 and left box 1 dry)
+				-- Prefer the prototype's input box filters, then use box order.
 				local acc = {}
 				for bi = 1, #boxes do acc[bi] = boxes[bi].accepts end
 				local fpair = protos.pair_fluid_boxes(fluid_names, acc)
@@ -1018,14 +924,8 @@ local function step_geometry(step, ctx, si)
 		if not header_manifold then
 			fin = protos.fluid_inputs(prototypes.entity[step.machine], "south")
 			if fm and fluid_names[1] and mw == mh then
-				-- defect 3: the classic facing lands the FIRST input
-				-- box south, but the recipe drinks its fluid through
-				-- the box whose PROTOTYPE FILTER accepts it (crude-oil
-				-- fills the refinery's FIRST box, and the first-match
-				-- facing left it dry: unconnected=6). Rotate to a
-				-- facing where every filter-paired ingredient box sits
-				-- south so the under-belt UG dives into the right box;
-				-- square footprints only (rotation swaps w/h otherwise)
+				-- Rotate a square machine so every matched fluid input box faces south.
+				-- The pipes under the belt can then reach each box.
 				local mproto = prototypes.entity[step.machine]
 				for _, rot in ipairs({ defines.direction.north,
 					defines.direction.east, defines.direction.south,
@@ -1187,18 +1087,11 @@ local function plan_margin(steps, ctx)
 end
 layout.plan_margin = plan_margin
 
--- Inner width needed by the widest step, plus routing margins. The floor of
--- 12 keeps single-machine chains from starving the router of corridor space.
--- MIXED INPUT LOOP (real platforms): the chunk supply is one sushi belt
--- from the collectors, not a dedicated belt per chunk type. When the plan
--- is for a global-power surface (= a real platform) and at least TWO
--- belt-fed external items exist, they arrive on ONE closed loop at the
--- top of the plan: filtered inserters lift each type onto its own stub
--- belt — a flow source the router serves consumers from like any produced
--- item — while the loop keeps circulating (no dead end to bury; a mix
--- ratio the factory can't eat just backs the player's supply up, exactly
--- like a hand-built sushi platform). Sandbox loaders merge in via splitter.
--- Returns the set of item names, or nil when the loop doesn't apply.
+-- Leave enough routing space for narrow plans. On powered platforms with
+-- at least two belted external items, use one mixed input loop. Filtered
+-- inserters feed each item's own belt. Unused items keep moving until the
+-- loop fills. Sandbox loaders join the loop through splitters.
+-- Return the item names on the loop, or nil when no loop is needed.
 function layout.mixed_inputs(steps, ctx)
 	if not (ctx and ctx.global_power) then return nil end
 	local set, count = {}, 0
@@ -1290,7 +1183,7 @@ function layout.geometry_of(steps, ctx)
 end
 
 function layout.suggest_width(steps, ctx)
-	-- compact candidates: the one geometry (DESIGN.md 3.3)
+	-- compact candidates: the one geometry
 	if ctx and ctx.cand then return layout.geometry_of(steps, ctx).W end
 	local mixed, ctx2 = strip_mixed(steps, ctx)
 	ctx = ctx2
@@ -1310,43 +1203,19 @@ end
 
 -- Height the plan will use at this width (mirrors stamp()'s row math), plus
 -- a little routing slack at the bottom.
--- Row sizes for a step, BIN-ALIGNED. When this step's output splits into
--- parallel trunks, the router covers each trunk's demand bin with whole
--- rows — a row can never straddle two trunks. Uniform rows overfill early
--- bins and starve the last one (rows of 14.96 vs bins {52.8,52.8,14.4}:
--- four rows = 59.9 into each 52.8 bin leaves 7.5 for a 14.4 bin). So rows
--- break at bin boundaries. `rate_list` = downstream sink rates for this
--- step's output, in registration order (consumers stamp first).
--- free_row (compact only: the real row length when per_row is unbounded,
--- A4): a PURE TARGET's equal router bins only spread its exits, nothing
--- consumes them, so its rows need not break at them as long as the
--- router's whole-row assignment (rows until a bin's share is reached) can
--- overshoot a bin by one row and stay within the cap. Breaking there cut
--- odd remainder rows (a 9-machine bin at 2 per row: 2,2,2,2,1), whose
--- consumers' odd demands then miss the PRODUCER's machine granularity
--- upstream (green-45's cable trunks: verify V14)
--- cpm_cap (0.2.2): one machine's full-speed crafts/s when the step is
--- unlimited-fed: bins are cut at CAPACITY, so the router's capacity-aware
--- assignment gives every bin enough machines (purple 1/s: 31+47 furnaces
--- left trunk 2 short at full speed; 30+48 covers both)
--- lane (0.2.2 round 4, compact only): one belt lane's budget (half the
--- belt x u). A row drops its whole output on ONE lane of its belt and a
--- side-load keeps it on one trunk lane, so a trunk bin is two LANE GROUPS
--- of whole machines, each within `lane` (sweep r022m: 129 of 179
--- fallbacks died on route.unmerged - iron rows of 4.95/s into 25/s bins
--- packed 3 rows on one 14.25/s lane; three 8.89/s cable machines on one
--- trunk can never split two lanes). Rows break at the lane boundary as
--- well as at bin boundaries; the 3rd return is each row's lane group
--- (1, 2 within its bin; 3+ = the bin does not fit two lanes)
--- f_out (with lane, compact): one machine's FULL-SPEED net output (items/s).
--- When the step's output feeds consumers that bin it (rate_list), each bin
--- is sized ON ITS OWN: ceil(bin / f_out) machines, more until they split
--- into two lane groups, and every row of the bin runs at the bin's real
--- share (bin / machines). The uniform per-machine rate cannot match
--- uneven bins with whole machines (speed-module-1: 4 cable machines at
--- 9.17/s for bins 13.33 + 23.33 left trunk 2 at 18.33 - V14). The 4th
--- return is each row's crafts/s PER MACHINE (nil on the uniform path);
--- the plan may hold more machines than step.count, never fewer.
+-- Size whole rows to supply each trunk's share of consumer demand. Break at
+-- trunk boundaries because excess from an early trunk cannot feed a later one.
+-- `rate_list` holds downstream input rates in consumer order.
+--
+-- For a final product, `free_row` can keep rows intact when one extra row's
+-- output still fits the trunk. `cpm_cap` uses full-speed crafts per second
+-- when the step has unlimited supply. `lane` caps the output of each lane.
+-- When `f_out` is given, size each trunk with full-speed net output per
+-- machine. Add machines if necessary to split the load across both lanes.
+--
+-- The third return gives each row's lane group. Values above 2 mean the load
+-- does not fit two lanes. The fourth gives each row's craft rate per machine
+-- when the rates differ between trunks.
 local function row_plan(step, geo, per_row, cap, rate_list, free_row, cpm_cap,
 	lane, f_out)
 	local recipe = step_recipe(step)
@@ -1503,7 +1372,7 @@ end
 -- sinks that shape the producer's bins. Stamp (which walks the list
 -- backward, producers first) and measure both use these plans, so
 -- geometry and heights agree exactly with the router's later binning.
--- balanced (compact A4, DESIGN.md 4.1): the same SEGMENTS (row_plan with an
+-- balanced (compact A4): the same SEGMENTS (row_plan with an
 -- unbounded row: rows still break exactly at the bin boundaries, which do
 -- not depend on the row length; pure targets do not break at their equal
 -- exit bins, see row_plan's free_row), each split into ceil(s / per_row)
@@ -1554,7 +1423,7 @@ end
 
 -- net items per craft a step's rows put on their trunk (row_plan's)
 local net_out_items
--- 0.2.2: one machine's full-speed NET output rate when every item input of
+-- one machine's full-speed NET output rate when every item input of
 -- the step is an unlimited supply (chest/loader-fed externals), else nil.
 -- Compact only (ctx.cand); never for spoil/seeder/catalyst rows.
 function layout.unlimited_cap_rate(step, recipe, geo, ctx)
@@ -1576,24 +1445,10 @@ function net_out_items(step, recipe)
 	return out_items
 end
 
--- S6b (DESIGN 4.4): MIRRORED ROW PAIRS - two rows of one step share the
--- step's single output belt (upper row classic anatomy, lower row mirrored
--- below the shared belt, its drop inserters facing south). Conservative
--- eligibility (DESIGN 4.4's list): plain single-ingredient item-output
--- rows only - no far row, spur, header, flank, any fluid ingredient or
--- junk fluid, fluid out, catalyst, seeder, chest pair, spoil rows, and
--- not a rigid step (a chest loop or a target stack pins its rows to
--- hardware the mirrored half would duplicate).
--- S8a (DESIGN 4.6): SPUR PAIRS - with the flag on (spur_ok), a step whose
--- third ingredient rides the east-flank spur joins the mirrored pairing
--- when the spur is plain belt-fed anatomy: exactly three item ingredients
--- (two belts + spur; burner fuel riding the spur stays unpaired - the g2
--- fuel-starvation lesson), the spur item neither spoils nor hazards (no
--- drain row, no taps: the same protos predicates the spur stamp checks),
--- no fluid/hardware complications, mh >= 2. The lower pass stamps its
--- spur belt/sink FACING NORTH, fed from the channel below (the mirrored
--- comb at the same x); channels() raises both boundary sides to 2 rows
--- for it (DESIGN 4.6 C=2).
+-- Two mirrored rows can share one output belt. Ordinary pairs use a single
+-- item input and have room for the lower feed row. For an eligible third
+-- ingredient on a side belt, feed the lower row from the channel below.
+-- Keep two clear channel rows on each side so both side feeds can reach it.
 local function spur_pairable(geo, step)
 	if not geo.spur then return false end
 	if geo.header or geo.flank or geo.fluid_out or geo.fluid_junk then
@@ -1632,21 +1487,9 @@ local function pairable(geo, step, spur_ok)
 end
 layout.pairable = pairable
 
--- S7b (DESIGN 4.5): WEST-FLOWING OUTPUTS - the block's output belt runs
--- west behind the machines (head at bx-2, run-out bx-1/bx-2), so its
--- consumers are fed from the west margin. Conservative eligibility
--- (DESIGN 4.5's list): an item-output step only - not fluid_out, no
--- catalyst, not a seeder, not a spoil step, not rigid (a chest loop or
--- target stack pins its rows to hardware). Catalyst/seeder/spoil/fluid
--- steps keep classic east geometry byte-for-byte (invariant 16: the
--- re-pickup one cell downstream and the priming tail at the west end).
--- Not spur-fed and not burner-fuelled either: those consumers sit on the
--- machine's EAST flank spur sink (layout's spur slot / burner fuel rides
--- it), so a west head turns their feed into a cross-map crawl that live
--- delivery cannot sustain - g2-spur-drain's bioflux burner starved on
--- fuel (no_fuel 620/789 ticks, crafts 0.575/0.466 vs classic 0.84) while
--- every static group passed; the west-off ladder never sees it (winner
--- selection is static-only). Spur/burner steps stay east.
+-- Compact can turn an output belt to face west. Keep east-facing outputs
+-- for fluid products, catalysts, spoil buffers, starters, and rows with
+-- side feeds or burner fuel. These rely on the standard connection positions.
 local function flow_reason(geo, step, internal_demanded, tracked)
 	if geo.out_items <= 0 then return "no_item_output" end
 	if geo.fluid_out then return "fluid_out" end
@@ -1654,7 +1497,7 @@ local function flow_reason(geo, step, internal_demanded, tracked)
 	if geo.seeder then return "seeder" end
 	if step.kind == "spoil" then return "spoil" end
 	if geo.spur then return "spur" end
-	-- 0.2.2: a lane2-packed block stays east too. Its junction (A/Z/B
+	-- a lane2-packed block stays east too. Its junction (A/Z/B
 	-- and the near feeder n) fills the west margin bx-4..bx-1 on the
 	-- feed rows, so the feeds for B and n climb from the channel BELOW
 	-- through the margin beside the machines; a west output belt's
@@ -1689,13 +1532,9 @@ end
 layout.flowable = flowable
 layout.flow_reason = flow_reason
 
--- S7b (DESIGN 4.5): which transport line an inserter drop fills, given
--- the belt's flow direction and which side of it the inserter stands on.
--- Q9 probe (harness scripts/probe.lua, s7a-probe13, both configs): an
--- inserter drops onto the line FAR from it - east belts: north drop ->
--- line 2, south drop -> line 1 (reproduces a81b38f); west belts mirror:
--- north drop -> line 1, south drop -> line 2. Labels are physical:
--- L = line 1, R = line 2 (verify.lua V5 default {L=0, R=rate}).
+-- An inserter drops on the far lane. For east-flowing belts a drop from the
+-- north fills line 2. A west-flowing belt reverses that mapping. `L` and `R`
+-- refer to transport lines 1 and 2.
 local function drop_lane(belt_dir, inserter_side)
 	-- only horizontal belts with a north/south inserter are measured (Q9);
 	-- anything else must not silently fall through to the east answer
@@ -1710,47 +1549,15 @@ local function drop_lane(belt_dir, inserter_side)
 end
 layout.drop_lane = drop_lane
 
--- S11 (DESIGN 4.7, C5): DIRECT INSERTION GROUPS. fuse_di (solver.lua)
--- marks the eligible pairs on the STEP RECORDS (st.di = "P"/"C",
--- di_into/di_from/di_item, result.di_groups); the CANDIDATE decides
--- whether a marked pair actually fuses (cand.di knob, probe-gated in
--- compact.seeds_begin exactly like lane2's cross2 - a plan whose probe
--- finds no fusible pair enumerates the pre-S11 candidate set
--- byte-for-byte). A fused pair stamps as ONE block (fuse_di emitted P
--- immediately after C, so the pair is adjacent in stamp order): the
--- group pattern `P d C d P` is the group's machine row, producer and
--- consumer machines alternating (equal mh is eligibility), the d
--- columns between them carrying k = mh machine-adjacent inserters per
--- side - each faces its P (pickup = P's output buffer, invariant 1:
--- direction = pickup side) and drops behind itself into the
--- neighbouring C's input buffer - so P has no output belt and C's
--- absorbed ingredient has no belt, sink or trunk at all: the
--- cable/belt blocks between the two steps are deleted (DESIGN 11).
--- The band stacks P's input rows, ONE shared inserter row, the shared
--- machine rows, then C's input rows and C's output rows; P's output
--- inserter row and output belt disappear.
+-- Direct insertion places a marked producer and consumer in one block at
+-- the consumer's position. Find the producer by recipe. Their machines need
+-- the same height and count. Put filtered inserters between them so the
+-- item leaves the producer directly and no belt for it is needed.
 --
--- Eligibility beyond fuse_di's flow-edge test (all re-checked here,
--- the stamp-side authority like step_geometry's lane2 gate):
---   * cand.di on, neither member demote[si].di
---   * counts equal (the alternating band is 1:1), same machine
---     footprint height, both steps plain (fuse_di excluded fuel/
---     catalyst/seeder/spoil/cluster/fluid; this gate adds: neither
---     member packs a lane2 far row, neither chest_pairs, neither
---     needs a spur drain row, headers/flanks stay impossible since
---     fuse_di dropped every fluid)
---   * per-C-machine absorbed demand cpm_C * a_abs <= 2*k inserters x
---     DERATE.di x the configured inserter's modelled rate (k = mh per
---     side; the DERATE is the calibration probe's measured/modelled
---     factor - scripts/calib.lua on the harness, recorded in
---     bench/HARNESS.md; 1.0 until measured, conservative direction:
---     DERATE <= 1 shrinks what DI may absorb)
---   * the joint row pitch mwp + 1 + mwc + 1 fits at least one unit
---     inside the candidate's inner width
--- The group never touches cluster members (fuse_di excluded
--- loop_seeded/stack_target/seeder); only marked steps move, only when
--- params.di was set, so every un-marked solve keeps its step order
--- byte-for-byte (the S10 additivity bar).
+-- Re-check the candidate's geometry before placing. Reject incompatible
+-- feeds and layouts where the width or the calibrated inserter throughput
+-- cannot support the group. Where a group is ruled out, plan the two rows
+-- separately.
 -- Measured belt-pickup throughput: 22.5705 items/s vs 28.8 modelled.
 local BULK_DERATE = 0.7836990595611286
 
@@ -1761,18 +1568,7 @@ local function bulk_covers(need, bulk_ips)
 	if not bulk_ips or bulk_ips <= 0 then return false end
 	return need <= bulk_ips * BULK_DERATE + 1e-9
 end
--- The marked pair for a step pair (si_c, si_p) under the candidate;
--- nil when the candidate does not fuse it. Reads ONLY cand.di + the
--- solve's marks: with cand.di off this returns nil for every pair and
--- the whole engine behaves as pre-S11. The producer's index comes
--- from the marks (di_scan resolves it via di_from - fuse_di does NOT
--- reorder the demand list, the S10 additivity bar): the fused pair
--- stamps as ONE block at C's position, wherever P sat in the order
--- (the group pattern is HORIZONTAL - the band owns both members'
--- machines, feeds and the d columns, so the demand-list order never
--- entered the band's geometry).
--- The producer index for a marked consumer, or nil (marks only; no
--- reorder dependency).
+-- Find the producer index for a marked consumer by recipe name.
 function layout.di_ppos(steps, si_c)
 	local C = steps[si_c]
 	if not (C and C.di == "C" and C.di_from) then return nil end
@@ -1784,27 +1580,10 @@ function layout.di_ppos(steps, si_c)
 	end
 	return nil
 end
--- The group pattern `P d C d P` is HORIZONTAL: within the block's mh
--- machine rows the units repeat
---   [P machines mwp cols][d col][C machines mwc cols][d col]
--- at pitch mwp+1+mwc+1. Each d column carries k = mh machine-adjacent
--- inserters stacked one per machine row, each FACING ITS P (invariant
--- 1: direction = pickup side - P's output buffer through the shared
--- machine border), dropping behind itself into the neighbouring C's
--- input buffer, filtered to the absorbed item; a C has 2k of them
--- (both flanks). The band is the classic anatomy with both steps
--- interleaved horizontally - one far-belt row (P's far over P's cols,
--- C's far over C's), one near-belt row (each member's near over its
--- own cols, head-on tail at its own bx), the inserter row, the
--- machine rows, then C's output inserter row and C's output belt.
--- P has NO output inserter row and NO output belt (its product leaves
--- through the d columns; P may then legitimately show full_output -
--- DESIGN 8 S11 gate); C's absorbed ingredient rides no belt, sink or
--- trunk at all: the cable/belt blocks between the two steps are
--- deleted (DESIGN 11). Pricing stays classic (S10 fix12): the
--- solver's per-slot caps remain a valid upper bound for this anatomy
--- (conservative both ways), and the probe-calibrated capacity check
--- below only ever makes eligibility stricter.
+-- Place producer and consumer machines side by side, with one filtered
+-- inserter per machine row between them. The producer's input remains
+-- on its near belt. The consumer keeps its unshared inputs and output belt.
+-- Check the direct transfer rate against the calibrated inserter speed.
 local function di_pair(steps, geos, cand, ctx, si_c, si_p, why)
 	if not cand or not cand.di then return nil end
 	local P, C = steps[si_p], steps[si_c]
@@ -1823,12 +1602,9 @@ local function di_pair(steps, geos, cand, ctx, si_c, si_p, why)
 		if why then why.why = "no-geo" end
 		return nil
 	end
-	-- 0.2.2: C's 3-ingredient anatomy (east spur, or the lane2-packed far
-	-- belt) exists only for its THIRD belted ingredient. When the absorbed
-	-- item is one of the three, the band lays C out from the remaining two
-	-- (cings) and neither the spur nor the packing is stamped - so those
-	-- two specials do not block C (S11 tally: special:spur 280 of 532
-	-- rejections). P keeps the strict check.
+	-- A consumer that receives one of three items directly no longer needs
+	-- its side feed or shared far belt. The producer still follows the
+	-- ordinary eligibility rules.
 	local c_reduced = false
 	if gc.ings and #gc.ings == 3 and (gc.spur or gc.lane2) and not gc.spur_drain then
 		for _, ing in ipairs(gc.ings) do
@@ -1916,22 +1692,14 @@ local function di_pair(steps, geos, cand, ctx, si_c, si_p, why)
 		if why then why.why = "ings" end
 		return nil
 	end
-	-- machine-adjacent inserter capacity (DESIGN 6's DI group formula,
-	-- side = k*ips_di*DERATE.di per pair): the row pattern is P d C d
-	-- P d C d ... - the last C's EAST d column has no facing P at the
-	-- row end, so every C is GUARANTEED only its west d column's
-	-- k = mh inserters. At DERATE x the configured inserter's modelled
-	-- rate those must cover one C machine's absorbed demand (the
-	-- probe-calibrated factor only ever makes this stricter; the
-	-- harness C-working-fraction gate is the live backstop)
+	-- Check throughput using only the inserters on the consumer's west side.
+	-- The last consumer in a row has no producer on its east side. Apply the
+	-- measured rate adjustment to each inserter.
 	local k = gp.mh
 	local ips = ctx and ctx.ins_ips
 	local through = ips
 	local cpm_c = C.crafts_per_sec / math.max(1, C.count)
-	-- S11 fix round (MAJOR-3): an UNKNOWN inserter rate REJECTS the
-	-- group - the gate certifies "rate <= one inserter" (ARCH.md 610)
-	-- or says nothing at all; silently accepting on a nil price was
-	-- the silent-accept hole (ctx.ins_ips nil meant EVERY pair passed)
+	-- Reject a group when the configured inserter's rate is unknown.
 	if not through then
 		if why then why.why = "inserter rate unknown" end
 		return nil
@@ -1939,18 +1707,8 @@ local function di_pair(steps, geos, cand, ctx, si_c, si_p, why)
 	local need_c = cpm_c * a_abs
 	local bulk_d = false
 	if need_c > k * through + 1e-9 then
-		-- S12 (DESIGN 4.7 hardware): the configured class is too slow
-		-- for the absorbed demand - with the bulk knob on, the d
-		-- stacks may carry the bulk class instead, and THAT rate
-		-- (x DERATE.bulk, the probe-calibrated factor) must cover the
-		-- same k-inserters guarantee. Unknown bulk rate => the group
-		-- stays rejected exactly as pre-S12 (never assume).
-		-- S12 fix round: the per-step bulk rung strips the d-stack
-		-- bulk (the stamp site consults demote[cur_si].bulk, and
-		-- the band stamps under the CONSUMER's si - the same index
-		-- di_pair owns here). A demoted band therefore may NOT be
-		-- rescued by the bulk rate: the configured class must cover
-		-- it or the group stays rejected, exactly as pre-S12.
+		-- Where the configured inserters are too slow, check the calibrated bulk
+		-- rate if this candidate allows bulk on the consumer's step.
 		if not (cand.bulk and not (cand.demote
 				and cand.demote[si_c]
 				and cand.demote[si_c].bulk)
@@ -1985,11 +1743,8 @@ local function di_pair(steps, geos, cand, ctx, si_c, si_p, why)
 end
 layout.di_pair = di_pair
 
--- every fusable pair under the candidate, keyed by the CONSUMER's si
--- (the producer's index comes from the marks, di_ppos - demand-list
--- adjacency is NOT required, the S10 additivity bar). The single
--- source of truth for measure (all_row_plans, geometry) AND stamp:
--- identical inputs give the identical map, invariant 3.
+-- Return eligible direct-insertion groups by consumer index. Measurement
+-- and placement use the same groups.
 function layout.di_scan(steps, geos, cand, ctx, usable)
 	if not cand or not cand.di then return nil end
 	local di_of
@@ -2028,23 +1783,11 @@ function layout.di_scan(steps, geos, cand, ctx, usable)
 end
 
 
--- S6b (DESIGN 4.4): greedy consecutive pairing inside one router bin
--- (rows of DIFFERENT segments never share a belt: each segment covers
--- its own bin and the router assigns whole rows per bin). Deterministic:
--- left to right. A pair (i,i+1) needs the two rows of one segment,
--- upper >= lower (the upper belt must span every lower drop), and ONE
--- of DESIGN 4.4's two rules:
---   rule 1 (pair-trunk): the segment is EXACTLY these two rows and each
---     row's own output is at most half a lane at u - the pair is then
---     the bin's only source, so no merge ever funnels it (live gate:
---     funneling singles onto a pair trunk jammed one physical line:
---     copper-cable #1:L load 20 vs cap 22.5, output_full 0.057);
---   rule 2 (light segment): the segment's TOTAL output fits half a lane
---     at u, so all its lanes fit one lane and every side-load merge
---     passes the router budget (DESIGN 4.4 rule 2).
--- The cap test uses net items; pairable excludes catalyst, so net ==
--- gross there (inserters drop gross - sizing on net would silently
--- overload if that exclusion ever loosens).
+-- Pair consecutive rows within one trunk's allocation. The upper row must
+-- reach every drop from the lower row. If the pair is the trunk's only
+-- source, let each row use its own lane. Otherwise the whole allocation
+-- must fit one lane so a side-load can merge it. Catalysts are excluded,
+-- so net and gross output rates are equal.
 local function pair_rows(rows, segids, cpm, out_items_net, cap)
 	if not cap or out_items_net <= 0 then return nil end
 	local half = cap * 1.02 / 2 -- (belt/2)*u
@@ -2107,27 +1850,9 @@ local function all_row_plans(steps, width, ctx, margin, balanced)
 	local rpm_of -- si -> { row crafts/s per machine } (per-bin sizing)
 	local extras -- si -> machines added so every bin fits two lanes
 	local short = (ctx and ctx.cand) and {} or nil
-	-- S6b: per-step mirrored-pair plans ({[row_i] = {a,b}} on the paired
-	-- first rows); only when the candidate enables pairs. Pair geometry
-	-- rides the ALIGNED candidate only (costs tidy2 + aligned heads +
-	-- aligned branches): the only configuration whose pair belts route
-	-- tap-free on both configs (live gates: green-45 real s6g, sandbox
-	-- s6k/s6n all-group passes); free branches place mid-belt splitter
-	-- taps on the shared belt that drain one transport line and jam the
-	-- other (sandbox free/free: copper-cable full_output 93/1674, crafts
-	-- x0.943 - the live gate is the backstop, the repair ladder's
-	-- pairs-off rung is the fallback). sw-barrel-10 keeps its no-pair
-	-- compact winner (A 4284 vs 10573 classic): its pairs ride free/free
-	-- candidates and lose the 29-tile bonus, honest scope cut
-	-- S8a (review, engine.sandbox): with spur_pair on, a SPUR step's pair
-	-- geometry is enumerated under ANY costs/heads/branch, not only the
-	-- aligned configuration: P2 seeds (tidy/free/free) then carry the
-	-- spur pair and the repair ladder can widen the comb corridor for it
-	-- - P3's injected tidy2 variants carry no ladder, and the sandbox
-	-- engine's spur pair (A 765) died on route.unmerged + extra_exits as
-	-- a P3-only candidate with no repairs. Non-spur steps keep the S6b
-	-- aligned-only gate byte-for-byte (the free-branches mid-belt-tap
-	-- lesson above); with the flag off this whole block is the old gate.
+	-- The standard mirrored pair needs aligned branches to drain both output
+	-- lanes. Try mirrored side feeds with other routing options too, so
+	-- the search can widen their corridors.
 	local aligned = ctx and ctx.cand and ctx.cand.costs == "tidy2"
 		and ctx.cand.heads == "aligned" and ctx.cand.branch == "aligned"
 	local pair_plans = (ctx and ctx.cand and ctx.cand.pairs
@@ -2249,7 +1974,7 @@ local function all_row_plans(steps, width, ctx, margin, balanced)
 			return false
 		end
 		local rows, segids, lrows, rrows = plan_rows(step)
-		-- 0.2.2 round 4: the router's view of these uniform rows - the
+		-- the router's view of these uniform rows - the
 		-- consumer bins (greedy at the cap), whole rows assigned in order
 		-- until a bin's demand is met, then each bin's rows packed into
 		-- two lanes (first-fit decreasing, optimistic: the router's
@@ -2413,15 +2138,8 @@ local function all_row_plans(steps, width, ctx, margin, balanced)
 end
 layout.all_row_plans = all_row_plans
 
--- Will stamp place any spoilage drain taps (and thus the exit belt)?
--- Mirrors input_row's tap condition so measured heights stay exact: a
--- belted near/far ingredient whose item spoils, on a non-spoil step, with
--- an actual belt (externals fall back to chests only without a loader).
--- Spoilage-CLASS drains only (spoilable belted items, seeder junk):
--- these come in numbers, and their feeder hops crossing the margin need
--- the +4 corridor bump in plan_margin. Fellow stubs (see needs_drain)
--- are few and low-rate — bumping margins for them reshaped every
--- crushing-chain layout and broke pinned-green piper geometry.
+-- Reserve extra margin for drains on spoilable inputs and starter
+-- by-products. The smaller by-product outlets use the ordinary margin.
 function layout.needs_drain_spoily(steps, ctx)
 	for _, step in ipairs(steps) do
 		-- seeder byproduct junk always drains to the exit belt
@@ -2528,7 +2246,7 @@ local function stamp_extent(steps, width, ctx, margin, mixed)
 end
 
 function layout.measure(steps, width, ctx)
-	-- compact candidates: the one geometry (DESIGN.md 3.3)
+	-- compact candidates: the one geometry
 	if ctx and ctx.cand then return layout.geometry_of(steps, ctx).H end
 	local mixed, ctx2 = strip_mixed(steps, ctx)
 	ctx = ctx2
@@ -2544,19 +2262,11 @@ function layout.measure(steps, width, ctx)
 			h = h + block_h + channel + spur_channel(geo, ctx and ctx.externals, n, #plans[si])
 		end
 	end
-	-- spoily drains only: fellow-stub exits fit inside the generic +2
-	-- padding below (every pre-fellows green case proves it), and
-	-- growing the measured area for them reshuffles routing on plans
-	-- whose geometry is pinned by passing cases (thruster-fuel-big's
-	-- piper corner)
+	-- Ordinary by-product outlets fit in the standard extra rows below the layout.
 	local spoily = layout.needs_drain_spoily(steps, ctx)
 	if spoily then h = h + 2 end
-	-- G2 (DESIGN.md decision 13.4, classic): when the blocks as actually
-	-- stamped would run past this height, size the area from the exact
-	-- block heights instead, with the same padding. Only plans whose stamp
-	-- overflowed change; every plan that fit keeps its height (and its
-	-- blueprint) byte for byte — the rows extra_rows over- or under-counts
-	-- there are absorbed by the padding and change nothing but routing room
+	-- If the measured Classic height is too short, use exact block heights
+	-- and keep the same routing padding.
 	local extent, body = stamp_extent(steps, width, ctx, margin, mixed)
 	if extent > h + 2 then
 		return body + (spoily and 2 or 0) + 2
@@ -2564,7 +2274,7 @@ function layout.measure(steps, width, ctx)
 	return h + 2
 end
 
--- COMPACT GEOMETRY (DESIGN.md 3.3): the single, pure source of truth for a
+-- COMPACT GEOMETRY: the single, pure source of truth for a
 -- compact candidate (ctx.cand). suggest_width, measure and stamp all read
 -- it, so measure mirrors stamp by construction (invariant 3), and stamp
 -- asserts it block by block (plan.geometry_mismatch). Classic (cand ==
@@ -2583,7 +2293,7 @@ end
 --         rows = { [si] = { n, ... } },                  -- per step
 --         tracks = {}, margin, g1, g2, pred_area }
 --
--- Channel rows (cand.chan.profile; B1, DESIGN.md 4.2, stage S4): "classic"
+-- Channel rows (cand.chan.profile; B1, stage S4): "classic"
 -- (or none) puts K.CHANNEL above every block and classic's padding below
 -- the last; "auto", "one" and "two" size every boundary from the blocks on
 -- either side (layout.channels), and the area ends at the last boundary.
@@ -2888,18 +2598,10 @@ function layout.geometry(steps, ctx)
 		y = y + h + c_below
 		c_prev = c_below
 	end
-	-- S7c (DESIGN 4.5 Tracks): one west-margin column per concurrent
-	-- tracked flow. Each tracked item gets the interval from its first
-	-- producer head row to its last consumer tail row (head -> west ->
-	-- own track -> east -> tail); columns are assigned by left-edge
-	-- first fit from bx-3 westward, a column reusable 2 rows after a
-	-- flow's interval ends. Intervals are packed shortest-first so the
-	-- longest spans land westmost (the main-bus order with fewest
-	-- crossings). The router charges its off-track vertical steps
-	-- outside a flow's own column (DESIGN 3.6 track), so the column
-	-- here is the flow's free lane; a mispacked overlap costs the
-	-- router +2 per step or fails the candidate to the ladder, never
-	-- silently corrupts a build.
+	-- Assign west-flowing items to columns in the west margin. Each item
+	-- uses a span from its first producer to its last consumer. Reuse a
+	-- column when the spans leave two clear rows between them. The router
+	-- prefers a flow's own column.
 	local tracks, n_tracks, track_spans = nil, 0, nil
 	if tracked then
 		local ivals = {}
@@ -2985,9 +2687,7 @@ function layout.geometry(steps, ctx)
 			end
 		end
 		if ivals[1] then
-			-- left-edge first fit (DESIGN 4.5): earliest-start order is
-			-- optimal for interval graphs; shortest-first could spend a
-			-- column the spec packing saves
+			-- Process the earliest starting span first.
 			table.sort(ivals, function(a, b)
 				if a.lo ~= b.lo then return a.lo < b.lo end
 				if a.hi ~= b.hi then return a.hi < b.hi end
@@ -3076,14 +2776,14 @@ function layout.geometry(steps, ctx)
 		-- stamp matches kind == "di" blocks against it; nil unless a
 		-- candidate carried cand.di with a fusable pair)
 		di = di_of,
-		-- 0.2.2 round 4: machines a step gained so its bins fit two
+		-- machines a step gained so its bins fit two
 		-- lanes, and every row's lane group (all_row_plans)
 		extra = extras, lanes = lanes_of,
 		-- per-bin sizing: each row's crafts/s per machine
 		rpm = rpm_of }
 end
 
--- B1 LEAN CHANNELS (DESIGN.md 4.2, stage S4): the rows each boundary needs,
+-- B1 LEAN CHANNELS (stage S4): the rows each boundary needs,
 -- from the blocks on either side. `list` = the blocks in stamp order
 -- ({ si, k, n, h }); returns chans (chans[i] = rows above block i; for
 -- i = 1 the top channel, or after_mixed below a sushi loop) and the rows
@@ -3114,7 +2814,7 @@ end
 -- on top where the table gives 1. chan.over (the repair ladder's):
 -- { ["si.k"] = rows above that block, bottom = rows below the last } --
 -- an override only ever raises a boundary.
-local function b1_facts(steps, si, geo, ctx, primed, targets, nrows,
+local function channel_requirements(steps, si, geo, ctx, primed, targets, nrows,
 	ext, mixed)
 	local step = steps[si]
 	local function routed(i)
@@ -3219,7 +2919,7 @@ function layout.channels(steps, geos, rows, list, ctx, mixed, chan, will_drain, 
 	local facts = {}
 	local function F(si)
 		if not facts[si] then
-			facts[si] = b1_facts(steps, si, geos[si], ctx, primed, targets,
+			facts[si] = channel_requirements(steps, si, geos[si], ctx, primed, targets,
 				#(rows[si] or {}), ext, mixed)
 		end
 		return facts[si]
@@ -3336,7 +3036,7 @@ function layout.channels(steps, geos, rows, list, ctx, mixed, chan, will_drain, 
 		if list[n].pair and F(list[n].si).spur and bottom < 2 then
 			bottom = 2
 		end
-		-- 0.2.2: a lane2-packed block's B sink and near feeder climb
+		-- a lane2-packed block's B sink and near feeder climb
 		-- from the channel BELOW it (the junction walls the margin's
 		-- feed rows off from above); the last block needs that row too
 		local gl = geos[list[n].si]
@@ -3368,7 +3068,7 @@ function layout.belt_consumers(geos, items)
 	return out
 end
 
--- Facts the compact engine builds its seeds from (DESIGN.md 3.4 P1, 4.1
+-- Facts the compact engine builds its seeds from (4.1
 -- A2/A3), pure geometry from the compact ctx (ctx.cand: a probe candidate
 -- carrying the stage's features, which set the pitches and row caps):
 --   widths    candidate inner widths, ascending: every step's pitch x
@@ -3494,7 +3194,7 @@ local function consumer_boxes(ents)
 	return out
 end
 
--- EXACT POLES (DESIGN.md 4.2 A10, stage S4; compact candidates with
+-- EXACT POLES (stage S4; compact candidates with
 -- cand.poles == "exact" on pole plans). Router and piper place no powered
 -- entity, so the grid is planned at stamp time, after the last block: the
 -- block poles stamp placed (feed, output and tap poles, exactly as
@@ -3695,7 +3395,7 @@ layout.exact_poles = exact_poles
 --   flows = { [item_key] = { sources = { {cells={{x,y,port}...}, head={x,y}} } } },
 --   sinks = { { item = key, cells = {{x,y}...}, serve_x, satisfied } ... },
 -- }
--- Compact candidates (DESIGN.md 3.1-3.3): params.cand (nil = classic, the
+-- Compact candidates: params.cand (nil = classic, the
 -- original statements), params.ctx = the ctx measure/suggest_width used,
 -- params.geometry = layout.geometry(steps, ctx) (recomputed when absent).
 -- They stamp from G: bx, row sizes, block positions and channel heights;
@@ -3745,11 +3445,6 @@ function layout.stamp(params)
 	-- S12: the bulk class's facts ride the compact ctx (pipeline
 	-- compact_ctx/static); nil = the class cannot be built here
 	local bulk_ctx = compact and params.ctx and params.ctx.bulk
-	-- (S12 review): bulk_for below MOVED to after plan/cur_si/slot() —
-	-- its closure reads all three, so declaring it up here bound them
-	-- as GLOBALS (plan nil indexed, cur_si nil demote). The gate
-	-- counters below bulk_for ride plan → summary.plan → the harness
-	-- record (rec.bulk): where a bulk candidate's qualification died.
 	local east = defines.direction.east
 	local west_dir = defines.direction.west
 	local chest = prototypes.entity["infinity-chest"] and "infinity-chest" or "steel-chest"
@@ -3768,7 +3463,7 @@ function layout.stamp(params)
 	else
 		margin, crowded = plan_margin(params.steps,
 			{ belt_ips = params.belt_set.items_per_sec })
-		-- G1 (DESIGN.md decision 13.4, classic): that margin ctx lacks the
+		-- G1 (Classic): that margin ctx lacks the
 		-- externals and the loader flag measure and suggest_width sized the
 		-- area with, so a chest-fed spoilable external adds a +4 drain bump
 		-- the area never got. When the rows stamped at that margin would
@@ -3848,7 +3543,7 @@ function layout.stamp(params)
 	-- columns pole rows must leave clear: spur deliveries descend the gap
 	-- columns and need room beside them for their branch splitters
 	local pole_avoid = {}
-	-- compact exact poles (cand.poles == "exact", DESIGN.md 4.2 A10): no
+	-- compact exact poles (cand.poles == "exact"): no
 	-- channel pole rows and no far-left column; exact_poles plans the grid
 	-- after the last block. exact_rects: cells inside the blocks that
 	-- routes and pipes need (seeder junk escapes, flank pipe columns), kept
@@ -4024,7 +3719,7 @@ function layout.stamp(params)
 			plan.pipe_sinks[#plan.pipe_sinks + 1] =
 				{ fluid = fname, x = x, y = y }
 		elseif compact and not params.pipe then
-			-- A1 no-EE (compact, DESIGN.md 4.1): no infinity pipe exists, so
+			-- A1 no-EE (compact): no infinity pipe exists, so
 			-- the cell is the player's own supply point; classic calls
 			-- place(nil) here and counts the expected failure
 			plan.manual_supply = plan.manual_supply + 1
@@ -4071,11 +3766,8 @@ function layout.stamp(params)
 		if compact then
 			plan.slots[#plan.slots + 1] = { kind = kind, name = name,
 				x = x, y = y, si = cur_si, blk = blk_i,
-				-- S9 (review F2): the A8 chest_pair marker on the far
-				-- record — anatomy.audit keys its configured-inserter
-				-- tolerance on it (plus ins_ips >= long_ips), so a wrong
-				-- plan cannot pass by stamping the configured inserter
-				-- on a non-chest_pair far row
+				-- Record chest pairs so the verifier can check the exception for using
+				-- the configured inserter in a far slot.
 				cp = cp or nil,
 				-- S12 (DESIGN 4.7 hardware): a bulk-class stamp carries
 				-- the demand it was CERTIFIED against (items/s this
@@ -4089,20 +3781,9 @@ function layout.stamp(params)
 			if bulk_info then plan.bulk_n = (plan.bulk_n or 0) + 1 end
 		end
 	end
-	-- S12 (corrected by the fix round): this is the decision point
-	-- for the CLASSIC row and the fused band's P/C feed slots; the
-	-- d stacks qualify at a SECOND site, di_pair's capacity re-gate
-	-- (its bulk_d mark), and the band's stamp site honours the same
-	-- demote rung. Both sites share ONE primitive (bulk_covers, the
-	-- rate x BULK_DERATE check) and the audit mirror (verify V13 +
-	-- anatomy.audit re-check every bulk record). `need` is this
-	-- inserter's demand (items/s it must move); `blocked` marks the
-	-- slots that keep the configured class by DESIGN (output/far/spur
-	-- pass blocked=true or simply never call this). Returns the bulk
-	-- class name + the record fields, or nil = keep configured.
-	-- Unknown bulk rate rejects (bulk_covers), classic candidates
-	-- (cand nil) never qualify, and the first qualifying stamp records
-	-- plan.bulk_info once - the class facts V13 audits against.
+	-- Qualify near-slot bulk inserters by calibrated throughput. Skip slots
+	-- that need the configured inserter or belong to a demoted step. The
+	-- same `bulk_covers` check qualifies direct-insertion slots in `di_pair`.
 	local function bulk_for(need, blocked)
 		if blocked or not (cand and cand.bulk and bulk_ctx) then
 			return nil
@@ -4152,9 +3833,8 @@ function layout.stamp(params)
 		for n in pairs(mixed) do names[#names + 1] = n end
 		table.sort(names)
 		local n_loaders = loader_name and math.ceil(#names / 2) or 0
-		-- loop on the block's TOP edge (user request: the sushi belt sits
-		-- at the top, pickups hang BELOW it), stubs at the bottom — which
-		-- also puts the per-type heads nearest their consumer blocks
+		-- Place the loop above the pickup belts so the item outlets are close
+		-- to the consumer blocks.
 		local r_top, r_gap, r_bot = y, y + 1, y + 2
 		local r_ins2, r_stub = y + 3, y + 4
 		local last_ix = bx + 2 + (#names - 1) * 7
@@ -4363,7 +4043,7 @@ function layout.stamp(params)
 		-- P at si=3, and the old si+1 test stamped phantom classic
 		-- rows for the producer: geometry_mismatch/outside/overflow)
 		local remaining = step.count
-		-- 0.2.2 round 4: the machines G added so every trunk bin splits
+		-- the machines G added so every trunk bin splits
 		-- into two lanes (all_row_plans); the step's rate is unchanged,
 		-- spread over eff_count machines
 		local eff_count = step.count
@@ -4381,7 +4061,7 @@ function layout.stamp(params)
 		-- A11 aligned heads (S5, cand.heads == "aligned", east flow): every
 		-- output belt of a step runs to the step's common head x - the
 		-- longest row's classic run-out, clamped exactly as the classic line
-		-- clamps it (DESIGN.md 4.3). The added cells are non-port run-out
+		-- clamps it. The added cells are non-port run-out
 		-- (the port test below excludes them); input belts never extend
 		-- (invariant 7).
 		local row_sizes = row_plans[si]
@@ -4397,7 +4077,7 @@ function layout.stamp(params)
 			end
 		end
 		local row_i = 0
-		-- 0.2.2 round 4: this row's crafts/s per machine - its trunk
+		-- this row's crafts/s per machine - its trunk
 		-- bin's share under per-bin sizing (G.rpm), else uniform
 		local rpm_s = rpm and rpm[si]
 		local cpm_u = step.crafts_per_sec / math.max(1, eff_count)
@@ -4480,11 +4160,8 @@ function layout.stamp(params)
 					return item_name -- chest-per-machine fallback
 				end
 				local cells = {}
-				-- S10 packed far row: the row's west tail extends to the
-				-- Z column at bx-3 (DESIGN 4.7); A/B side-load Z, which
-				-- feeds the row head-on. The near row keeps its CLASSIC
-				-- tail entry: with the verify exemptions in place the
-				-- router reaches it fine (20/20 in s10-pdbg3).
+				-- Extend the shared far belt to its junction in the west margin.
+				-- Keep the near belt's separate approach.
 				local x_from = packed3 and (bx - 3) or bx
 				local heat_crossing = {}
 				if geo_ctx.heating and mw >= 3 and pitch >= mw + 2 then
@@ -4734,7 +4411,7 @@ function layout.stamp(params)
 					cells = { { x = bx - 2, y = r_ins } },
 					dir = defines.direction.west,
 					junction = true,
-					-- 0.2.2: B's back cell (bx-1, r_ins) is the near
+					-- B's back cell (bx-1, r_ins) is the near
 					-- feeder n's only way up to the near tail (B itself
 					-- is fed from the south); the router's approach
 					-- reservation keeps it for the near item, not a3
@@ -4957,7 +4634,7 @@ function layout.stamp(params)
 					machines[#machines + 1] = machine
 				end
 				if geo.header2 and compact and real then
-					-- 0.2.2 round 6 guard: each drop must sit under a
+					-- each drop must sit under a
 					-- connection of the box the game bound to ITS fluid
 					-- (read off the placed machine) - a wrong binding
 					-- mixes the two header rows the moment they are
@@ -4995,16 +4672,7 @@ function layout.stamp(params)
 				for mx = left, left + mw - 1 do
 					for my = r_mach, r_mach + mh - 1 do block(mx, my) end
 				end
-				-- S8b paired manifold taps (DESIGN 4.6 B3): ingredient i
-				-- wires to the i-th input BOX (protos.conns_by_box
-				-- pairing - defect 3: crude was piped into the refinery's
-				-- FIRST input connection although the recipe feeds crude
-				-- into its SECOND box, leaving 6/9 refineries dry). The
-				-- boxes sit on the WEST edge (eligibility gate); the
-				-- connector cell just outside each box carries this
-				-- machine's own supply (the flank anatomy, generalized
-				-- to paired box rows - defect 4 shape: every machine's
-				-- petroleum box fed, not the first match's).
+				-- Put each manifold tap beside the input box that accepts its fluid.
 				if geo.header_manifold then
 					for fi, fname in ipairs(geo.fluid_names) do
 						local off = geo.manifold_taps and geo.manifold_taps[fi]
@@ -5133,21 +4801,9 @@ function layout.stamp(params)
 				if geo.flank then
 					local gx = left + mw
 					local paired_flanks = geo.fin and geo.fin.opposite_edges
-					-- S8b pairing-first (defects 3/4, COMPACT ONLY):
-					-- feed ingredient fi at its OWN box's connection row
-					-- (protos.conns_at_facing enumerates every input box
-					-- at the chosen facing in BOX ORDER - the game's
-					-- fi-th ingredient <-> fi-th input box pairing), not
-					-- the positional corner pair {r_mach, r_mach+mh-1}.
-					-- Gated on cand: classic (cand == nil) keeps the
-					-- pre-S8a geo.fin-offset anatomy byte-for-byte - the
-					-- conns_at_facing enumeration falls back to the
-					-- corner rows whenever it can't serve every fluid,
-					-- which moved the EM-plant flank pipes and grew
-					-- sw-electromagnetic-science-pack-1.sandbox from
-					-- 2500 to 2507 entities (G-HASH canon leak, found
-					-- by the s8g-csb full-corpus gate; bisected to
-					-- 1db3042's flank hunk).
+					-- For Compact, try the prototype's individual fluid box offsets when
+					-- placing flank connections. Fall back to the standard offsets if they
+					-- cannot serve every fluid.
 					local rows_for = { r_mach, r_mach + mh - 1 }
 					if geo.fin then
 						local pairing = false
@@ -5158,15 +4814,7 @@ function layout.stamp(params)
 							if fconns
 								and #fconns.offsets
 								>= #geo.fluid_names then
-								-- filter-driven pairing first (compact):
-								-- ingredient fi rides the connector row
-								-- of the box whose PROTOTYPE FILTER
-								-- accepts it (defect 3: the refinery
-								-- drinks crude at its FIRST box; box-
-								-- order guesses fed the second and left
-								-- every refinery dry); no filters -> box
-								-- order (the committed pairing-first
-								-- behaviour)
+								-- Use the box's fluid filter to match the ingredient, then try box order.
 								pairing = true
 								rows_for = {}
 								local acc, allowed = {}, {}
@@ -5272,7 +4920,7 @@ function layout.stamp(params)
 					end
 				end
 				if geo.header2 then
-					-- 0.2.2 round 6: both input boxes dive under the
+					-- both input boxes dive under the
 					-- output belt - A surfaces at r_out+1 above its plain
 					-- header row, B at r_out+2 inside the A row tunnel,
 					-- above its own tap (step_geometry header2)
@@ -5363,14 +5011,7 @@ function layout.stamp(params)
 								py2 = r_mach + box.dy
 							end
 							if fo.manifold then
-								-- S8b paired manifold (DESIGN 4.6 B3):
-								-- ingredient fi feeds its OWN paired
-								-- box (conns_by_box order; defect 3:
-								-- crude enters the refinery's SECOND
-								-- box), every machine gets its own
-								-- supply at the connector cell outside
-								-- that box (the flank anatomy,
-								-- generalized to paired box rows)
+								-- Place each supply next to its matched fluid input box.
 								local o2 = off or box
 								local tapx = o2 and (left + o2.dx
 									+ ((o2.edge == "west") and -1 or 1)) or nil
@@ -5758,7 +5399,7 @@ function layout.stamp(params)
 					-- each); the pass only contributes its rate/fed
 					PS.reg_key = reg_key
 					PS.rate = (PS.rate or 0) + src_rate
-					-- 0.2.2: the pair's capacity (both halves; nil when
+					-- the pair's capacity (both halves; nil when
 					-- either half is not unlimited-fed)
 					local pcur = compact and layout.unlimited_cap_rate(step,
 						recipe_proto, geo, { cand = true, externals = raw_ext })
@@ -5786,10 +5427,10 @@ function layout.stamp(params)
 						cells = cells,
 						head = { x = out_right, y = r_out },
 						rate = src_rate,
-						-- 0.2.2: the row's full-speed rate (V14 capacity)
+						-- the row's full-speed rate (V14 capacity)
 						cap_rate = (cur and reg_key == out_key) and (cur * n) or nil,
 						extfed = fed or nil,
-						-- 0.2.2 round 4: the row's lane group in its bin
+						-- the row's lane group in its bin
 						-- (router: same group as the canonical row = its
 						-- lane, the other group = the other lane)
 						lane_seg = (reg_key == out_key and lanes
@@ -5848,7 +5489,7 @@ function layout.stamp(params)
 				end
 			end
 			if geo.header2 then
-				-- 0.2.2 round 6: the two header rows (step_geometry
+				-- the two header rows (step_geometry
 				-- header2). Row A (r_out+2): plain pipes from bx to the
 				-- last A drop, tunnelling past every B drop that lies
 				-- before it. Row B (r_out+3): pipe-to-ground pairs, a
@@ -5965,32 +5606,9 @@ function layout.stamp(params)
 				ps_mark = #plan.pipe_sinks
 			end
 			if blk and blk.kind == "di" then
-				-- S11 (DESIGN 4.7, C5): the fused group band `P d C d P`.
-				-- One block row = n GROUP UNITS (P + C pair each, equal
-				-- counts is eligibility). Rows top-down (P's far row is
-				-- excluded by di_pair's guards, so the two members share
-				-- the classic row skeleton): r0+1 = P's near belt over
-				-- P's columns | C's output belt over C's columns (each
-				-- a contiguous run with its head-on tail at bx, the
-				-- same anatomy classic prices); r0+2 = P's feed-row
-				-- inserters at P's centre columns | C's output-row
-				-- inserters at C's centres (south-facing: pickup side =
-				-- the machine's top row, drop north onto the output
-				-- belt); the mh machine rows with the d-column stacks
-				-- (k = mh machine-adjacent inserters per flank, each
-				-- FILTERED to the absorbed item, direction = pickup
-				-- side: the west d faces west into P, the trailing d
-				-- faces east into the next P; the row-end C's trailing
-				-- stack serves nothing, the capacity gate priced that
-				-- honestly at k not 2k); then C's classic lower half
-				-- (feed row, near belt, far belt when c_two - the
-				-- long-handed inserter bridges the two rows exactly as
-				-- the mirrored pair's lower half does). P has NO output
-				-- hardware: its product leaves through the d columns
-				-- (full_output on P is expected, DESIGN 8 S11 gate);
-				-- the absorbed item rides no belt, sink or trunk at
-				-- all - the cable/belt blocks between the steps are
-				-- deleted (DESIGN 11).
+				-- The top belt row carries the producer's input and the consumer's output
+				-- as separate runs. The consumer's other inputs use the rows below the
+				-- machines. Filter the inserters between machines to the shared item.
 				local dg = blk.di
 				local P = params.steps[dg.si_p]
 				local pgeo = G and G.geos and G.geos[dg.si_p]
@@ -6144,20 +5762,9 @@ function layout.stamp(params)
 						dg.cings[2].amount)
 				end
 				-- inserters + poles, per unit
-				-- S11 fix round (MINOR-4): per-band filter success;
-				-- the d stacks' pcall results land here and the value
-				-- rides the di_groups record (anatomy.audit fails the
-				-- audit when it is false)
+				-- Record whether every direct-insertion filter was set.
 				local di_filters_ok = true
-				-- S12 fix round (evidence-audit A): d_nm/d_binfo are
-				-- decided once per band (loop-invariant: dg.bulk, the
-				-- demote rung and bulk_ctx are fixed for the band),
-				-- but the di_groups record below reads d_nm OUTSIDE
-				-- this loop - declared inside, it was always nil at
-				-- the record site, so the group's bulk field NEVER
-				-- rode (the audit trail the re-gate exists for).
-				-- Declaration hoisted; the decision itself stays at
-				-- its stamp site below.
+				-- Keep the chosen inserter type available for the group record.
 				local d_nm, d_binfo
 				for j = 0, n - 1 do
 					local ux = bx + j * pitch_g
@@ -6171,19 +5778,8 @@ function layout.stamp(params)
 						supply_chest(c_far_ext, clx, r_cfar)
 					end
 					-- P's feed inserter (near only; far excluded).
-					-- S12: bulk-eligible like the classic near slot -
-					-- one P machine's ingredient-1 flow is the demand;
-					-- a chest-fed feed keeps the configured class.
-					-- S12 fix round: thread the chest-fed condition
-					-- instead of hardcoding false, exactly the C
-					-- feed's pattern below (and the classic row's
-					-- bulk_for(bneed, near_ext)): a chest-fed feed
-					-- picks from a CHEST, not the belt the probe
-					-- measured, so it keeps the configured class.
-					-- di_pair already rejects external-P bands at
-					-- scan time, so this is parity/honesty - inert
-					-- on the corpus, live if the scan ctx and the
-					-- stamp externals ever diverge.
+					-- Use the configured inserter on chest feeds. The bulk rate was measured
+					-- when picking up from a belt.
 					if p_ing then
 						local p_near_ext = (not loader_name)
 							and externals["item/" .. p_ing.name]
@@ -6231,29 +5827,9 @@ function layout.stamp(params)
 						stacks[2] = { x = ux + pitch_g - 1,
 							dir = east }
 					end
-					-- S11 fix round (MINOR-4): the pcall results are
-					-- recorded per band (di_filters_ok): the swallowed
-					-- failures used to be invisible, so a band whose d
-					-- stacks never got their filters moved whatever
-					-- reached the pickup side. anatomy.audit fails the
-					-- audit when the record says false.
-					-- S12: a group whose configured-class capacity gate
-					-- FAILED and the bulk re-gate passed (dg.bulk)
-					-- stamps the d stacks with the bulk class - each
-					-- stack inserter's certified demand is the absorbed
-					-- flow over the k inserters the gate guaranteed
-					-- (need_c/k); the re-gate covered exactly that rate
-					-- x DERATE.bulk, so qualification holds per stack.
-					-- S12 fix round: the per-step bulk rung must
-					-- reach the d stacks too - cand.demote[si].bulk
-					-- (compact.repair's "bulk off si" for this
-					-- band's consumer step) strips the di-band bulk
-					-- exactly like bulk_for consults it for the
-					-- classic row. The band stamps under cur_si ==
-					-- the consumer's si (the si loop owns the block),
-					-- so demote[cur_si] is the right index here.
-					-- (d_nm/d_binfo declared above the unit loop -
-					-- the record site reads them)
+					-- Record filter failures for the verifier. Direct insertion uses bulk
+					-- inserters only if they passed the capacity check and this step still
+					-- allows bulk. Use the consumer's index because it owns the block.
 					if dg.bulk and not (cand and cand.demote
 							and cand.demote[cur_si]
 							and cand.demote[cur_si].bulk) then
@@ -6666,7 +6242,7 @@ function layout.stamp(params)
 				return true
 			end })
 	elseif compact and cand.poles == "lattice" and pole then
-		-- a lattice pole (S5's P3 variant; DESIGN.md 4.6 S8c): one pole
+		-- a lattice pole variant: one pole
 		-- column at left + min(mw-1, 3), rows on the stride
 		-- pitch * max(1, floor((2s+1)/pitch)) with s the pole's wire
 		-- reach: the column wires itself across every stride and feeds
@@ -7047,15 +6623,9 @@ function layout.prune_poles(surface, area)
 	return pruned
 end
 
--- Alt-select: clear every ghost in the area.
--- RESUMABLE PRUNE (stage S3, the compact engine's builds): prune_poles as
--- a state machine, so the compact job can stop after a budget of grid
--- checks and go on in the next slice. The same scan, the same poles in the
--- same order, the same one-grid test, the same destroys:
---   ps = layout.prune_begin(surface, area)   the scan and every pole's use
---   layout.prune_step(ps, budget) -> true once done (ps.pruned); budget:
---       work units, a grid check costing (number of poles)^2 / 50
--- ps holds plain data and the poles' LuaEntity references.
+-- Prune poles in batches so generation can resume on the next tick.
+-- `prune_step` returns true when done. A grid check costs approximately
+-- `poles^2 / 50` work units. State holds the pole entities and their coverage.
 local reach_graph
 
 function layout.prune_begin(surface, area)
@@ -7168,7 +6738,7 @@ function layout.prune_step(ps, budget)
 	end
 end
 
--- REDUNDANT POLE PRUNE (DESIGN.md 4.2, stage S4; compact exact poles, after
+-- REDUNDANT POLE PRUNE (stage S4; compact exact poles, after
 -- routing and the classic prune). A pole goes when every electric consumer
 -- its supply area reaches is reached by another live pole too, and the
 -- grid's reach components do not grow. Poles are visited edge-first (by

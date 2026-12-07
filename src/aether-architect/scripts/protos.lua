@@ -89,8 +89,7 @@ function protos.product_probability(p)
 	return prob
 end
 
--- Tile footprint. tile_width/height when present, else derived from the
--- collision box (some prototypes lie about one or the other; take the max).
+-- Use the larger of the declared footprint and collision box.
 function protos.footprint(proto)
 	local box = proto.collision_box
 	local w = math.max(1, math.ceil(box.right_bottom.x - box.left_top.x))
@@ -126,12 +125,8 @@ local function inserter_reach(proto)
 end
 
 local function rotation_speed(proto)
-	-- the ONLY runtime source for an inserter's swing speed is the METHOD
-	-- get_inserter_rotation_speed(quality). Two traps already sprung: the
-	-- rotation_speed ATTRIBUTE exists on LuaEntityPrototype but belongs
-	-- to the Car subclass (nil for inserters), and inserter_rotation_speed
-	-- is the data-stage field name — either wrong read nils every
-	-- inserter cap in real games while the mock-driven suite stays green
+	-- Use the runtime getter for inserter speed. `rotation_speed` belongs
+	-- to vehicles and `inserter_rotation_speed` is a data-stage field.
 	local ok, s = pcall(function()
 		return proto.get_inserter_rotation_speed()
 	end)
@@ -212,10 +207,9 @@ function protos.belt_set(buildable, choice)
 	}
 end
 
--- Buildable, surface-legal crafting machines per category, fastest first —
--- the pool for the GUI's per-recipe machine dropdown. Unlike the solver's
--- automatic pick there is no burner de-preference: the player is choosing
--- deliberately.
+-- List buildable machines allowed on this surface, fastest first. The
+-- player can choose a burner machine here even when automation prefers
+-- electric machines.
 function protos.machine_choices(surface, force)
 	local buildable = protos.buildable_items(force)
 	local by_cat = {}
@@ -397,7 +391,7 @@ function protos.conns_by_box(proto, facing, ptype)
 	return out
 end
 
--- 0.2.2 round 6: which input BOXES each fluid ingredient really binds to
+-- Determine which input boxes each fluid ingredient binds to
 -- at `facing` (probed live, 2.1): filtered boxes take their filter's
 -- fluid (protos.pair_fluid_boxes, one box each); otherwise the recipe's
 -- fluids take the input boxes IN ORDER and a machine with more boxes than
@@ -437,15 +431,9 @@ function protos.fluid_box_groups(proto, facing, fluid_names)
 	return groups
 end
 
--- Filter-driven ingredient <-> input-box assignment: ingredient i feeds
--- the box whose prototype filter ACCEPTS its fluid (defect 3: crude-oil
--- enters the refinery's FIRST box - the LAST-n box-order guess piped
--- the SECOND one and left every refinery unconnected). Uniquely-matched
--- ingredients are placed first (a bipartite matching: if A accepts
--- {1,2} and B only {2}, A takes 1), remaining ingredients fill the
--- leftover boxes they accept in order. Returns { [i] = boxIndex } or
--- nil when the filters cannot serve every ingredient or say nothing
--- (no box filtered) - the caller then keeps its order-based pairing.
+-- Match each ingredient to a fluid box whose filter accepts it. Give
+-- unique matches priority when allocating shared boxes. Return nil when
+-- no box is filtered or the filtered boxes cannot serve every ingredient.
 function protos.pair_fluid_boxes(fluid_names, accepts, allowed)
 	local n = #fluid_names
 	if not accepts or n == 0 or #accepts < n then return nil end
@@ -574,19 +562,13 @@ function protos.item_output(recipe, productivity)
 	return amount
 end
 
--- The item a burner crafting machine eats (biochambers: nutrients).
--- Name-sorted first match for determinism; nil when the machine isn't a
--- burner or its fuel categories have no item (mock steel-furnace's bare {}).
+-- Choose suitable fuel by spoilage risk, whether it can be mined, and energy
+-- per item. Use the item name to break ties. Return nil without suitable fuel.
 function protos.fuel_for(machine_proto)
 	local ok, burner = pcall(function() return machine_proto.burner_prototype end)
 	if not ok or not burner then return nil end
 	local cats = burner.fuel_categories
 	if not (cats and next(cats)) then return nil end
-	-- rank, best first: no hatching (biter eggs), no spoiling (fruit,
-	-- nutrients rot on the belt), MINED (coal: one supply chest, no
-	-- production chain), then the densest. Picking alphabetically chose
-	-- biter-egg over coal and grew spawners, bioflux and fish breeding
-	-- under a steel furnace.
 	local mined = {}
 	local ok_r, resources = pcall(prototypes.get_entity_filtered,
 		{ { filter = "type", type = "resource" } })
@@ -623,13 +605,9 @@ function protos.fuel_for(machine_proto)
 	return best
 end
 
--- Items that are MINED on this surface (ore patches): the solver ships them
--- in instead of crafting them, even when a recipe exists (Space Age added
--- coal-synthesis; building coal from burnt spoilage on Nauvis is absurd).
--- Space (gravity 0) mines nothing — crushing IS the ore source there. A
--- planet lists its own resources in its map gen settings (no iron-ore
--- patches on Gleba: bacteria stay the source); other surfaces (editor
--- labs, mod surfaces) count every resource as mined.
+-- Treat resources mined on this surface as external inputs. On a space
+-- platform, use production recipes such as asteroid crushing. On planets,
+-- use the map's resource list. Labs and custom surfaces can use any deposit.
 function protos.mined_items(surface)
 	local out = {}
 	local okg, gravity = pcall(surface.get_property, "gravity")
@@ -877,10 +855,8 @@ function protos.chest_name(buildable, surface)
 	return best
 end
 
--- items/sec one inserter of this type sustains (one full swing per item
--- stack; hand size assumed 1 — conservative without stack research).
--- planning items/s: swings/s (rotation_speed is turns/tick; a pick-and-
--- drop round trip is one full turn) x researched hand size
+-- Calculate items per second from full swings per second times researched
+-- hand size. The prototype reports turns per tick.
 function protos.inserter_throughput(name, force)
 	local proto = name and prototypes.entity[name]
 	if not proto then return nil end
@@ -909,12 +885,8 @@ function protos.inserter_belt_output(name, force, belt_ips)
 	return math.min(lane_ips * stack, 60 * hand / math.max(1, swing_ticks + drop_ticks))
 end
 
--- S12 (DESIGN 4.7 hardware): the bulk inserter class. Reach-1, electric,
--- buildable and present, or nil (an absent/unbuildable class simply never
--- qualifies anywhere — the caller keeps the configured inserter). The name
--- is vanilla-fixed; the model rate comes from inserter_throughput, which
--- prices the SAME researched hand the stamp's entity will get at build
--- time (hand_size reads the force's bulk_inserter_capacity_bonus).
+-- Return the standard bulk inserter if the force can build it and it can
+-- reach one tile. Measure its throughput with the researched stack size.
 local BULK = "bulk-inserter"
 function protos.bulk_name(buildable)
 	local proto = prototypes.entity[BULK]
@@ -927,19 +899,15 @@ function protos.bulk_name(buildable)
 	return BULK
 end
 
--- the researched hand the bulk class will carry on `force` (recorded with
--- every bulk price: the contract's "record the assumed bonus")
+-- Record the capacity research bonus used to estimate bulk throughput.
 function protos.bulk_hand(force)
 	local proto = prototypes.entity[BULK]
 	if not proto then return nil end
 	return hand_size(proto, force)
 end
 
--- The bulk class's stamp-ready facts, or nil when the class cannot be
--- built here: { name, ips = modelled items/s (researched hand), bonus =
--- the force's bulk_inserter_capacity_bonus, hand }. pipeline computes it
--- once per job (static) and threads it through the ctx; every consumer
--- treats nil as "the bulk class does not exist" and stamps configured.
+-- Return bulk inserter details once per build so placement and verification
+-- use the same throughput and researched capacity.
 function protos.bulk_info(buildable, force)
 	local name = protos.bulk_name(buildable)
 	if not name then return nil end

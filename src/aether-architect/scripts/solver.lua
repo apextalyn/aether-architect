@@ -1,29 +1,13 @@
--- Rate solver: turn "I want X items/sec of these products, and I provide these
--- raw inputs" into a machine list: { recipe, machine, count } per step.
+-- Convert output targets into machine counts, recipes, and external inputs.
 --
--- This is deliberately NOT a topological pass — platform recipe graphs are
--- cyclic (asteroid reprocessing, carbon/sulfur/ice chains), so we run demand
--- propagation with a worklist instead:
+-- Recipe chains can loop, so process outstanding demand in a worklist.
+-- Reuse by-products before adding ingredient demand or drawing from an
+-- external input. Use expected yields for probabilistic recipes and stop
+-- with a warning if the worklist does not converge.
 --
---   * every target adds pending demand for its item
---   * popping a demand first drains any byproduct SURPLUS already banked for
---     that item, then either charges it to a provided input (raw), or picks a
---     recipe and converts it into crafts/sec — which pushes ingredient demand
---     back onto the worklist and banks the OTHER products as surplus
---   * probabilistic products (asteroid crushing) use expected value
---
--- Net-positive loops converge because each trip around a cycle shrinks the
--- outstanding demand; we cap iterations and flag `unconverged` if a
--- net-negative loop never settles.
---
--- Recipe choice: prefer the recipe whose main_product is the demanded item,
--- restricted to recipes the force has unlocked, allowed on this surface
--- (surface_conditions), and craftable by some machine allowed on this surface.
--- The player can override per item (params.recipe_overrides — explicit picks
--- may use non-main-product recipes like recycling), pin a machine per recipe
--- (params.machine_overrides), or exclude an item from being built at all
--- (params.external — it joins `missing` and ships in like any raw input).
--- result.candidates lists every valid recipe per demanded item for the GUI.
+-- Use unlocked recipes and machines that suit the current surface. The
+-- player can pick a recipe or machine, or mark an ingredient as external.
+-- `result.candidates` holds the legal recipe choices shown in the planner.
 
 local protos = require("scripts.protos")
 local anatomy = require("scripts.anatomy")
@@ -56,18 +40,9 @@ local function better_machine(a, b)
 	if sa ~= sb then return sa > sb end
 	return a.name < b.name -- deterministic tie-break
 end
--- S12 (DESIGN 4.7 hardware, flag B `machine_policy`): the policy's
--- rank comparison over the key built by policy_machine: fallback-tier
--- first (buildable 0 before fallback-only 1, exactly build_machine_
--- index's preference), then electric before burner (its own tier, so a
--- productivity burner like a foundry still competes inside the burner
--- tier rather than being pruned), then TILES PER PRODUCT CRAFT
--- ascending - footprint area / (effective_crafts x (1 + prod_bonus)),
--- the DESIGN 4.7 ranking - then tiles ascending (a smaller machine wins
--- a rate tie), then effective crafts descending (faster first at equal
--- area), then name. Every field is finite or a string: deterministic
--- on every host, no iteration-order dependence (the lists are built
--- once, sorted here by comparison only).
+-- Rank buildable machines first, then electric machines, then fewer tiles
+-- per productivity-adjusted craft. Break ties by footprint, crafting
+-- rate, and name.
 local function better_policy(a, b)
 	if not b then return true end
 	for i = 1, 4 do
@@ -165,42 +140,20 @@ local function net_output_per_craft(proto, k, prod)
 	return out
 end
 
--- Recipes whose MAIN product is the demanded item qualify. When NO recipe
--- declares the item as its main product, a FALLBACK pass accepts recipes
--- that declare no main_product AT ALL and yield the item DETERMINISTICALLY:
--- the real primary sources in space and on Gleba are shaped exactly like
--- that (asteroid crushing and fruit processing have nil main_product — the
--- yield hides among probabilistic returns). Both gates matter: requiring a
--- deterministic yield keeps reverse/scavenging recipes out (recycling,
--- uranium processing, asteroid reprocessing — ALL their outputs are
--- probabilistic junk), and requiring nil main_product keeps recipes with a
--- DECLARED main from being scavenged for their byproducts (the bacteria
--- bootstrap sheds 4 spoilage deterministically, but demanding spoilage
--- must reach the spoil-source path, not craft bacteria from jelly).
--- An item with no qualifying recipe (mined resources like stone) becomes a
--- raw input instead. Among qualifying recipes: all-item ingredients first
--- (fluids can't be routed yet, so smelting beats foundry casting), then
--- fewer NON-DEMANDED products (they ride the output belt as unrouted junk;
--- basic metallic crushing — chunk return only — beats advanced crushing's
--- copper + chunk for iron ore, while advanced remains copper's only
--- source), then name order (candidates are sorted).
--- prefer_nonburner: the demanded item is burner FUEL somewhere — prefer a
--- recipe an ELECTRIC machine can craft, so fuel production self-starts
--- (nutrients-from-spoilage in an assembler over from-bioflux in a
--- biochamber that would need its own first fuel). Falls back to any recipe.
--- self_ok(itype, iname): true when the ingredient is SELF-CONTAINED —
--- producible here, provided, or a spoil result of something producible.
--- Recipes whose every ingredient passes beat ones that would ship in a
--- foreign resource (nutrients-from-spoilage over nutrients-from-fish: the
--- factory already sheds spoilage; fish would have to be imported).
--- main_only: skip the no-main fallback pass — spoil_auto qualifying a
--- SPOIL SOURCE must not count fallback-produced items (the fallback made
--- mash "producible" via fruit processing, and every Gleba solve started
--- importing fruit to ROT for spoilage instead of shipping spoilage in).
--- OBTAINABLE: the running solve's "obtainable on this planet" closure
--- (solver.solve sets it before any pick; nil = tier neutral). 0.2.2: it is
--- the FIRST tier - a recipe that needs an import loses to one that doesn't,
--- even when the import-free one takes a fluid.
+-- Eligible recipes declare the target as their main product or have no
+-- main product and yield it reliably. The latter rule allows crushing
+-- and fruit processing without treating random recycling returns as sources.
+--
+-- For items, prefer recipes that use locally obtainable ingredients, then
+-- recipes with item ingredients only. After that, prefer ingredients that
+-- do not hatch, self-contained recipes when requested, guaranteed yields,
+-- electric machines, then fewer by-products. An item without a usable
+-- source becomes an external input.
+--
+-- `prefer_nonburner` tries electric recipes first so fuel production can
+-- start on its own. `self_ok` checks whether an ingredient can be made,
+-- supplied, or obtained by spoiling an available item. `main_only` keeps
+-- fruit processing from introducing an import chain just to make spoilage.
 local OBTAINABLE
 local function choose_recipe(candidates, k, machines, prefer_nonburner,
 		self_ok, main_only)
@@ -214,11 +167,8 @@ local function choose_recipe(candidates, k, machines, prefer_nonburner,
 			if main then
 				if key(main.type, main.name) == k then yield = main end
 			elseif not main_only then
-				-- no-main fallback candidates compete in the SAME ladder
-				-- as declared-main ones: crushing must be able to BEAT
-				-- burnt-spoilage for carbon in space (both all-item, but
-				-- the biochamber burns fuel) — a strict main-first rule
-				-- never let it compete
+				-- Compare these recipes in the same ranking so crushing can beat
+				-- burning spoilage for carbon on a platform.
 				for _, p in pairs(proto.products) do
 					if key(p.type, p.name) == k
 						and protos.product_probability(p) >= 1 then
@@ -229,16 +179,9 @@ local function choose_recipe(candidates, k, machines, prefer_nonburner,
 			if yield and machine and net_output_per_craft(proto, k) > EPS
 				and not (nonburner_only and machine.burner_prototype) then
 				local all_items, hazard_free, contained = true, true, true
-				-- 0.2.2: every ingredient obtainable on this planet (the
-				-- solve's OBTAINABLE closure; nil = tier neutral)
-				-- barrel fill/empty recipes never count as obtainable: they
-				-- only move a fluid in and out of a barrel (water on Nauvis
-				-- read "obtainable" through empty-water-barrel, beat
-				-- ice-melting, and the barrel-loop guard then left nothing)
-				-- The tier ranks ITEM picks only: fluid sourcing (what ships in
-				-- as a pipe input, what gets built) keeps the 0.2.1 ladder - a
-				-- fluid-wide tier expanded Nauvis water/petroleum/acid into
-				-- ice-melting and oil-processing chains (gate r022d)
+				-- Count only genuine local sources. Filling and emptying barrels
+				-- moves fluid around without producing it. Keep this preference
+				-- to item targets so local fluid supplies stay external where appropriate.
 				local sg = proto.subgroup and proto.subgroup.name
 				local here = not (sg == "fill-barrel" or sg == "empty-barrel")
 				local rank_here = OBTAINABLE and k:sub(1, 5) == "item/"
@@ -350,25 +293,15 @@ end
 function solver.solve(params)
 	local surface, force = params.surface, params.force
 	local machines = build_machine_index(surface, force)
-	-- S12 (DESIGN 4.7 hardware, flag B `machine_policy`): the full
-	-- per-category machine lists the policy ranks, collected ONLY when
-	-- the flag is set (classic pays nothing: no scan, no closure run,
-	-- the solve stays byte-for-byte). One entry per surface-legal,
-	-- non-hidden crafting machine per category it crafts - buildable
-	-- and non-buildable both ride the list; the rank tiers them exactly
-	-- as build_machine_index prefers (buildable before fallback-only,
-	-- electric before burner), then by tiles per craft instead of speed
+	-- The optional policy ranks surface-compatible, visible machines by
+	-- buildability, fuel type, and tiles per productivity-adjusted craft.
 	local machine_list
 	if params.machine_policy then
 		machine_list = {}
 		for _, proto in pairs(prototypes.get_entity_filtered{
 				{ filter = "crafting-machine" } }) do
-			-- S12 (evidence-auditor): the harness's calibration rig
-			-- entity (ap-calib-assembler, crafting_speed=50, harness
-			-- data.lua) is NOT a game machine — ranking it would measure
-			-- the rig, not the policy. The calib probe selects it
-			-- explicitly by name (scripts/calib.lua), so excluding the
-			-- prefix here leaves calibration untouched.
+			-- Exclude test machines from the automatic ranking. Calibration selects
+			-- them by name.
 			if not proto.name:find("^ap%-calib%-")
 					and not proto.hidden
 					and conditions_ok(proto.surface_conditions, surface) then
@@ -389,7 +322,7 @@ function solver.solve(params)
 	-- drill fields (resolved below, once recipe overrides can be read)
 	local mined = protos.mined_items(surface)
 
-	-- 0.2.2: OBTAINABLE HERE — the closure of what this planet yields on
+	-- OBTAINABLE HERE — the closure of what this planet yields on
 	-- its own (protos.native_items: ore, plants, trees, rocks, fish), what
 	-- the player provides or marks external, the planet's own fluids
 	-- (wells, vents, ocean tiles) and whatever a usable recipe or a spoil makes from
@@ -457,10 +390,8 @@ function solver.solve(params)
 	local raw = {} -- key -> rate charged to provided inputs
 	local missing = {} -- key -> rate with no recipe and no input
 	local steps = {} -- recipe name -> { proto, crafts, order }
-	-- S9 (DESIGN.md 4.7): producer->consumer edges, recorded in the drain
-	-- loop as items/sec each consumer recipe eats of each produced key —
-	-- pure observability (ARCH 1.3's missing edge list), nothing reads it
-	-- for counts yet (S11's DI eligibility will)
+	-- Record which recipes consume each product and at what rate. Direct
+	-- insertion uses these rates to find wholly consumed outputs.
 	local edges = {}
 	local order = 0
 
@@ -488,12 +419,8 @@ function solver.solve(params)
 		end
 		return through
 	end
-	-- buffer (spoil staging) inserters are priced below their theoretical
-	-- swing rate — see the spoil-step emission for why. The EXTRACT side
-	-- (chest->belt) is priced lower still: a hand grabs from the chest
-	-- instantly, but DROPPING onto a belt happens one item per passing
-	-- gap, so swing*hand is unreachable there — boxes planned at 80%
-	-- extract duty still backed up in-game (user report)
+	-- Size spoil buffers below theoretical inserter throughput. An inserter
+	-- unloading onto a belt must wait for gaps between passing items.
 	local BUFFER_DUTY = 0.8
 	local EXTRACT_DUTY = 0.65
 
@@ -506,14 +433,8 @@ function solver.solve(params)
 		end
 		return fuel_cache[machine.name] or nil
 	end
-	-- S9 (DESIGN.md 4.7): opt-in anatomy pricing. params.anatomy is an
-	-- OPT-IN flag with no production caller: its only entry point is the
-	-- S9 probe kind "compact-anatprobe" (compact.MODES), whose harness
-	-- solve sets prefs.anatomy so every effective_crafts below delegates
-	-- to anatomy.eff_crafts, the shared slot model's numeric twin
-	-- (scripts/anatomy.lua). Absent — every other caller — anat_ctx stays
-	-- nil and the verbatim classic pricing below runs untouched (G-HASH:
-	-- classic is frozen). There is no compact preview solve (S9 F6).
+	-- Compact can use the shared slot model for inserter throughput.
+	-- Without that option, use the standard per-slot estimates below.
 	local anat_ctx = params.anatomy and anatomy.context{
 		inserter_ips = ips, output_ips = output_ips, long_ips = params.long_ips,
 		missing = missing, fuel_of = fuel_of, belt_input = belt_input,
@@ -536,10 +457,6 @@ function solver.solve(params)
 
 	local anat_calls = 0 -- S9 probe: effective twin executions (result.anat_calls)
 	local function effective_crafts(proto, machine, anat)
-		-- S9 (DESIGN.md 4.7): the anatomy path prices through the shared
-		-- slot model (scripts/anatomy.lua, its numeric twin); anat == nil
-		-- and no params.anatomy — every other caller — runs the verbatim
-		-- code below (G-HASH: classic is frozen)
 		if anat or anat_ctx then
 			anat_calls = anat_calls + 1
 			return anatomy.eff_crafts(proto, machine, anat or anat_ctx)
@@ -604,14 +521,9 @@ function solver.solve(params)
 	-- surface-legal crafting machine for the recipe's category. A stale name
 	-- (mod update, unresearched) silently falls back to the automatic pick.
 	local buildable = protos.buildable_items(force)
-	-- S12 (DESIGN 4.7 hardware, flag B): the policy's automatic pick -
-	-- the same category union recipe_machine walks, but ranked over the
-	-- FULL per-category lists by better_policy (tiles per productivity-
-	-- adjusted craft); productivity-bonus machines keep their bonus in
-	-- the rank denominator (never pruned for size). Cache per recipe
-	-- name: the solve queries the same recipes repeatedly. Flag off =>
-	-- nil here and machine_for's fallback stays the verbatim
-	-- recipe_machine below (G-HASH: classic untouched).
+	-- Cache the optional policy's result by recipe. It ranks automatic machine
+	-- choices by tiles per productivity-adjusted craft and keeps productivity
+	-- bonuses in the calculation.
 	local policy_cache
 	if params.machine_policy then policy_cache = {} end
 	local function policy_machine(proto)
@@ -622,16 +534,8 @@ function solver.solve(params)
 		for _, c in ipairs(protos.recipe_categories(proto)) do
 			local l = machine_list[c]
 			for _, m in ipairs(l or {}) do
-				-- S12 fix round: fallback_only marks only a whole
-				-- category being unbuildable (:119-125), so an
-				-- UNRESEARCHED-but-faster machine in a buildable
-				-- category used to ride fb=0 and could out-rank the
-				-- buildable pick on tiles-per-craft. The tier must
-				-- ask the actual question: buildable for THIS force
-				-- (same test build_machine_index tiers on at :109) -
-				-- anything else is a fallback, whatever its category.
-				-- Total-order determinism intact: the key keeps the
-				-- name tie-break last.
+				-- Check buildability for this force. A locked machine counts as a fallback
+				-- even when another machine already serves the same category.
 				local fb = (fallback_only[m.name]
 						or not protos.is_buildable(m, buildable))
 					and 1 or 0
@@ -831,24 +735,12 @@ function solver.solve(params)
 		return best
 	end
 
-	-- Fluid demands expand like item demands when a REAL producer chain
-	-- exists on this surface — the piper routes pipes from the producer
-	-- block's export header to every consumer's supply points. Guards, in
-	-- order: (1) the barrel-loop walk (water via empty-water-barrel
-	-- demands water-barrel, which demands water: rejected); (2) non-target
-	-- fluids must come from a SINGLE-fluid-product recipe (oil-processing
-	-- style multi-fluid headers aren't routable yet); (3) on PLANETS,
-	-- non-target fluids expand only when every ITEM ingredient of the
-	-- recipe has an on-surface producer — fluids with environmental
-	-- sources (offshore water on Nauvis) must stay external infinity-pipe
-	-- inputs instead of absurd import chains (melting shipped ice for
-	-- water). Gravity-0 platforms skip (3): nothing is pumpable in space,
-	-- so a chain built on shipped items (dissolving imported holmium ore)
-	-- IS the intended supply, and producer-less item ingredients are
-	-- routable belt externals anyway (user report: electrolyte's
-	-- holmium-solution input was never produced). Explicit recipe choices
-	-- also skip (3): their item ingredients can enter through supply belts.
-	-- Targets skip (2)/(3): the player asked for the fluid itself.
+	-- Expand an internal fluid only if there is a usable source on this surface.
+	-- Reject barrel cycles. For automatic intermediate fluids, require a recipe
+	-- with one fluid product. On planets, also require local producers for its
+	-- item ingredients so supplies like offshore water can remain external.
+	-- Platforms can build with imported items. Explicit recipe choices bypass
+	-- the local-producer requirement. Fluid targets bypass both requirements.
 	local space = false
 	pcall(function() space = surface.get_property("gravity") == 0 end)
 	local target_fluids = {}
@@ -1058,10 +950,7 @@ function solver.solve(params)
 						step.crafts = step.crafts + rate
 						local sk = key("item", src)
 						pending[sk] = (pending[sk] or 0) + rate
-						-- S9 (MINOR 3): the same producer->consumer edge
-						-- recording the drain loop does above, keyed by
-						-- the CONSUMER's proto name (the spoil step's
-						-- synthetic proto) everywhere
+						-- Record the spoil buffer's consumption under its synthetic recipe name.
 						local ex = edges[sk]
 						if not ex then ex = {}; edges[sk] = ex end
 						ex[sname] = (ex[sname] or 0) + rate
@@ -1219,11 +1108,7 @@ function solver.solve(params)
 						local fk = key("item", fuel.name)
 						pending[fk] = (pending[fk] or 0)
 							+ crafts * s.fuel.per_craft
-						-- S9 (MINOR 3): one consumer-key scheme for every
-						-- edges site — the consumer step's PROTO NAME
-						-- (seeders: the seeder recipe's name; a plan with
-						-- both a normal and a seeder step of one recipe
-						-- merges their appetite, by design)
+						-- Combine a starter's consumption with any ordinary step that runs the same recipe.
 						local ex = edges[fk]
 						if not ex then ex = {}; edges[fk] = ex end
 						ex[seeder.name] = (ex[seeder.name] or 0)
@@ -1312,8 +1197,7 @@ function solver.solve(params)
 						local ik = key(ing.type, ing.name)
 						pending[ik] = (pending[ik] or 0)
 							+ extra * ing.amount
-						-- S9 (MINOR 3): headroom appetite rides the same
-						-- edges map (consumer = the step's proto name)
+						-- Record the reserve machines' extra demand for the same recipe.
 						local ex = edges[ik]
 						if not ex then ex = {}; edges[ik] = ex end
 						ex[step.proto.name] = (ex[step.proto.name] or 0)
@@ -1345,9 +1229,6 @@ function solver.solve(params)
 		surplus = surplus,
 		unconverged = next(pending) ~= nil,
 		edges = edges,
-		-- S9 probe evidence: twin executions this solve — assigned
-		-- below, after the emit loop (the last effective_crafts calls
-		-- live THERE, at the step-emission count math)
 	}
 	for _, name in ipairs{"constant-combinator", "decider-combinator"} do
 		local entity = prototypes.entity[name]
@@ -1508,7 +1389,7 @@ function solver.solve(params)
 				rate_target = exported or nil,
 				rate_target_crafts = exported and math.min(crafts, target_crafts) or nil,
 				rate_perishable = perishable and not step.loop_seeded and not step.stack_target or nil,
-				-- 0.2.2: one machine's full-speed crafts/s (compact credits
+				-- one machine's full-speed crafts/s (compact credits
 				-- unlimited-fed rows at capacity, layout.lua cap_rate)
 				crafts_per_machine = crafts_per_machine,
 				item = step.item,
@@ -1567,25 +1448,11 @@ function solver.solve(params)
 		end
 	end
 
-	-- S11 (DESIGN 4.7, C5): DIRECT INSERTION fuse (fuse_di). Runs only
-	-- when the caller opts in (params.di — pipeline forwards prefs.di,
-	-- the harness's di kinds set it; classic and the accepted compact
-	-- kinds never do, so their solves stay byte-identical). A producer
-	-- P whose WHOLE output is absorbed by ONE consumer C — no residual
-	-- anywhere — and where both steps are plain item-only non-spoiling
-	-- rows (no catalyst, seeder, fuel, cluster) with P a single-item
-	-- product and equal machine heights, becomes a DI group: the layout
-	-- stamps the group pattern `P d C d P` (machines alternating in one
-	-- row band, machine-adjacent inserter columns d moving P's product
-	-- straight into C) and the pair's cable/belt blocks between them
-	-- disappear (DESIGN 11: "direct insertion deletes the cable blocks
-	-- on circuit plans"). This post-pass sits AFTER the two cluster
-	-- post-passes above (ARCH 1.3's 1187-1226 pair) and never touches
-	-- their members: the eligibility below excludes loop_seeded /
-	-- stack_target / seeder steps outright. Pricing stays classic (the
-	-- S10 fix12 rule): the absorbed step keeps its classic caps; the
-	-- group only reorders adjacency + marks the pair, so a DI-winning
-	-- plan is the same machine list, stamped differently.
+	-- When direct insertion is enabled, mark compatible producer and consumer
+	-- steps. The consumer must use the producer's entire output, and both
+	-- steps must have compatible item-only rows and equal machine heights.
+	-- Keep the planned machine counts and their order. A candidate can use
+	-- the marks to place both steps in one block with inserters between them.
 	if params.di then
 		local function di_plain(st)
 			if st.kind == "mine" or st.kind == "spoil" then return false end
@@ -1614,12 +1481,8 @@ function solver.solve(params)
 			local _, mh = protos.footprint(mproto)
 			return mh
 		end
-		-- Index steps by recipe; a step is a DI producer only when its
-		-- demanded product key has exactly ONE consumer in the recorded
-		-- flow edges (solver drain loop, S9), nothing banked as
-		-- surplus, nothing shipped in as missing and nothing charged
-		-- raw — the whole step absorbed by that one edge, so there is
-		-- no residual-splitting surgery (DESIGN 4.7 line 578).
+		-- A direct-insertion producer must supply exactly one consumer. The item
+		-- cannot be surplus, imported, or drawn from a separate provided supply.
 		local used = {}
 		local groups = {}
 		-- S11 fix round (MINOR-1): recipes claimed by an ACCEPTED group,
@@ -1681,25 +1544,8 @@ function solver.solve(params)
 								local mhP, mhC = di_step_mh(P),
 									di_step_mh(C)
 								if nprod == 1 and mhP and mhP == mhC then
-									-- S11 fix round (MINOR-2): the mark
-									-- loop tags EVERY step whose recipe
-									-- matches, and layout.di_ppos binds
-									-- the FIRST P - a second step with
-									-- the same recipe would be tagged
-									-- into a group it does not belong
-									-- to. Require exactly one P step
-									-- and one C step.
-									-- S11 fix round (MINOR-1): a recipe
-									-- an accepted group already claimed
-									-- (as P or C) must not enter a
-									-- second group: the mark loop's
-									-- elseif chain keeps the earlier
-									-- role and anatomy under-prices the
-									-- slots (di_role P prices
-									-- items = {}). Both are eligibility
-									-- guards; the corpus has neither
-									-- shape, so the fused set is
-									-- unchanged.
+									-- Require a single producer and consumer step per recipe. A recipe can
+									-- belong to one group because the layout tags steps by recipe name.
 									local np, nc = 0, 0
 									for _, st in ipairs(result.steps) do
 										if st.recipe == P.recipe then
@@ -1745,15 +1591,8 @@ function solver.solve(params)
 			end
 		end
 		if groups[1] then
-			-- NO reorder (the S10 additivity bar): the pair roles go
-			-- onto the step records as plain data ONLY - a candidate
-			-- without the DI knob lays out the same step order as the
-			-- accepted tree byte-for-byte (the S10 fix12 lesson:
-			-- anything the di kind perturbs in the shared solve leaks
-			-- into the plain arms' machine counts). layout.di_pair
-			-- resolves the producer's index from the marks (di_from),
-			-- so the band needs no adjacency in the demand list; the
-			-- group stamps as ONE block at the consumer's position.
+			-- Keep the solved order. The layout finds the producer by recipe and
+			-- places the shared block at the consumer's position.
 			for _, g in ipairs(groups) do
 				for _, st in ipairs(result.steps) do
 					if st.recipe == g.p then
@@ -1768,15 +1607,10 @@ function solver.solve(params)
 			end
 			result.di_groups = groups
 		end
-		-- S11 fix round: the candidates fuse_di skipped at eligibility
-		-- (dup-steps / marked role collision), with the reason - plain
-		-- evidence for the digest (the accepted groups above are
-		-- unchanged; nil whenever nothing was skipped)
+		-- Report why candidate pairs were skipped, if any.
 		result.di_skipped = di_skipped
 	end
-	-- S9 probe: the true twin-execution count (effective_crafts runs in
-	-- the emit loop above too). nil when params.anatomy was off, so
-	-- classic digests stay byte-identical.
+	-- Report slot-model calls, including those made while counting machines.
 	result.anat_calls = anat_ctx and anat_calls or nil
 	return result
 end

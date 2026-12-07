@@ -1,127 +1,34 @@
--- Compact & tidy layout engine.
+-- Compact builds, checks, and ranks alternative factory layouts.
 --
---   compact.run_sync(args, pipeline)   -- pipeline.build's args
---       -> built (the shipped build) with built.compact = report
+-- P0 builds the Classic reference and measures routing work for the search
+-- budget. P1 enumerates possible geometries without placing entities.
+-- P2 builds and verifies candidates and attempts bounded repairs. P3 tries
+-- routing variants. P4 rebuilds and checks the winner before exporting it.
 --
--- A compact build is a VERIFIED SEARCH. A candidate (cand, plain data,
--- DESIGN.md 3.2) is stamped, routed, piped and pruned on the scratch lab
--- through pipeline.build_one(args, cand), checked by scripts/verify.lua and
--- measured by scripts/metrics.lua. The only possible outputs are a
--- candidate that passed every check, or exactly what classic mode ships.
+-- Selection weighs footprint, longest side, logistics, connections, equipment,
+-- and estimated rate error. With a usable Classic reference, a candidate
+-- needs a practical improvement. If none qualifies or a final rebuild cannot
+-- be verified, the pipeline uses Classic.
+
+-- A failed candidate can receive wider routing space or simpler row geometry.
+-- `compact.repair` chooses what to change from the failing connection and
+-- block. Stop when no repair applies, a repair repeats the same failures,
+-- or the candidate breaks a layout check that extra space cannot fix.
 --
--- Phases (S2: F1 geometry knobs; S4: F2 exact poles and B1 channels;
--- classic costs):
---   P0 reference  the classic build (cand = nil), verified and measured;
---                 it is a candidate too ("classic"), eligible only if it
---                 passes the same verifier. Its A* expansions X0 size the
---                 job's expansion budget
---   P1 enumerate  pure geometry, no surface work: one seed per candidate
---                 inner width (layout.compact_facts: every step's pitch x
---                 ceil(count / r)) and channel profile (PROFILES: B1
---                 "auto", "one", "two"; layout.channels) with the stage's
---                 features (exact poles) and the margin seeds of
---                 DESIGN.md 4.1, ranked by layout.geometry's pred_area;
---                 the best SEEDS are kept (at most PER_WIDTH per width, one
---                 per distinct channel layout), plus the compact-safe seed
---                 (best width, balanced rows, classic margins, channels
---                 and poles, no structural feature). A seed whose rows
---                 geometry already finds short of a consumer bin (verify
---                 V14's forecast) starts with those consumers' rows
---                 greedy, and seeds still short rank last
---   P2 evaluate   seeds in ascending pred_area: build -> verify -> the
---                 monotone repair ladder (at most ROUNDS rounds) -> record.
---                 A seed predicted more than SKIP x the best verified
---                 layout's prediction is skipped
---   P3 polish     variants that leave the area unchanged (S5+: tidy costs,
---                 aligned heads, lattice poles, tracks). S2 has none
---   select        smallest real-entity bbox A among verified builds; inside
---                 A <= (1 + EPSILON) * A_min the tidiest (T) wins; ties:
---                 smaller A, smaller W x H, smaller key. The band never
---                 reaches past a VERIFIED classic reference's A, so a
---                 compact winner is never larger than a classic build that
---                 passed the same checks (G-AREA by construction)
---   P4 final      the winner rebuilt with the caller's blueprint/keep and
---                 re-verified, inside pcall: a Lua error or a compact
---                 mismatch there is a bug, and classic ships; a classic
---                 winner, or no verified candidate, is the plain classic
---                 build with the caller's own flags
---
--- Repair ladder (deterministic; it only ever widens or simplifies, so it
--- terminates). One round applies every repair its failures call for, the
--- failing sink's slot (near/far/spur/prime/drain) and block (stamped as
--- sink tags) pick the corridor (the full map: compact.repair):
---   near / prime tail unrouted / unfed, two inputs on a tail     west + 1
---   far tail / spur sink unrouted / unfed    the channel above its block
---                                            + 1 (B1), then west + 1
---   drain sink unrouted / unfed                                   east + 1
---   item unmerged, stranded row, lane overload, trunk lane slack  east + 1
---   fluid unpiped            the channel below the consumer block + 1
---                            (B1), then west + 1
---   power (exact poles): an unconnected consumer, a split grid, a
---                        removable pole                 poles = "classic"
---   trunk coverage (V14): the steps consuming the short items cut their
---                         rows greedily (balanced off, per step)
---   anything else, or the corridor at its cap: the steps' chest pairs off;
---   then the seed is abandoned, as it is when a round leaves every failure
---   exactly as it was. Never repaired, never shipped (bugs, also logged;
---   the seed is abandoned at once): geometry mismatch, overlap, outside
---   the area, unexpected creation failure, slot audit, a Lua error in an
---   evaluation or in the ladder's own geometry work (both under pcall).
--- Caps: west <= classic margin + 2, east <= classic margin + 2, a
--- channel <= CHANNEL_CAP rows.
---
--- Budget (deterministic, DESIGN.md 3.7): at most BUDGET evaluations by
+-- Budget (deterministic): at most BUDGET evaluations by
 -- machine count (P0 and P4 included), and at most max(EXP_PER_EVAL x
 -- evaluations x X0, EXP_FLOOR) A* expansions over the job; each
 -- candidate's router gets at most max(EVAL_FACTOR x X0, EVAL_FLOOR) of
 -- what is left (route's exp_cap), so a runaway candidate fails fast.
 --
--- What the engine touches. The stamp surface may be the caller's (the
--- remote interface takes any surface and origin), so nothing but the
--- engine's own entities is ever removed. Every build clears its own area
--- before it stamps, exactly as a classic build does; every evaluation
--- (and the P4 rebuild) records what it created (pipeline.build_one's
--- args.created), and that list, only that list, is removed afterwards,
--- also when the evaluation failed halfway (pcall). So the engine changes
--- the union of its candidates' areas and nothing outside them. verify
--- judges "outside the area" on the same list, so leftovers of earlier
--- builds next to the area (the GUI's shared scratch lab) cannot fail a
--- candidate either.
---
--- Layout modes (pipeline.build): "compact" = the engine; test modes
---   "compact-identity"   ship the compact-identity candidate as is,
---                        verified and reported but never replaced (the S1
---                        hash gate)
---   "compact-forcefail"  every candidate fails verification (G-FALLBACK)
---   "compact-evalerror"  every evaluation raises a Lua error after its
---                        build (the pcall and cleanup path)
---   "compact-p4fail"     the identity candidate is forced to win and its P4
---                        rebuild to fail re-verification
---   "compact-p4error"    the same, with a Lua error inside P4 after the
---                        rebuild
---   "compact-repairerror" every seed's first evaluation is failed with a
---                        repairable failure (route.unrouted, west + 1), and
---                        every REPAIRED candidate raises a Lua error inside
---                        layout.geometry (its build, the repair ladder's
---                        demotion targets, the next prediction): the ladder
---                        must abandon such a seed, never let the error out
---   "compact-faultslot"  after each candidate's build, one recorded slot's
---                        inserter is replaced by another (V13 must reject)
---   "compact-faultprice" ... by a burner inserter, and the slot record is
---                        renamed to match (V13's price check must reject)
---   "compact-faulttail"  ... a second belt input is added to one input-row
---                        tail (V7 must reject)
---   "compact-faultgeom"  ... the first block of the candidate's geometry is
---                        one row taller than stamp lays it out (V2 must
---                        reject)
--- In those nine, every plan must ship the classic blueprint and leave the
--- lab exactly as a classic build does; the fault modes report on every
--- candidate whether the fault was applied (rec.fault) and the counters that
--- caught it. Debug and calibration modes:
---   "compact-seed<N>"    P2 evaluates seed N alone (with its repairs) and
---                        ships its last candidate as built, verified or not
---   "compact-u<NN>"      the engine with lane slack u = NN / 100 (80..100)
--- Mining plans stay classic in both modes (decision 13.5).
+-- The caller reserves the stamp area. Preparing a build removes any entities
+-- inside it. Each evaluation records the entities it creates and removes them
+-- afterwards, including after a partial failure.
+
+-- The normal mode searches verified layouts. The diagnostic modes below
+-- compare individual candidates, force verification failures, or inject
+-- faults to exercise fallback and cleanup. The single-candidate modes can
+-- return unverified builds for inspection. Mining uses its standard layout.
 
 local supply = require("scripts.supply")
 local verify = require("scripts.verify")
@@ -144,224 +51,93 @@ compact.MODES = {
 	["compact-faulttail"] = "faulttail",
 	["compact-faultgeom"] = "faultgeom",
 	["compact-anatprobe"] = "anatprobe",
-	-- S10 (DESIGN 4.7): the lane2 twin of the anatprobe: the real engine
-	-- search with prefs.anatomy AND prefs.lane2 set (the harness solve
-	-- forwards both), so pricing runs through the packed-far twin. The
-	-- mode string itself forces F.lane2 for the search (job_new), the
-	-- way spur kinds never touch the production default.
+	-- Test the slot model with shared far belts.
 	["compact-anatprobe-lane2"] = "anatprobe",
-	-- S11 (DESIGN 4.7, C5): the direct-insertion twin of the anatprobe:
-	-- the real engine search with prefs.anatomy AND prefs.di set (the
-	-- harness solve forwards both; fuse_di runs and marks the pairs).
-	-- The mode string itself forces F.di for the search (job_new).
+	-- Test direct insertion between compatible producer and consumer steps.
 	["compact-anatprobe-di"] = "anatprobe",
-	-- S12 (DESIGN 4.7 hardware): the bulk-inserter twin of the anatprobe:
-	-- the real engine search with the bulk candidate knob crossed (the
-	-- mode string forces F.bulk in job_new). The bulk class itself needs
-	-- no solve flag: pricing stays configured-class (the stamp qualifies
-	-- every bulk stamp against its calibrated rate; layout.bulk_covers).
+	-- Test bulk inserters. The layout qualifies each substitution using its
+	-- calibrated throughput.
 	["compact-anatprobe-bulk"] = "anatprobe",
-	-- S12 (DESIGN 4.7 hardware): the machine-policy twin: the real engine
-	-- search whose solve ranks fallback-tier machine candidates by tiles
-	-- per productivity-adjusted craft (the harness forwards
-	-- prefs.machine_policy; pipeline.solve passes it to the solver). No
-	-- candidate knob exists - the ranking is solve-side and deterministic.
+	-- Test automatic machine ranking by tiles per productivity-adjusted craft.
 	["compact-anatprobe-mp"] = "anatprobe",
-	-- S12 (DESIGN 4.7 hardware, gate pair 3): di AND bulk both on - the
-	-- DI twin with the bulk candidate knob crossed too (di_pair's bulk
-	-- re-gate admits fusions the configured class cannot feed; those
-	-- arms only enumerate when BOTH knobs ride the search).
+	-- Test direct insertion with bulk inserters available to serve the group.
 	["compact-anatprobe-bulkdi"] = "anatprobe",
-	-- S12 rate-MISS diagnostic (harness only): the bulk kind's search
-	-- with the configured inserter class standing in for the bulk class
-	-- (compact.job_new's bulk_cfg, PHASE.P0's static.bulk swap)
+	-- Compare the bulk search using the configured inserter in place of the
+	-- bulk inserter.
 	["compact-anatprobe-bulkcfg"] = "anatprobe",
 }
 -- debug and calibration test modes (compact.run_sync): "compact-seed<N>"
 -- ships seed N as built, "compact-u<NN>" runs the engine at u = NN / 100
 for n = 1, 9 do compact.MODES["compact-seed" .. n] = "seed" end
--- S10: "compact-seed<N>-l2": seed N with the lane2 knob forced on (the
--- same F override PHASE.P1 applies for the anatprobe-lane2 kind), so a
--- packed candidate's map can be looked at
+-- Inspect one seed with shared far belts enabled.
 for n = 1, 9 do compact.MODES["compact-seed" .. n .. "-l2"] = "seed" end
--- S11: "compact-seed<N>-di": seed N with the DI knob forced on (the
--- same F override PHASE.P1 applies for the anatprobe-di kind), so a
--- fused candidate's map can be looked at
+-- Inspect one seed with direct insertion enabled.
 for n = 1, 9 do compact.MODES["compact-seed" .. n .. "-di"] = "seed" end
--- S12: "compact-seed<N>-bulk": seed N with the bulk knob forced on (the
--- same F override PHASE.P1 applies for the anatprobe-bulk kind), so a
--- bulk-stamped candidate's map can be looked at
+-- Inspect one seed with bulk inserters enabled.
 for n = 1, 9 do compact.MODES["compact-seed" .. n .. "-bulk"] = "seed" end
--- S9 (DESIGN.md 4.7): "anatprobe" is the pricing-twin probe — the REAL
--- engine search with params.anatomy set on its solve (the harness's
--- prefs.anatomy routes every effective_crafts through anatomy.eff_crafts).
--- It must enumerate the same seeds and spend the same budget as the
--- compact kind, so everywhere the engine's search shape is tested, it
--- counts as the engine.
+-- The slot-model test uses the same candidate search and budget as normal Compact.
 local function engine_kind(kind)
 	return kind == "engine" or kind == "anatprobe"
 end
 for n = 80, 100 do compact.MODES["compact-u" .. n] = "engine" end
--- 0.2.2 (user ruling 2026-11-06: "as compact as possible, no space
--- wasted, ugly is fine"): the band is 0 - the smallest verified area
--- wins outright; tidiness (T) only breaks exact area ties. Was 0.03.
-compact.EPSILON = 0     -- area band (decision 13.1)
--- 0.2.2 round 3: a lane2-packed winner must beat the best verified
--- non-lane2 candidate by this fraction of its area. The packed far row
--- is the most delivery-sensitive anatomy (one long inserter lifting two
--- items); a one-tile win does not pay for it (r022k-ll2: military
--- science 1767 vs 1768 ran 0.93 live)
+-- Large searches keep promising candidates within this predicted-area band.
+compact.EPSILON = 0
+-- A packed far row puts two ingredients on one inserter. Require a clear
+-- area gain over the best verified unpacked candidate to accept that trade.
 compact.L2_MARGIN = 0.02
--- lane slack u (verify V5 and every candidate), calibrated in S2 on live
--- runs (DESIGN.md 4.1; bench/HARNESS.md "Lane slack u"). The corpus cannot
--- tell 0.90 .. 0.99 apart (identical layouts and rates; no compact corpus
--- build plans a lane above 0.90), so the 70 sweep plans whose classic
--- build plans a lane at 0.85 or more ran live in both modes (s2f-lcal,
--- s2f-lcal97). Compact builds planning 0.90 .. 0.958 delivered the full
--- rate wherever their upstream steps did (20 of 21; the 21st starves on
--- spoiling fuel in classic too); none planned between 0.958 and 0.97.
--- Classic builds planning 0.986 .. 0.996 lost 2 .. 20 % on five of the
--- seven plans there (sw-steam-engine-1: 0.977 with every machine step on
--- rate), lanes over 1.00 lost on 30 of 32, and green-5's 1.00 lane lost
--- 3.7 %. The 0.9726 lane the first calibration cited never ran green
--- (its compact build was classic, rate 1.031 with machines failing; its
--- classic sandbox build ran 0.927). 0.95: the largest grid value no
--- higher than the highest planned lane measured at full rate (0.958)
+-- Reserve five percent of nominal belt capacity in Compact. A lane can
+-- lose effective capacity to merges and uneven loading near saturation.
 compact.LANE_U = 0.95
 compact.FORCE_FAIL = false -- G-FALLBACK: every candidate fails verification
--- per-feature flags (DESIGN.md 4); a stage whose gate is red ships with its
--- flag off. S2 (F1): width search, margins, balanced rows, chest pairs,
--- platform pitch, drain top, lane slack. S4 (F2): exact poles (no channel
--- pole rows, no far-left column; relays, fill-ins, the redundant prune)
--- and the B1 channel profiles "auto", "one" and "two".
+-- Geometry and routing options available to the default Compact search.
 compact.FEATURES = {
 	width = true, margins = true, balanced = true, chest_pair = true,
 	platform_pitch = true, exit_from_tap = true, lane_slack = true,
 	poles = true, channels = true, tidy = true, heads = true,
 	pairs = true, flow = true, tracks = true,
-	-- S8b (DESIGN.md 4.6 B3): same-side fluid manifold - gates NOT met
-	-- in round 2 either. Round-2 rewrote the tap geometry to per-machine
-	-- PAIRED-BOX supplies (ingredient i fed at its own conns_by_box box,
-	-- connector cell outside it; margin mains abandoned - machine bodies
-	-- severed them and merged nets). Rejection evidence (dumps s8b-m9/
-	-- m10, node, RUN_MODE=dump; winner stays classic, "no candidate
-	-- passed verification", mF candidates enumerated+rejected by the
-	-- fluid oracle): plastic.sandbox unconnected=6 unsupplied=6 (oil-
-	-- refinery crude-oil input box, y 6.5); sulfur.real/sulfuric.real
-	-- skipped_fluids=2 unconnected=2 unsupplied=2 undrained=9; sulfur.
-	-- sandbox/sulfuric.sandbox unconnected=11 unsupplied=11 mixed=1
-	-- undrained=9 (mixed: refinery product pipe touches the cryogenic
-	-- water supply net). All classes byte-equal to the s7d-ec flag-off
-	-- baseline - the manifold anatomy changes nothing that verifies.
-	-- Control: green-45 ships the same winner as s7d-ec (A=2422/2408)
-	-- - no collateral damage, but no fluid-group gain either.
-	-- ROUND 3 (filter-driven pairing, s8b-f1..f5): protos.pair_fluid_-
-	-- boxes + per-box `accepts` sets read from fluidbox_prototypes
-	-- .filter/.filters (pcall-guarded) wired into westboxes/boxfin/the
-	-- flank rows_for and a filter-aware header facing search. The
-	-- prototype filter is NIL on crafting-machine fluidboxes (the
-	-- recipe decides at runtime - the harness oracle reads the live
-	-- entity's get_fluid_filter and reports crude at box 1), so the
-	-- helper falls back to box order; the round-2 LAST-n guess fed the
-	-- wrong box, FIRST-n is what the oracle's own unconnected_at lists
-	-- demand. Arbiter: plastic/sulfur/sulfuric .sandbox unconnected
-	-- stays 6/11 with either guess - the shipped plans are CLASSIC
-	-- ("no candidate passed verification"), and the classic header UG
-	-- stamps one dive per machine at fin.offsets[1] regardless, so
-	-- pairing cannot move the oracle numbers until a compact candidate
-	-- verifies for another reason first. Off; a verifying candidate is
-	-- the prerequisite, then FIRST-n + the filter path are already in
-	-- place to test.
+	-- Experimental: same-side manifolds can merge distinct fluid networks.
+	-- Explicit test modes can exercise this option.
 	fluid_manifold = false,
-	-- S8a (DESIGN.md 4.6): spur pairs - the lower spur sink faces north
-	-- at the machine's bottom row, fed from the channel below by the
-	-- mirrored comb at the same x (C = 2 on both sides). GATED BY THE S8a
-	-- GATES (engine case, BOTH configs ship the paired plan; dumps
-	-- s8a-sb2/sb3, node): real ships the tidy2 pair blocks [2,2]x2,
-	-- A 750 vs unpaired 855 (s7d-ec) / classic 1276; sandbox ships a
-	-- PAIRED plan too (one pair block [4,4] east, A 850 vs unpaired 870,
-	-- every static group pass). Sandbox history: the i10|e3 variant died
-	-- route.unmerged=1 + belts.extra_exits=1 (unmerged item/engine-unit:
-	-- the pair trunk's second source could not merge without an extra
-	-- exit) and the ladder's east rung widened it (i10 e3->e4 verified at
-	-- A 832; i20|e3 verified at 850 and won the band). For the ladder to
-	-- see spur pairs at all, layout.all_row_plans enumerates a SPUR
-	-- step's pair geometry under ANY costs/heads/branch when spur_pair
-	-- is on (P3's injected variants carry no ladder); non-spur steps
-	-- keep the S6b aligned-only gate byte-for-byte.
+	-- A mirrored spur pair supplies the lower machine row from the channel below.
 	spur_pair = true,
-	-- S10 (DESIGN 4.7): lane-packed third ingredient (C3) - the far slot
-	-- carries ingredients 2 AND 3 (one lane each, west-margin junction
-	-- A/Z/B per the DESIGN 4.7 ASCII, priced long_ips/(a2+a3)) instead
-	-- of a spur. Gates NOT met yet: OFF for the implementation hand-back
-	-- (orchestrator flips it only after the S10 gate suite passes).
-	lane2 = true, -- 0.2.2: on (smallest-area priority; S10 safety gates passed)
-	-- S11 (DESIGN 4.7, C5): direct insertion - the fused `P d C d P`
-	-- group band replacing the belt/cable blocks between a wholly
-	-- absorbed producer and its single consumer (layout.di_pair is the
-	-- eligibility authority; fuse_di marked the solve). Gates NOT met
-	-- yet: OFF until the S11 gate suite passes (probe kinds force it).
-	di = true, -- 0.2.2: on (S11 safety gates passed)
-	-- S12 (DESIGN 4.7 hardware): bulk inserters on the near slots and
-	-- the DI band's d columns, behind the belt-pickup calibration probe
-	-- (scripts/calib_bulk.lua on the harness; layout.bulk_covers prices
-	-- every stamp). Output/far/spur slots keep the configured class.
-	-- Gates NOT met yet: OFF until the S12 gate suite passes (the probe
-	-- kinds force it; the class must also be buildable - ctx.bulk).
-	bulk = true, -- 0.2.2: on (bulk arms win only when strictly smaller; V15 guards supply)
+	-- Two items can share the far belt on separate lanes.
+	lane2 = true,
+	-- Direct insertion fuses compatible producer and consumer rows.
+	di = true,
+	-- Bulk inserters are available on the near and direct-insertion slots
+	-- when the force can build them and the supply checks pass.
+	bulk = true,
 }
 -- the channel profiles P1 crosses every width with (F.channels)
 compact.PROFILES = { "auto", "one", "two" }
--- a repaired channel never grows past this (DESIGN.md 3.4 caps)
+-- Maximum channel width after repair.
 compact.CHANNEL_CAP = 2
--- evaluations per job by machine count, P0 and P4 included (decision 13.6)
--- 0.2.2: doubled (smallest-area priority: more candidates evaluated,
--- longer search). Was { 60, 16 }, { 150, 10 }, { 300, 6 }.
+-- Evaluations per job by machine count, including P0 and P4.
 compact.BUDGET = { { 60, 32 }, { 150, 20 }, { 300, 12 } }
 -- A* expansions (X0 = the classic reference's): per job at most
 -- max(EXP_PER_EVAL x evaluations x X0, EXP_FLOOR), per candidate at most
--- max(EVAL_FACTOR x X0, EVAL_FLOOR) of what is left. (DESIGN.md 3.7's
--- 6 x X0 per job starved the search: one unroutable candidate explores
--- its whole grid, 17.8k expansions on engine against X0 = 799, and g2's
--- five evaluations spent 42.7k of 45.8k; measured cost ~5-7 us each)
+-- max(EVAL_FACTOR x X0, EVAL_FLOOR) of the remaining budget.
 compact.EXP_PER_EVAL = 2
 compact.EXP_FLOOR = 100000
 compact.EVAL_FACTOR = 4
 compact.EVAL_FLOOR = 40000
 compact.SEEDS = 6          -- P1 keeps this many seeds (+ compact-safe)
 compact.PER_WIDTH = 2      -- ... at most this many per inner width
--- S8i: extra P1 seed slots for the spur-paired arms (the unpaired arms
--- hold the first SEEDS slots, the paired arms fill these by pred: the
--- paired geometry's pred is systematically the smaller, so a flat pred
--- order let paired arms displace unpaired widths the corpus proves
--- verifiable, while a paired-only set starved the engine case's paired
--- plan - both arms must reach evaluation)
+-- Keep separate slots for mirrored side-feed variants so their smaller
+-- predicted areas do not displace every ordinary candidate.
 compact.PAIRED_SEEDS = 6
--- S10: extra P1 seed slots for the lane2-packed arms (same two-pass
--- retention discipline as PAIRED_SEEDS: unpaired arms keep the first
--- SEEDS slots, paired fill the next PAIRED_SEEDS, packed arms these;
--- a plan whose probe found no packable step never spends them)
+-- Give shared far belts their own slots when the plan has an eligible step.
 compact.LANE2_SEEDS = 6
--- S11: extra P1 seed slots for the DI-fused arms (same retention
--- discipline as LANE2_SEEDS: a plan whose probe found no fusable pair
--- never spends them)
+-- Give direct-insertion variants their own slots when a pair qualifies.
 compact.DI_SEEDS = 6
--- S12: extra P1 seed slots for the bulk-stamped arms (same retention
--- discipline: a plan whose ctx carries no buildable bulk class never
--- spends them)
+-- Reserve extra slots for bulk variants only when the force can build them.
 compact.BULK_SEEDS = 6
-compact.P4_RETRIES = 3     -- 0.2.2: runners-up tried when a final rebuild mismatches
+compact.P4_RETRIES = 3     -- Try runners-up if the final rebuild mismatches
 compact.SKIP = 1.25        -- P2 skips seeds predicted this much larger
 compact.ROUNDS = 4         -- repair rounds per seed
--- 0.2.2 round 7: the RESCUE phase. A plan about to ship classic often has
--- candidates that failed ONLY because the router ran out of its per-
--- candidate budget - and compact.repair refuses a capped record, so they
--- die on round 0 with most of the job's budget unspent (r022t: 19 of the
--- 90 fallback plans, 35 % of the fallback area; pumpjack spent 780k of a
--- 2.4M line). Once P2/P3 have ended with NOTHING verified, the best such
--- candidates run again with RESCUE_FACTOR x the per-candidate cap and
--- their repairs on, on their own budget line. A plan with any verified
--- candidate never enters it, so it keeps its search byte-for-byte.
+-- If no candidate passes, retry promising candidates that ran out of routing
+-- work. Give them a larger per-candidate cap and allow repairs within a
+-- separate budget.
 compact.RESCUE_SEEDS = 6     -- candidates re-run
 compact.RESCUE_FACTOR = 6    -- x job.per_eval, per candidate
 compact.RESCUE_EVALS = 16    -- evaluations of the whole phase
@@ -401,25 +177,21 @@ function compact.key(c)
 		"S" .. b(c.spur_pair),
 		"L" .. b(c.lane2),
 		"D" .. b(c.di),
-		-- S12: the bulk knob's own field (the |D precedent: every key
-		-- carries it; plain winners read U0, never U1)
+		-- Include the bulk option so two otherwise identical candidates get distinct keys.
 		"U" .. b(c.bulk),
 	}
-	-- the optional tails are APPENDED, never left as nil constructor
-	-- slots: table.concat raises on a hole (0.2.2 round 7: every N1 key
-	-- without a d: field died in the repair ladder as a "bug")
+	-- Append optional parts to keep the list dense for `table.concat`.
 	if dem[1] then parts[#parts + 1] = "d:" .. table.concat(dem, ",") end
-	-- 0.2.2 round 4: lane-planned rows (the repair rung below); only
+	-- lane-planned rows (the repair rung below); only
 	-- keys that carry it change
 	if c.lanes then parts[#parts + 1] = "N1" end
-	-- 0.2.2 round 7: a rescue-phase candidate (see compact.RESCUE_*)
+	-- a rescue-phase candidate (see compact.RESCUE_*)
 	if c.rescue then parts[#parts + 1] = "R1" end
 	return table.concat(parts, "|")
 end
 
--- The compact-identity profile (DESIGN.md 8, S1): every knob classic.
--- layout.geometry then reproduces the classic sizing exactly, except for
--- the G1/G2 defects compact never inherits (layout.geometry's header).
+-- The identity candidate uses Classic's geometry options, with Compact's
+-- more precise margin and block height calculations.
 function compact.identity()
 	local c = {
 		inner = nil, west = nil, east = nil,
@@ -474,7 +246,7 @@ local function copy(t)
 	return o
 end
 
--- Margin seeds and floors (DESIGN.md 4.1 A3). West: the bx - 1 approach
+-- Margin seeds and floors. West: the bx - 1 approach
 -- column whenever something sits at or is fed from it (input rows, header
 -- supplies, fluid-product inlets, priming tails), then routing columns per
 -- extra trunk. East: the output run-out's 2 cells and the head's front
@@ -516,7 +288,7 @@ end
 -- identity's prediction (the classic reference's stand-in) and the number
 -- of widths enumerated.
 --
--- The tick-chunked job (DESIGN.md 3.7) runs the same work in slices:
+-- The tick-chunked job runs the same work in slices:
 -- seeds_begin (facts, margins, the candidate widths, each crossed with the
 -- channel profiles), seeds_chunk (the next n of those), seeds_finish (rank
 -- and pick). Their state `p1` is plain data (the compact ctx, the facts,
@@ -549,20 +321,11 @@ function compact.seeds_begin(args, P, F, u)
 	-- a copy: a job keeps p1 in storage, never a module table
 	F = copy(F or compact.FEATURES)
 	u = u or compact.LANE_U
-	-- S10 fix11 (s10f-pop): facts/widths/margins come from the UNPACKED
-	-- featured candidate. With them computed on a packed geometry the
-	-- width list itself shifts (sw-splitter-1 real: [7,8,9,12,14,15,18,
-	-- 24,33] -> [5,6,8,9,10,12,15,18,24,33] - a packed row drops the
-	-- spur pitch, so facts.inner_max and every width change), which
-	-- perturbed the ENTIRE L0 enumeration and lost the corpus winners
-	-- (splitter 1826 -> 1978) even with no packed arm ever verified.
-	-- The packed geometry belongs to the per-candidate arms only
-	-- (c.lane2); the base enumeration stays byte-for-byte s8u.
+	-- Use unpacked, unfused geometry to choose the base widths and margins.
+	-- Lane sharing and direct insertion can change pitch and therefore belong
+	-- in individual candidates.
 	local Fb = copy(F)
 	Fb.lane2 = false
-	-- S11: same discipline as lane2 (fix12): the DI geometry belongs to
-	-- the per-candidate arms only (c.di); the base enumeration stays
-	-- byte-for-byte the accepted tree.
 	Fb.di = false
 	local ctx = P.compact_ctx(args, featured(Fb, u))
 	local facts = layout.compact_facts(args.result.steps, ctx)
@@ -582,43 +345,11 @@ function compact.seeds_begin(args, P, F, u)
 	-- (layout.geometry gates tracks on tracked flows), and chan_sig's
 	-- dedup drops the duplicate seed.
 	local trackknob = (F.tracks and F.flow) and { false, true } or { false }
-	-- S8i (defect 1, s8h-esw): spur_pair is a searched knob like tracks -
-	-- off/on crossed with every width and channel profile. Before this
-	-- the unpaired twin was NEVER enumerated (featured() set spur_pair for
-	-- every seed), so a spur pair that routes badly (military 3-ingredient
-	-- recipes: uranium's route.unrouted/sinks_unfed/unfed_ingredients)
-	-- failed on EVERY arm, the corridor rungs returned changed=true until
-	-- ROUNDS expired, and the 5a/5b demotion rungs never fired. With the
-	-- arm crossed the unpaired geometry is a seed in its own right; where
-	-- pairing changes nothing (non-spur recipes) the twins are identical
-	-- geometries and chan_sig's dedup drops the S1 duplicate, so the seed
-	-- GEOMETRIES are the pre-S8i set for every non-spur plan (the keys
-	-- gained the S/mF fields since s7d; enumerated counts match s7d).
-	-- S8k: the injected-fault test kinds enumerate WITHOUT the crossing
-	-- (F.spur_cross = false at the P1 call site): a single UNPAIRED arm,
-	-- the pre-S8i candidate GEOMETRIES, so the fault-path slice cost does
-	-- not double (s8j-je-solo: engine.sandbox crossed JOB_TIMEOUT). The
-	-- seed keys' S field reads S0 there (was S1 under featured()).
-	-- S8l (timing gate, s8k-tm): the crossing also costs P1 ticks for
-	-- every plan it fires on, so it fires only where a paired spur is
-	-- actually stampable - one probe geometry with the layout predicate
-	-- the stamp itself uses (layout.spur_pairable). A plan with no
-	-- pairable spur step enumerates the pre-crossing candidate set
-	-- byte-for-byte (electrolyte/battery/gears/lubricant doubled to 24
-	-- candidates in s8k: spur_pair cannot change their geometry, the
-	-- sig dedup collapses the SEEDS but never the enumeration).
+	-- Keep paired and unpaired seeds only when the layout can stamp a pair.
 	local cross = F.spur_pair and F.spur_cross ~= false
 	if cross then
 		local probe = { ctx = ctx }
-		-- S10 fix: the spur probe must see the UNPACKED geometry.
-		-- step_geometry suppresses spur when a step packs, so with the
-		-- lane2 knob on (the anatprobe-lane2 kind forces F.lane2) the
-		-- spur_pairable probe came back false for every spur-bearing
-		-- step and the whole S1 arm disappeared from the enumeration
-		-- (s10b-esw: sw-pump-1/cannon-shell/chemical-science-pack/
-		-- electric-engine-unit lost their s8u-verified S1 winners and
-		-- fell to the classic flip). The spur decision is independent
-		-- of the lane2 knob: probe with lane2 off.
+		-- Probe unpacked geometry because lane packing hides the spur.
 		local F0 = featured(F, u)
 		F0.lane2 = false
 		local G0 = p1_geometry(args, probe, F0)
@@ -632,25 +363,12 @@ function compact.seeds_begin(args, P, F, u)
 		end
 		cross = pairable_spur
 	end
-	-- S8m (s8n-esw): with the crossing off the single arm must be the
-	-- UNPAIRED one. A spur-bearing plan whose spur_pairable probe comes
-	-- back false still has a spur step: carrying spur_pair = true there
-	-- makes the stamp take its spur branch and suppress the plain
-	-- cand.pairs row-pair blocks the s7d winner shipped with
-	-- (sw-military-science-pack-1 1819 -> 1837, sw-chemical-science-pack-1
-	-- 6183 -> classic flip). Pre-S8a semantics: no crossing, no flag.
+	-- With no eligible spur pair, keep the ordinary unpaired geometry.
 	local spurknob = (not F.spur_pair or not cross) and { false }
 		or { false, true }
-	-- S10 (DESIGN 4.7): lane2 is a searched knob like spur_pair, crossed
-	-- ONLY where a step can actually pack (one probe geometry with the
-	-- lane2 flag on; step_geometry is the authority) - a plan with no
-	-- packable step enumerates the pre-S10 candidate set byte-for-byte,
-	-- and the sig dedup never has to collapse a duplicate. The crossing
-	-- rides the UNPAIRED arm only: a packed step has no spur, so a
-	-- paired spur arm and a packed far row would fight over the same
-	-- third ingredient.
-	local cross2 = F.lane2 and F.spur_cross ~= false
-	if cross2 then
+	-- A packed far belt replaces the spur, so test packing on unpaired seeds.
+	local try_shared_belt = F.lane2 and F.spur_cross ~= false
+	if try_shared_belt then
 		local probe = { ctx = ctx }
 		local F2 = featured(F, u)
 		F2.lane2 = true
@@ -659,70 +377,46 @@ function compact.seeds_begin(args, P, F, u)
 		for _, geo2 in ipairs(G2.geos) do
 			if geo2.lane2 then packed_any = true break end
 		end
-		cross2 = packed_any
+		try_shared_belt = packed_any
 	end
-	-- S11 (DESIGN 4.7, C5): direct insertion is a searched knob like
-	-- lane2, crossed ONLY where the solve actually fused a pair (one
-	-- probe geometry with the di flag on; layout.di_pair is the
-	-- authority) - a plan with no marked pair enumerates the accepted
-	-- candidate set byte-for-byte. The solve carries the marks only
-	-- when the harness forwarded prefs.di (the probe kinds); the plain
-	-- engine never reaches this with anything to fuse.
-	local cross3 = F.di and F.spur_cross ~= false
+	-- Probe direct insertion only where the solved plan has a compatible pair.
+	local try_direct_insertion = F.di and F.spur_cross ~= false
 	local di_why
-	if cross3 then
-		-- S11 debug evidence: the FIRST stamp-side rejection reason
-		-- of the probe (layout.di_pair fills it), surfaced in
-		-- report.di.rejected so a record says WHY no pair fused
+	if try_direct_insertion then
+		-- Keep the first reason the direct-insertion probe rejected a pair.
 		di_why = {}
 		ctx.di_why = di_why
 		local probe = { ctx = ctx }
 		local F3 = featured(F, u)
 		F3.di = true
-		-- S12: with the bulk knob searched, the probe carries it too:
-		-- di_pair's bulk re-gate admits pairs the CONFIGURED class
-		-- cannot feed, and those are exactly the fusions the di+bulk
-		-- arm exists for. Probing without bulk would leave cross3
-		-- false for such a plan and never enumerate the arm that
-		-- ships them.
+		-- Include bulk inserters in the probe. Their higher rate can qualify a pair
+		-- the configured inserter cannot feed.
 		if F.bulk then F3.bulk = true end
 		local G3 = p1_geometry(args, probe, F3)
-		cross3 = G3.di ~= nil
+		try_direct_insertion = G3.di ~= nil
 		-- the reason captures the PROBE only: later evaluation geoms
 		-- must not overwrite it through the shared ctx
 		ctx.di_why = nil
 	end
-	-- S12 (DESIGN 4.7 hardware): bulk is a searched knob like di/lane2,
-	-- crossed where the class EXISTS (ctx.bulk - pipeline's static,
-	-- nil when not buildable/researched-hidden). No geometry probe is
-	-- needed: the knob changes no geometry (the stamp swaps inserter
-	-- entities inside the same cells), so an arm whose stamp turns out
-	-- to place zero bulk inserters is excluded at selection instead
-	-- (the di_fused guard's shape, EV.metrics records rec.bulk_n).
-	-- Like the DI crossing it rides the non-paired, non-packed arms
-	-- only, and crosses INSIDE the diknob so a di+bulk twin reaches
-	-- evaluation (the re-gate fusions need both knobs on).
-	local cross4 = F.bulk and ctx.bulk ~= nil
+	-- Try bulk when it is available. The placement check sees whether the
+	-- candidate actually uses it. Try it on ordinary and direct-insertion
+	-- rows without shared belts or mirrored side feeds.
+	local try_bulk_inserters = F.bulk and ctx.bulk ~= nil
 	local items = {}
 	for _, w in ipairs(widths) do
 		for _, pr in ipairs(profiles) do
 			for _, tr in ipairs(trackknob) do
 				for _, sp in ipairs(spurknob) do
-					local l2knob = (sp or not cross2) and { false }
+					local l2knob = (sp or not try_shared_belt) and { false }
 						or { false, true }
 					for _, l2 in ipairs(l2knob) do
-						-- S11: the DI crossing rides the plain arm
-						-- only (a fused step has neither a spur pair
-						-- nor a packed far row: the band replaces the
-						-- belt between P and C outright)
-						local diknob = (sp or l2 or not cross3)
+						-- Try direct insertion only where no shared far belt or mirrored side feed
+						-- is selected. The group has its own row geometry.
+						local diknob = (sp or l2 or not try_direct_insertion)
 							and { false } or { false, true }
 						for _, dk in ipairs(diknob) do
-							-- S12: the bulk crossing rides every
-							-- non-paired non-packed arm, plain and
-							-- DI alike (di+bulk unlocks the re-gate
-							-- fusions the plain DI arm cannot feed)
-							local buknob = (sp or l2 or not cross4)
+							-- Try bulk inserters on both ordinary and direct-insertion rows.
+							local buknob = (sp or l2 or not try_bulk_inserters)
 								and { false } or { false, true }
 							for _, bk in ipairs(buknob) do
 								items[#items + 1] = { w = w,
@@ -738,8 +432,8 @@ function compact.seeds_begin(args, P, F, u)
 	end
 	return { F = F, u = u, ctx = ctx, facts = facts, m = m,
 		widths = widths, items = items, i = 0, all = {}, cross = cross,
-		cross2 = cross2, cross3 = cross3, di_why = di_why,
-		cross4 = cross4 }
+		cross2 = try_shared_belt, cross3 = try_direct_insertion, di_why = di_why,
+		cross4 = try_bulk_inserters }
 end
 
 -- a geometry's channel rows, top to bottom (seeds with equal rows and
@@ -791,11 +485,7 @@ function compact.seeds_chunk(args, p1, n)
 			local G = p1_covered(args, p1, c)
 			p1.all[#p1.all + 1] = { cand = c, pred = G.pred_area, W = G.W, H = G.H,
 				short = G.cover_short[1] and true or nil,
-				-- S12: the bulk knob changes no geometry (it swaps
-				-- inserter entities inside the same cells), so a bulk
-				-- arm's geometry sig equals its plain twin's; the suffix
-				-- keeps both through the dedup. Plain arms keep the
-				-- accepted sigs byte-for-byte (no suffix at all).
+				-- Keep both candidates when they differ only in inserter type.
 				sig = it.w .. "|" .. track_sig(G) .. "|" .. chan_sig(G)
 					.. (it.bulk and "|U1" or "") }
 		end
@@ -821,20 +511,10 @@ function compact.seeds_finish(args, p1)
 		return a.cand.key < b.cand.key
 	end)
 	local seeds, per, sigs = {}, {}, {}
-	-- S8i (defect 1, second half): the unpaired arms fill the seed set
-	-- first (their pred order is the pre-S8i one: a spur pair's pred is
-	-- systematically the smaller geometry, so a flat pred sort let the
-	-- paired arms displace unpaired widths the S7d corpus proved
-	-- verifiable - sw-splitter-1's i14, sw-chemical-science-pack-1's
-	-- i15 repair chain). The paired arms then fill PAIRED_SEEDS extra
-	-- slots by pred, so the engine case's paired plan still gets
-	-- evaluated.
-	-- S8k/S8l: with the crossing off (no pairable spur step, or the
-	-- test kinds' spur_cross = false) every candidate is the single
-	-- S1 arm and the unpaired pass would keep nothing - retention
-	-- collapses to the pre-crossing single pass: cap SEEDS, no
-	-- per-width reset, candidate list and seed keys byte-identical to
-	-- the pre-S8i baselines.
+	-- Keep ordinary and mirrored side-feed layouts in separate slots. Otherwise
+	-- the smaller predicted area of a mirrored row can crowd out ordinary
+	-- layouts that are easier to route. With no mirrored variants, keep the
+	-- normal list.
 	local l2any = false
 	if p1.cross2 then
 		for _, s in ipairs(all) do
@@ -944,28 +624,15 @@ function compact.seeds_finish(args, p1)
 				safe = true, short = G.cover_short[1] and true or nil }
 		end
 	end
-	-- S8i: P2 evaluates in seed order (advance), so the retained arms
-	-- go back into pred order - the paired arms hold the last slots and
-	-- a budget that stops mid-list would otherwise never reach the
-	-- paired seed the corpus gates demand (sw-gun-turret-1.sandbox
-	-- verifies at the t1 S1 arm, A 2842). Retention (who earns a slot)
-	-- stays two-pass; only the evaluation order interleaves, exactly as
-	-- the tracks knob's crossed arms always did.
+	-- Evaluate ordinary and mirrored layouts in predicted area order so promising
+	-- mirrored layouts get a chance before their budget runs out.
 	if p1.cross or l2any or diany then
 		table.sort(seeds, function(a, b)
-			-- S10 (s10b-esw lesson, S8 band lesson): the packed arms go
-			-- LAST in evaluation order. Their repair rounds burned the
-			-- eval budget before the corpus-verified paired arms ran
-			-- (sw-chemical-science-pack-1 lost its s8u S1 winner 5805
-			-- to six budget-skipped S1 arms; sw-electric-engine-unit-1
-			-- fell from 2772 to the unpaired 2790). Within a group the
-			-- pred order stands.
+			-- Evaluate shared-belt and direct-insertion variants later so they cannot
+			-- use the routing work needed by ordinary and mirrored layouts.
 			local la = a.cand.lane2 and 1 or 0
 			local lb = b.cand.lane2 and 1 or 0
 			if la ~= lb then return la < lb end
-			-- S11: the DI arms go last behind the packed arms (the
-			-- same budget lesson: an arm whose band fails routing must
-			-- never starve the corpus-verified plain arms)
 			local da = a.cand.di and 1 or 0
 			local db = b.cand.di and 1 or 0
 			if da ~= db then return da < db end
@@ -1166,7 +833,7 @@ function FAULT.faulttail(args, built, created)
 	return nil
 end
 
--- P0 / P2: one evaluation -> record, STAGED (DESIGN.md 3.7, stage S3): a
+-- P0 / P2: one evaluation -> record, STAGED (stage S3): a
 -- sliced job runs one stage per slice, run_sync all of them in one call;
 -- both run the same statements in the same order, so they give the same
 -- record. Stages:
@@ -1359,25 +1026,13 @@ function EV.metrics(job, args, P, ev)
 	if cand and built.plan and built.plan.di_dbg then
 		rec.di_dbg = built.plan.di_dbg
 	end
-	-- S11 (strict additivity): did this fused arm's stamp ACTUALLY
-	-- fuse? The knob alone changes G (the di scan marks the pair, the
-	-- geometry reserves the band and drops the belt rows), so an arm
-	-- whose stamp emitted no di_groups is a plain plan that happens
-	-- to dodge the P1 signature dedup - a knob perturbation, not a
-	-- direct insertion (s11-add-on: sw-rail-signal-1's |D1 twin won
-	-- at 690 with zero di_groups; the plain search ships 759).
-	-- Selection excludes an arm with the knob on that never fused.
+	-- A direct-insertion candidate is eligible only if it places a joined block.
 	if cand and cand.di then
 		rec.di_fused = built.plan and built.plan.di_groups
 			and #built.plan.di_groups > 0 or false
 	end
-	-- S12 (strict additivity, the di_fused shape): did this bulk arm's
-	-- stamp ACTUALLY place bulk inserters? The knob alone changes no
-	-- geometry at all, so an arm with zero bulk stamps is the plain
-	-- search wearing the knob - never a winner. rec.bulk_n counts the
-	-- stamps (the gate evidence); rec.bulk_steps lists the steps whose
-	-- slots carry bulk records (the ladder's per-step demotion targets,
-	-- read by compact.repair before strip() drops it).
+	-- A bulk candidate is eligible only if it places a bulk inserter. Record
+	-- which steps use them so a repair can restore the configured inserters.
 	if cand and cand.bulk then
 		rec.bulk_n = built.plan and built.plan.bulk_n or 0
 		rec.bulk_fused = (rec.bulk_n or 0) > 0
@@ -1427,29 +1082,18 @@ function EV.remove(job, args, P, ev)
 	-- what the build created (P0's sizes the route slices)
 	rec.n_created = #ev.created
 	destroy_created(ev.created)
-	-- S10 (Main raw-record recompute, s10e-esw): the lane2-packed arms
-	-- spend a SEPARATE budget line (their cost must never touch the
-	-- non-packed search's counters: that perturbation lost 11 s8u L0
-	-- winners when the arms were retained but died). Charged by the
-	-- SEED's packedness (ev.l2, set at ev_new): the repair ladder's
-	-- lane2-off rungs mutate the candidate itself. A plan without any
-	-- packed arm keeps st.evals/st.exp byte-for-byte.
+	-- Charge shared-belt candidates to a separate budget, including repairs
+	-- that remove the shared belt.
 	if ev.rescue then
-		-- round 7: the rescue phase's own line (it runs only after the
-		-- search found nothing, so it can never starve another arm)
+		-- Use a separate budget for retries with a larger routing cap.
 		st.resevals = st.resevals + 1
 		st.resexp = st.resexp + (rec.expansions or 0)
 	elseif ev.di then
-		-- S11: the DI-fused arms ride their OWN budget line (same
-		-- reason as l2: a retained-then-dead fused arm must leave the
-		-- plain search's counters byte-for-byte). A di+bulk twin is a
-		-- DI arm (the di line owns it - the scarcer feature).
+		-- Give direct-insertion candidates their own budget, even with bulk inserters.
 		st.dievals = st.dievals + 1
 		st.diexp = st.diexp + (rec.expansions or 0)
 	elseif ev.bulk then
-		-- S12: the bulk arms ride their OWN budget line (the s10-esw
-		-- lesson verbatim: a retained-then-dead arm must not perturb
-		-- the plain search's counters)
+		-- Give bulk variants a separate budget so they cannot cut short the ordinary search.
 		st.buevals = st.buevals + 1
 		st.buexp = st.buexp + (rec.expansions or 0)
 	elseif ev.l2 then
@@ -1486,7 +1130,7 @@ local function ev_step(job, args, P, ev, budget)
 	if ev.stage == "remove" then return EV.remove(job, args, P, ev) end
 	local okp, err = pcall(EV[ev.stage], job, args, P, ev, budget)
 	if not okp then
-		-- a Lua error in any stage is the evaluation's (DESIGN.md 3.4):
+		-- a Lua error in any stage is the evaluation's:
 		-- the record says so, what it built goes
 		ev.err = tostring(err)
 		ev.bs, ev.built, ev.vs, ev.v = nil, nil, nil, nil
@@ -1502,7 +1146,7 @@ end
 -- The repair ladder's next candidate for a failed record, or nil (no
 -- repair applies, or every applicable one is capped: abandon the seed).
 -- Returns the new candidate, the list of reasons and the list of actions.
--- THE REPAIR MAP (DESIGN.md 3.4; S4 adds the channels and the poles). The
+-- THE REPAIR MAP (S4 adds the channels and the poles). The
 -- failing sink's slot and block come from the stamp's sink tags, a failed
 -- pipe's block from its pipe sink (rec.unpiped_blks), the boundaries'
 -- keys and rows from the candidate's geometry (rec.chan_info):
@@ -1599,10 +1243,7 @@ function compact.repair(cand, rec, m)
 			west = true
 		elseif k == "route.unmerged" or k == "belts.stranded_sources"
 			or k == "route.lane_overloads" then
-			-- round 13: "the heads' side", from the way the stuck heads
-			-- really face: a west-flow block's heads sit on the west margin
-			-- (logistic science x10: heads at x = 1..4, the east margin was
-			-- widened to its cap and the join stayed impossible)
+			-- Widen the margin on the side the blocked output actually faces.
 			if k == "route.unmerged" and (rec.unmerged_west or 0) > 0
 				and (cand.west or m.margin) < m.wcap then
 				west = true
@@ -1677,7 +1318,7 @@ function compact.repair(cand, rec, m)
 			acts[#acts + 1] = "greedy " .. si
 		end
 	end
-	-- 0.2.2 round 4: a producer row that cannot join its trunk, or a
+	-- a producer row that cannot join its trunk, or a
 	-- trunk bin its rows leave short, once the corridor rungs above have
 	-- nothing left to widen: lane-planned rows everywhere (layout
 	-- row_plan's lane / f_out; the per-step forecast already lane-plans
@@ -1915,8 +1556,6 @@ local function deliver(args, built, created)
 	if not args.keep then destroy_created(created) end
 end
 
--- area first, beauty inside the band (DESIGN.md 1.4). `a_cap`: the
--- verified classic reference's area. The band never reaches past it, so
 -- Rank only verified candidates. A smaller area can pay for extra logistics,
 -- but charging for these costs keeps narrow, connection-heavy layouts honest.
 local function practical_cost(rec, ref)
@@ -1935,24 +1574,11 @@ local function select_winner(recs, a_cap)
 	local ref = recs[1]
 	local eligible = {}
 	for _, r in ipairs(recs) do
-		-- S11 (strict additivity): a DI arm whose stamp never emitted
-		-- a group is not a direct insertion - it is the plain search
-		-- with the di scan perturbing G (the band reservation shifts
-		-- rows; the arm then dodges the P1 signature dedup and ships
-		-- a geometry no plain arm enumerated). Never a winner.
+		-- An option must actually change the stamped layout to be eligible.
 		if r.ok and r.A and r.cand
 				and (not a_cap or r.A <= a_cap)
 				and (not ref.usable_classic or practical_cost(r, ref) < -0.02)
 				and not (r.cand.di and r.di_fused == false)
-				-- S12 (strict additivity): the bulk twin of an arm
-				-- that stamped zero bulk inserters is the plain
-				-- search wearing the knob - never a winner. A bulk
-				-- arm that DID stamp competes normally: the knob
-				-- changes no geometry (same cells, swapped inserter
-				-- entities), so its A equals its plain twin's and
-				-- the key tie-break (U0 < U1) keeps the plain winner
-				-- unless a di+bulk FUSION (real geometry change) or
-				-- a strictly smaller verified A says otherwise.
 				and not (r.cand and r.cand.bulk
 					and r.bulk_fused == false) then
 			eligible[#eligible + 1] = r
@@ -1963,17 +1589,8 @@ local function select_winner(recs, a_cap)
 	for _, r in ipairs(eligible) do
 		if r.A < amin then amin = r.A end
 	end
-	-- S8i (defect 1, band rule): a SPUR-PAIRED candidate (cand.spur_pair
-	-- with a pairable spur step - the mirrored half inflates H by mh+3/4
-	-- rows, layout.blocks) competes in the band only while it does not
-	-- cost area against the best verified UNPAIRED candidate: its lower
-	-- spur sink feeds from the channel below and its mirrored comb pays
-	-- in rows, so when a plain plan verified at or below its area, the
-	-- area-first rule (DESIGN.md 1.4) ships the plain plan - the paired
-	-- mirror's tidier T may not buy back rows the pairing itself added
-	-- (s8h: electric-engine paired 2835/2856 beat unpaired 2790/2808 on
-	-- T inside the 3% band). A paired plan that IS the smaller area
-	-- (engine case: 750 vs 848, 850 vs 870) wins untouched.
+	-- Mirrored spur and direct-insertion variants compete against unpaired
+	-- footprints. Lane packing has a separate area margin.
 	local unpaired_min
 	for _, r in ipairs(eligible) do
 		if r.cand and not r.cand.spur_pair and not r.cand.lane2
@@ -1991,9 +1608,7 @@ local function select_winner(recs, a_cap)
 			end
 		end
 	end
-	-- S11 (DESIGN 4.7): the DI band is denser by design; a fused arm
-	-- competes only while it does not cost area against the best
-	-- verified NON-DI candidate (area-first rule, DESIGN.md 1.4)
+	-- A direct-insertion layout must fit within the best verified area without it.
 	local nodi_min
 	for _, r in ipairs(eligible) do
 		if r.cand and not r.cand.di then
@@ -2197,7 +1812,7 @@ end
 
 ----------------------------------------------------------------- engine
 
--- The engine is a JOB (DESIGN.md 3.7): its state between steps is plain
+-- The engine is a JOB: its state between steps is plain
 -- data (numbers, strings, booleans and tables of them; no functions), plus
 -- the LuaEntity lists of the build standing on the lab, so the GUI keeps
 -- it in `storage` and runs one step per slice (scripts/jobs.lua), and it
@@ -2218,12 +1833,8 @@ end
 --                                       on the lab (cancelled or failed)
 --   compact.run_sync(args, P)        -> every step in one call
 --
--- SLICES (stage S3: every slice at most 1.3 x the time of the classic
--- build of the same plan, DESIGN.md 8). A step runs ONE STAGE: of an
--- evaluation (ev_step: the build's stages, verify's three parts, metrics,
--- the removal), of P0's recipe scan (STATIC_CHUNK recipes), of P1
--- (P1_CHUNK widths), or of the final build. The belt router budgets search
--- and placement work separately from the candidate's expansion limit.
+-- Each step advances one stage, one recipe batch, or one batch of widths.
+-- The belt router budgets search and placement independently.
 -- A pipe stage spends at most
 -- job.budget.pops search steps (piper.lua's resumable route), a prune
 -- stage job.budget.prune work units (layout.prune_step); the classic
@@ -2298,21 +1909,16 @@ function compact.job_new(args)
 	local u_pct = tonumber(mode:match("^compact%-u(%d+)$"))
 	if u_pct then u = u_pct / 100 end
 	local job = { kind = kind, seed_n = seed_n, u = u, slices = 0,
-		-- 0.2.2: the shipped plain kind re-solves with lane2/di (P0)
+		-- the shipped plain kind re-solves with lane2/di (P0)
 		resolve = (mode == "compact") or nil,
-		-- S10: the anatprobe-lane2 twin forces the knob on for the
-		-- search only (PHASE.P1 reads this); production default stays
-		-- compact.FEATURES.lane2 = false until the gate suite passes
+		-- Force shared far belts for this diagnostic search.
 		force_lane2 = (mode == "compact-anatprobe-lane2"
 			or mode:match("^compact%-seed%d+%-l2$")) and true or nil,
-		-- S11: the anatprobe-di / seed-di kinds force the DI knob on
-		-- for the search only; production stays FEATURES.di = false
+		-- Force direct insertion for this diagnostic search.
 		force_di = (mode == "compact-anatprobe-di"
 			or mode == "compact-anatprobe-bulkdi"
 			or mode:match("^compact%-seed%d+%-di$")) and true or nil,
-		-- S12: the anatprobe-bulk / seed-bulk kinds force the bulk knob
-		-- on for the search only; production stays FEATURES.bulk = false
-		-- (bulkdi = the gate pair 3 kind: di AND bulk together)
+		-- Force bulk inserters for this diagnostic search.
 		force_bulk = (mode == "compact-anatprobe-bulk"
 			or mode == "compact-anatprobe-bulkdi"
 			or mode == "compact-anatprobe-bulkcfg"
@@ -2520,12 +2126,8 @@ end
 function PHASE.P0(job, args, P)
 	local st, kind = job.st, job.kind
 	job.large = job.machines > 80
-	-- 0.2.2: the plain compact job re-solves ONCE with the packing and
-	-- direct-insertion solve flags (prefs.anatomy/lane2/di - the planner
-	-- never sets them, so FEATURES.lane2/di were inert in 0.2.0-0.2.1).
-	-- S10/S11 pair-B evidence: this solve differs from the plain one only
-	-- where a pair fuses or a far belt packs. The result is replaced IN
-	-- PLACE (args.result is the job's stored copy for sliced jobs).
+	-- Re-solve once with the slot model and direct-insertion options. Replace
+	-- the stored result in place so every build uses the same machine list.
 	if job.resolve and not job.resolved and args.result then
 		job.resolved = true
 		local F = compact.FEATURES
@@ -2709,9 +2311,8 @@ local function advance(job)
 	end
 end
 
--- round 7: may this failed record be retried with a bigger router budget?
--- Only when it was capped and every failure is one routing can cure; a
--- skipped ingredient or a fluid failure is geometry, more search is waste.
+-- Retry only when routing reached its budget and more routing work can
+-- address every failure.
 local RESCUE_CURABLE = { "route.", "belts.", "feeds.unfed_ingredients",
 	"feeds.no_output", "compact.flow_short", "compact.trunk_cover",
 	"compact.lane_" }
@@ -2734,11 +2335,8 @@ local function rescue_badness(r)
 	return bad
 end
 
--- does the plan move anything that spoils? Spoilage can reach an output
--- belt and jam it, which neither verify nor the search can see: the first
--- rescue sweep shipped sw-superconductor-10.sandbox at 0.10 of target where
--- classic reaches 0.67 (live, r022u). Those plans stay on what the normal
--- search found.
+-- Keep spoilable inputs out of the retry. The static checks cannot tell
+-- whether spoilage will jam the new routes in play.
 local function plan_spoils(args)
 	for _, s in ipairs(args.result.steps) do
 		if s.kind == "spoil" then return true end
@@ -2835,16 +2433,8 @@ local function p1_done(job, seeds, facts, m, pred_ref, n_all)
 	report.margins = { west = m.west, east = m.east, cap = m.wcap,
 		classic = facts.margin }
 	job.seeds = seeds
-	-- S8i/S8m: the spur-paired arms P1 retained are extra candidates
-	-- the budget table (decision 13.6, sized for the pre-crossing seed
-	-- set) never counted. S8m (s8o-esw): the bump must resize the
-	-- EXPANSION budget too - P0 sized max_exp for the base table, so
-	-- the doubled seed list spent it before P3 ran, and the s7d
-	-- winners that ship as P3 tidy2/aligned variants
-	-- (sw-military-science-pack-1 A 1819, sw-piercing-rounds-magazine-1
-	-- 1026, sw-rail-1 572) never got evaluated. Non-spur plans retain
-	-- no paired arm (the probe gate + sig dedup) and keep the budget
-	-- byte-for-byte. Test kinds retain none either (spur_cross off).
+	-- Mirrored variants need additional evaluation and routing budgets.
+	-- Leave budgets unchanged when no mirrored candidate was retained.
 	local paired = 0
 	local l2kept = 0
 	local dikept = 0
@@ -2862,16 +2452,8 @@ local function p1_done(job, seeds, facts, m, pred_ref, n_all)
 		end
 	end
 	if paired > 0 then
-		-- S8m (s8p-esw): the raise is 2 x paired, not 1 x. The arms
-		-- cost twice: P2 spends the doubled seed list (rail spent
-		-- the whole raised 22 in P2), and P3's variant list doubles
-		-- with the retained arms (every verified candidate gets its
-		-- tidy2 + classic twin) - one arm's worth paid only for P2
-		-- and starved P3, so the s7d winners that ARE P3 variants
-		-- (sw-rail-1 572, sw-piercing-rounds-magazine-1 1026) never
-		-- ran. The expansion budget scales with the raise too:
-		-- piercing's st.exp crossed the unscaled EXP_FLOOR mid-P2
-		-- and every P3 variant skipped on budget (P3).
+		-- Budget for each retained mirrored variant twice: its first evaluation
+		-- and another pass with alternate routing costs.
 		local base = job.max_evals
 		job.max_evals = base + 2 * paired
 		job.p3_reserve = paired
@@ -2880,16 +2462,8 @@ local function p1_done(job, seeds, facts, m, pred_ref, n_all)
 			math.ceil(compact.EXP_FLOOR * job.max_evals / base))
 	end
 	if l2kept > 0 then
-		-- S10 (Main raw-record recompute, s10c/s10e-esw): the packed
-		-- arms ride their OWN budget line (st.l2evals/st.l2exp,
-		-- max_evals_l2/max_exp_l2) - a retained-then-dead packed arm
-		-- must leave the non-packed search's counters byte-for-byte
-		-- (shared counters perturbed 11 L0 winners + the
-		-- long-handed-inserter P3 budget-skip flip 1034->1067). Sized
-		-- 2 x like S8m's paired arms (P2 seed list + P3 variants),
-		-- floored at the OBSERVED average cost of what this job
-		-- already evaluated (the s10-esw finding 2 lesson: heavy
-		-- plans cross the unscaled EXP_FLOOR mid-P2).
+		-- Keep the shared-belt budget separate. Allow a larger starting budget
+		-- when this job's earlier evaluations took more routing work.
 		job.max_evals_l2 = 2 * l2kept
 		local X0 = (job.recs and job.recs[1] and job.recs[1].expansions) or 0
 		job.max_exp_l2 = math.max(
@@ -2901,9 +2475,7 @@ local function p1_done(job, seeds, facts, m, pred_ref, n_all)
 		end
 	end
 	if dikept > 0 then
-		-- S11: same own-line discipline as the packed arms (the
-		-- s10-esw lessons apply verbatim: shared counters perturbed
-		-- winners; heavy plans cross the unscaled floor mid-P2)
+		-- Size the separate direct-insertion budget using this job's routing work.
 		job.max_evals_di = 2 * dikept
 		local X0 = (job.recs and job.recs[1] and job.recs[1].expansions) or 0
 		job.max_exp_di = math.max(
@@ -2917,9 +2489,7 @@ local function p1_done(job, seeds, facts, m, pred_ref, n_all)
 		end
 	end
 	if bukept > 0 then
-		-- S12: same own-line discipline as the fused arms (s10-esw
-		-- lessons verbatim: shared counters perturbed winners; heavy
-		-- plans cross the unscaled floor mid-P2)
+		-- Size the separate bulk budget using this job's routing work.
 		job.max_evals_bu = 2 * bukept
 		local X0 = (job.recs and job.recs[1] and job.recs[1].expansions) or 0
 		job.max_exp_bu = math.max(
@@ -2953,49 +2523,29 @@ function PHASE.P1(job, args, P)
 	local res
 	local okp1, err = pcall(function()
 		if not job.p1 then
-			-- S8k (regression, s8j-je-solo): the spur-paired arms exist
-			-- for the real search only. The injected-fault test kinds
-			-- run every evaluation through its fault path, and the
-			-- doubled candidate list doubled the error-retry slices
-			-- (engine.sandbox 643 -> 851, ticks 1285 -> 1701, the job
-			-- crossed the harness JOB_TIMEOUT). Test kinds enumerate
-			-- the pre-crossing seed set byte-for-byte.
+			-- Limit fault-injection tests to ordinary seeds. Their injected failures
+			-- would repeat on mirrored variants and delay the fallback test.
 			local F = compact.FEATURES
 			if not engine_kind(job.kind) then
-				-- not spur_pair = false: the crossing off takes the
-				-- single UNPAIRED arm (spurknob {false}); the fault
-				-- jobs ship classic bps regardless and their winner/A
-				-- fields match the baselines - only the seed keys' S
-				-- field differs (|S0 where the pre-S8 record said |S1)
+				-- Fault tests keep the unpaired variant.
 				F = copy(F)
 				F.spur_cross = false
 			end
 			if job.force_lane2 then
 				if F == compact.FEATURES then F = copy(F) end
 				F.lane2 = true
-				-- the seed-l2 debug kind is a non-engine kind, and the
-				-- block above zeroed spur_cross, which also gates the
-				-- lane2 crossing (cross2) - restore it: this mode exists
-				-- to build one PACKED candidate, and the fault-path cost
-				-- lesson (S8k) does not apply to a single-seed build
+				-- Re-enable variant selection so this test can build its shared-belt candidate.
 				F.spur_cross = true
 			end
 			if job.force_di then
-				-- S11: the anatprobe-di / seed-di kinds force the DI
-				-- knob on for the search only; seeds_begin's fuse_di
-				-- post-pass then runs (probe-gated in solver.lua).
-				-- Same spur_cross restore as force_lane2: the di knob
-				-- only enumerates {false,true} when cross3 is live,
-				-- and cross3 reads F.spur_cross
+				-- Allow this test to try direct insertion even when ordinary fault tests
+				-- skip variant selection.
 				if F == compact.FEATURES then F = copy(F) end
 				F.di = true
 				F.spur_cross = true
 			end
 			if job.force_bulk then
-				-- S12: the anatprobe-bulk / seed-bulk kinds force the
-				-- bulk knob on for the search only (cross4 gates on
-				-- ctx.bulk, the class's existence; no spur_cross
-				-- dependency - the bulk crossing needs no probe)
+				-- Bulk tests require an available bulk inserter. They need no geometry probe.
 				if F == compact.FEATURES then F = copy(F) end
 				F.bulk = true
 			end
@@ -3074,10 +2624,7 @@ function PHASE.P2(job, args, P)
 			-- abandoned), never the end of the build (classic ships
 			-- at worst)
 			local okr, r2, rwhy, racts = pcall(function()
-				-- S10: the 8th value (lane2_steps) joins the ladder's
-				-- per-step demotion inputs; the 7th (spur_pair_steps)
-				-- keeps its pre-S10 discarded position byte-for-byte;
-				-- S11 adds the 9th (di_steps)
+				-- Collect the failing steps and connections that a repair can change.
 				rec.chest_steps, rec.cover_consumers, rec.chan_info,
 					rec.pair_steps, rec.flow_steps, rec.exit_steps,
 					_, rec.lane2_steps, rec.di_steps =
@@ -3134,19 +2681,8 @@ function PHASE.P2(job, args, P)
 	advance(job)
 end
 
--- P3 polish (DESIGN.md 3.4/4.3, S5): every band member gets two variants -
--- one tidy2 (costs = "tidy2", aligned heads (A11) and branches (B4);
--- tracks are the west-flow feature, S7) and one classic twin (same seed,
--- costs = "classic"). The variants join the candidate list; P4's
--- selection keeps a variant exactly when it verifies, stays in the band
--- and raises T (argmax T inside the band, DESIGN.md 1.4); the twin
--- carries the honest classic T so a variant that only looks tidy under
--- hop-free routing cannot ship below the classic reference (S5 G-T).
--- One evaluation per variant, under the job budget. (Lattice poles are
--- not injected: a single lattice column scores S_pole = 0 in metrics
--- (row runs need >= 3 poles at the modal stride), so the variant always
--- loses to its twin and burns evals; the feature returns with a pole
--- grid in S6.)
+-- P3 evaluates alternative routing costs for promising candidates. Each
+-- variant uses the same verification and job budget as the main search.
 function PHASE.P3(job, args, P)
 	local st, report = job.st, job.report
 	if not job.p3 then
@@ -3194,16 +2730,8 @@ function PHASE.P3(job, args, P)
 						list[#list + 1] = c
 					end
 				end
-				-- the classic twin (S5 G-T): the same seed re-routed
-				-- with classic costs, for EVERY verified candidate -
-				-- not only band members: classic routing can beat the
-				-- tidy routes on area (green-45: r:classic A 2595 vs
-				-- the smallest tidy 2982; the band, sized by the tidy
-				-- A's, would never let that route be evaluated), and
-				-- selection is area-first, beauty inside the band. The
-				-- twin also carries the honest classic T, so a variant
-				-- that only looks tidy under hop-free routing cannot
-				-- ship below the classic reference
+				-- Also try Classic routing costs. On some candidates, those costs can
+				-- produce a smaller routed area than the tidy profile.
 				local t = copy(r.cand)
 				t.costs = "classic"
 				t.key = compact.key(t)
@@ -3254,9 +2782,8 @@ function PHASE.P3(job, args, P)
 end
 
 -- P4 ------------------------------------------------------------------------
--- The first step selects (area first, beauty inside the band) and lists
--- the candidates in the report; then the final build runs over several
--- steps (job.p4.step):
+-- Rank verified candidates by practical cost. Break ties by tidiness and
+-- candidate key. Rebuild the selected layout over several steps.
 --   compact winner: "build" (the winner rebuilt: keep, traced, no
 --     blueprint; "p4error" raises after it), "check_a", "check_f",
 --     "check_b", "metrics" (re-verified and measured; a Lua error in any of them, or
@@ -3287,12 +2814,7 @@ local function finish_report(job)
 		-- S11 debug evidence: the probe's first stamp-side rejection
 		-- (layout.di_pair), nil when the probe fused a pair
 		rejected = job.di_why and job.di_why.why or nil }
-	-- S12 fix round: ride the bulk line ONLY when the job actually
-	-- ran bulk arms (the di_fused precedent: an inactive knob must
-	-- not leave a {evals=0,...} footprint in every classic/plain
-	-- report - the record diff then cannot tell "knob off" from
-	-- "knob on, nothing qualified"). A real bulk arm increments
-	-- st.buevals at evaluation time, so any activity shows here.
+	-- Include the bulk budget in the report only when the job evaluated bulk variants.
 	if (st.buevals or 0) > 0 or (st.buexp or 0) > 0 then
 		report.bulk = { evals = st.buevals, expansions = st.buexp,
 			cap = job.max_evals_bu, exp_cap = job.max_exp_bu }
@@ -3348,9 +2870,7 @@ local function p4_select(job)
 		winner, amin, band_n = select_winner(recs, report.band_cap)
 	end
 	report.A_min, report.band = amin, band_n
-	-- S12: the WINNER's bulk stamping count rides the report top level
-	-- (the gate reads the shipped plan's evidence directly; the full
-	-- per-candidate digests keep theirs in report.candidates)
+	-- Keep the winner's bulk inserter count in the report for diagnostics.
 	if winner then
 		report.bulk_n, report.bulk_fused = winner.bulk_n, winner.bulk_fused
 	end
@@ -3441,7 +2961,7 @@ local function p4_decide(job, p4)
 		why = "the rebuild differs from its evaluation (ok=" .. tostring(p4.v.ok)
 			.. ", A " .. tostring(p4.m.A) .. " vs " .. tostring(winner.A) .. ")"
 	elseif p4.m.A < winner.A then
-		-- 0.2.2: a rebuild that re-verified on its own and came out
+		-- a rebuild that re-verified on its own and came out
 		-- SMALLER is shipped (it is a verified layout, and never larger
 		-- than the evaluated winner, so G-AREA holds); recorded
 		report.p4_smaller = { key = winner.key, A_eval = winner.A, A_final = p4.m.A }
@@ -3451,12 +2971,8 @@ local function p4_decide(job, p4)
 		-- as today (the caller's own flags)
 		log_bug(winner.key, "P4: " .. why)
 		destroy_created(p4.created)
-		-- 0.2.2: before giving up on compact, the next-smallest VERIFIED
-		-- candidate gets its own final rebuild (at most P4_RETRIES): with
-		-- the band at 0 a lone non-reproducible winner used to throw away
-		-- every other verified layout (purple science bus-fed: 730 vs 740
-		-- on rebuild -> classic 931 shipped although 742 had verified).
-		-- The injected-fault kinds keep the direct classic fallback.
+		-- If the rebuild fails verification, try other verified candidates up to
+		-- `P4_RETRIES`. Fault-injection tests go directly to Classic.
 		if kind ~= "p4fail" and kind ~= "p4error"
 				and (job.p4_retries or 0) < compact.P4_RETRIES then
 			job.p4_retries = (job.p4_retries or 0) + 1

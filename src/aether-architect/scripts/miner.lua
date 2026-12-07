@@ -1,7 +1,6 @@
--- Drill fields: the blueprint for a MINED target (iron ore, coal, stone...).
+-- Build drill-field blueprints for mined resources such as iron ore or coal.
 --
--- Ore patches are blobs, so the field is a near-square block of drill
--- columns, sized by the requested rate:
+-- Arrange drill columns in a roughly square field sized for the target rate:
 --
 --   G DDD B DDD G DDD B DDD G      G  pole lane (poles every few rows)
 --   G D>D v D<D G D>D v D<D G      D  drill, facing the column belt
@@ -18,8 +17,8 @@
 -- half its south lane: one full belt out, both lanes used. A field bigger
 -- than one belt stacks BANDS (half, collector, half), one exit belt each.
 --
--- Poles ride the gap columns; when the drill pitch outruns the pole's wire
--- reach (big mining drills), a relay row along the top joins the columns.
+-- Place poles between drill columns. When the columns are too far apart,
+-- a row of poles along the top connects them.
 
 local protos = require("scripts.protos")
 

@@ -32,13 +32,9 @@
 --   u             lane slack for V5 (nil: V5 skipped)
 --   ins_ips, long_ips   the solver's inserter prices (V13; nil: V13 skips
 --                 the rate half)
---   created       optional: every entity the build created (pipeline's
---                 args.created). Given, "outside the area" and placeability
---                 are judged on exactly these, so entities the build did not
---                 make (leftovers of earlier builds next to the area on the
---                 GUI's shared scratch lab, a caller's own entities) cannot
---                 fail it. Absent (the harness: a fresh lab per case), the
---                 scan box around the area is scanned, as the harness does.
+--    created       optional: the entities made by this build. Check these
+--                  for out-of-bounds placement and surface conditions.
+--                  Otherwise scan the area and a margin around it.
 --   real          optional: true = the real-game config. Default: the
 --                 config the build ran in, i.e. no EE infinity-loader
 --                 prototype (pipeline.build_one's own test; drill fields
@@ -56,7 +52,6 @@ local heat = require("scripts.heat")
 local verify = {}
 
 ------------------------------------------------------------------ helpers
--- (harness scripts/util.lua)
 
 local function key(x, y) return x .. ":" .. y end
 
@@ -179,7 +174,6 @@ local function name_set(m)
 end
 
 ------------------------------------------------------- belt network (V6)
--- (harness scripts/belts.lua)
 
 local function class_of(k)
 	local kind, name = k:match("^([%a%-]+)/(.+)$")
@@ -197,16 +191,6 @@ local function outputs(e)
 	end
 	local ok, bn = pcall(function() return e.belt_neighbours end)
 	return (ok and bn and bn.outputs) or {}
-end
-
-local function is_dead_end(e)
-	local t = e.type
-	if t == "transport-belt" or t == "splitter" then return #outputs(e) == 0 end
-	if t == "underground-belt" then
-		if e.belt_to_ground_type == "output" then return #outputs(e) == 0 end
-		return e.underground_belt_neighbour == nil
-	end
-	return false
 end
 
 local function loader_items(e)
@@ -341,14 +325,8 @@ local function belts_analyse(belts, summary, mixed, ctx)
 	end
 
 	local multi = {}
-	-- S10 (DESIGN 4.7): the lane2 junction's cells (Z column, packed far
-	-- row, A/B sink cells) PHYSICALLY carry both packed ingredients - on
-	-- two transport LINES (single-item per line is the §8 gate; the
-	-- harness dynamic lane_purity group samples that). The two-flows-join
-	-- rule judges per-belt labels, so exempt the junction's own cells;
-	-- everything outside keeps the rule untouched. (Mirrors the harness
-	-- belts.lua exemption: without it the compact search's own verifier
-	-- rejected every packed arm mid-evaluation - s10b-esw.)
+	-- A shared far belt carries one ingredient per lane. Its junction may
+	-- have two flow labels. Check for mixed flows normally outside the junction.
 	local junc_cell = {}
 	for _, j in ipairs((summary.plan or {}).junctions or {}) do
 		for _, c in ipairs(j.z or {}) do junc_cell[key(c.x, c.y)] = true end
@@ -687,7 +665,6 @@ local function allowed_sets(result, mixed)
 end
 
 ------------------------------------------------------------------- feeds
--- (harness scripts/feeds.lua)
 
 local HOLDER = {
 	["transport-belt"] = "belt", ["underground-belt"] = "belt", ["splitter"] = "belt",
@@ -1079,7 +1056,7 @@ local function feeds_check(ctx, ents, net, allowed)
 			end
 		end
 	end
-	-- 0.2.2: chests a loader pulls from (compact bus stubs: loader-1x1 +
+	-- chests a loader pulls from (compact bus stubs: loader-1x1 +
 	-- infinity chest behind it). The loader source above already checked
 	-- that something downstream uses its items; the chest is its supply.
 	local loader_fed = {}
@@ -1195,7 +1172,6 @@ local function feeds_check(ctx, ents, net, allowed)
 end
 
 ------------------------------------------------------------- fluids (V9)
--- (harness scripts/fluids.lua)
 
 local function fluids_analyse(ents, ctx)
 	local parent = {}
@@ -1250,7 +1226,7 @@ local function fluids_analyse(ents, ctx)
 					local okf, f = pcall(e.get_infinity_pipe_filter)
 					local name = okf and fname(f) or nil
 					if name then
-						-- round 11: at-most at any level only removes fluid
+						-- An `at-most` infinity pipe removes fluid instead of supplying it.
 						local void = f.mode == "at-most"
 						decl[#decl + 1] = { key = k, fluid = name, role = void and "void" or "supply", e = e, i = i }
 					end
@@ -1407,7 +1383,7 @@ local function failure(list, group, counter, n, at)
 end
 
 -- verify.check(a) runs its three parts at once. The compact job (scripts/
--- compact.lua, DESIGN.md 3.7) runs them in three slices: check_a (plan,
+-- compact.lua) runs them in three slices: check_a (plan,
 -- route, belts) returns vs (its groups, the belt network), check_f (feeds)
 -- adds its group, check_b (geometry, power, fluids, compact, the verdict)
 -- returns the report. Each part scans the build again, which stands
@@ -1617,30 +1593,15 @@ function verify.check_f(a, vs)
 	return vs
 end
 
--- V15: delivered flow over the BUILT belt graph. V14 checks the router's
--- logical bins (every consumer bin's rows supply its demand); nothing
--- checked what the physical belts deliver once the router branches a net
--- with splitters. S12 rate-MISS find (sw-battery-equipment-1.real, width
--- i33, compact-anatprobe-bulkcfg A/B): a 4-furnace iron row's output was
--- split by a router splitter between battery row 2 (its whole 2.5/s
--- demand) and the main iron trunk; under contention a splitter halves
--- its input, row 2 got ~1.25/s and ran at 0.5 live while every static
--- group passed. Per item flow (cyclic nets, e.g. sushi loops, skipped):
--- inject each source row's rate over its cells, let each sink cell take
--- its demand first (upstream priority), and split at a two-output entity
--- the way a splitter does under contention: each branch gets
--- min(D_i, max(F/2, F - D_other)) of the F that reaches it (D = the
--- demand downstream). A sink row reached by the flow but delivered less
--- than (1 - tol) x its rate fails. Belts only (loaders/chests are not in
--- the belt list). Returns { short = n, short_at = {..}, cyclic = {..} }.
--- CONSERVATIVE by design: D_other is the gross downstream demand, i.e.
--- the sibling branch is assumed hungry even where other rows' supply
--- joins it downstream. Static planned rates cannot separate the two
--- live outcomes: battery-equipment-1 (sibling subtree fed 27.5 of its
--- 27.5 by other rows, starved live) and lightning-rod-1 (same 27.5/27.5
--- shape, passed live at A 4875; V15 costs it +285 tiles). A false
--- positive costs area or a classic fallback; a false negative ships a
--- factory running at half rate.
+-- Check what the placed belt network delivers, even when the planned
+-- trunks can cover demand. A splitter divides its incoming rate equally
+-- when both branches want it, and sends unused capacity to the other side.
+--
+-- Each sink takes what it needs before forwarding the rest. Treat the other
+-- branch as fully demanding its share. This conservative estimate can
+-- reject a layout that has enough additional supply downstream. Skip
+-- cycles and flows whose external or untracked sources make the delivered
+-- rate uncertain. Return `{ short, short_at, cyclic }`.
 verify.FLOW_TOL = 0.05
 local function flow_deliver(belts, plan, tol, missing)
 	local by_tile, by_unit = {}, {}
@@ -2089,16 +2050,11 @@ function B.compact(a, vs)
 		end
 		g_c.lane_worst = round(worst, 4)
 		g_c.lane_worst_at = worst_at -- which lane (S2 calibration of u)
-		-- V14: trunk coverage. A flow split into parallel trunks feeds each
-		-- consumer bin from ITS rows only, so every bin's rows must supply
-		-- at least the bin's demand: rows are whole machines, and an early
-		-- bin's overshoot cannot reach a later one (stage S2 find: green-45
-		-- at 3-machine circuit rows binned its cable at 25, 25, 25, 25, 25
-		-- and 10/s for six 22.5/s bins, and ran at 0.87-0.91 of plan while
-		-- every static group passed)
+		-- Check each parallel trunk against its own consumers. Excess output on
+		-- one trunk cannot make up for a shortfall on another.
 		for _, tc in ipairs(routes.trunk_cover or {}) do
 			local d, sup = tc.demand or 0, tc.supply or 0
-			-- 0.2.2: rows fed from unlimited supply cover at capacity
+			-- rows fed from unlimited supply cover at capacity
 			-- (router capacity = their full-speed rate; planned otherwise)
 			local capy = tc.capacity or sup
 			if sup < d * (1 - 1e-6) - 1e-9 and capy < d * (1 - 1e-6) - 1e-9 then
@@ -2142,23 +2098,13 @@ function B.compact(a, vs)
 			else
 				local price
 				if sl.bulk then
-					-- S12: a bulk-class stamp is certified against
-					-- its OWN demand (bulk_need, recorded at stamp
-					-- time), never the configured class's price -
-					-- the configured inserter stays every other slot.
-					-- DESIGN 4.7: near and DI slots ONLY - a bulk
-					-- record on any other kind is a stamp-site bug
-					-- (the machine-checked half of that invariant;
-					-- layout.bulk_for is the decision point)
+					-- Bulk inserters are allowed on near and direct-insertion slots. Check
+					-- the recorded demand against their calibrated throughput.
 					if sl.kind ~= "near" and sl.kind ~= "di" then
 						why = "bulk class outside near/di"
 					end
 					if not why then
-						-- S12 fix round: the rate check must never
-						-- mask the class check - a stamp whose kind
-						-- is outside near/di is a stamp-site bug and
-						-- outranks a rate complaint (the class
-						-- failure is reported, never overwritten)
+						-- Report an invalid slot or inserter class before checking throughput.
 						local okB, bips = pcall(protos.inserter_throughput,
 							e.name, a.force)
 						if not okB or not bips
@@ -2196,11 +2142,8 @@ end
 function B.flow(a, vs)
 	if a.u and a.built.belt_set then
 		local g_c = vs.groups.compact
-		-- V15: delivered flow over the built belts (flow_deliver above).
-		-- Inside the u block like V5/V14: compact candidates AND the
-		-- engine's in-job classic reference (the job's u rides every eval),
-		-- never the classic GUI build (no verify) - classic blueprints
-		-- cannot move (G-HASH); the reference's ok_classic can.
+		-- Run the delivered-flow check for Compact candidates and the Classic
+		-- reference used by Compact. Standalone Classic builds skip it.
 		local fd = flow_deliver(vs.b.belts, a.built.plan or {}, verify.FLOW_TOL,
 			(a.result or {}).missing)
 		g_c.flow_short = fd.short
@@ -2298,8 +2241,7 @@ function verify.check_b(a, vs, sliced)
 	until sliced
 end
 
--- the harness-comparable digest: pass per group (the S1 gate compares it
--- with the harness's static verdicts), plus the failure counters
+-- Return pass results by group and the failure counters for test reports.
 function verify.digest(rep)
 	local pass = {}
 	for k, g in pairs(rep.groups) do pass[k] = g.pass and true or false end

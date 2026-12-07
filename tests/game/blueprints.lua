@@ -9,7 +9,8 @@ local dirs={[0]={0,1},[4]={-1,0},[8]={0,-1},[12]={1,0}} -- outward, opposite the
 local cases={{"chemical-classic","classic","chemical-science-pack",100},
   {"chemical-compact","compact","chemical-science-pack",100},
   {"items-classic","classic","automation-science-pack",45}}
-local gui_cases={{"mining","classic","iron-ore",60},cases[1],
+local gui_cases={{"mining","classic","iron-ore",60},
+  {"chemical-classic","classic","chemical-science-pack",200,2},
   {"items-compact","compact","automation-science-pack",45},
   {"large-classic","classic","chemical-science-pack",220}}
 local force,current,index,gui_started,fixture_state
@@ -40,7 +41,7 @@ local function inspect(name,bp,expected)
   s.request_to_generate_chunks({0,0},math.ceil(math.max(-xmin,-ymin,xmax,ymax)/32)+1)
   s.force_generate_chunk_requests()
   local ghosts=bp.build_blueprint{surface=s,force=force,position={0,0},build_mode=defines.build_mode.forced}
-  assert(#ghosts==#entries,"blueprint placement count")
+  assert(#ghosts==#entries,("Blueprint placed %d of %d entities."):format(#ghosts,#entries))
   local ports,products,panels,seen,matched={},{},{},{},{}
   local row={name=name,objects=#entries,machines=0,ports={},fallbacks=0,geometry_errors={}}
   for _,g in ipairs(ghosts) do
@@ -62,7 +63,7 @@ local function inspect(name,bp,expected)
     if p.display then
       local panel=assert(s.find_entity("display-panel",point(e,p.display.x-p.x,p.display.y-p.y)),
         "missing product display "..key(p))
-      assert(panel.display_panel_text==(locale=="ru" and "Продукция" or "Product"),"wrong output label")
+      assert(panel.display_panel_text==(locale=="ru" and "Выход" or "Output"),"wrong output label")
       local icon=panel.display_panel_icon
       assert(icon and icon.name==p.name and (icon.type or "item")==p.type,"wrong output icon")
       assert(not matched[panel.unit_number],"shared product display")
@@ -210,10 +211,12 @@ local function build(spec)
 end
 
 local function build_gui(spec,player)
-  local name,mode,target,rate=table.unpack(spec)
+  local name,mode,target,rate,segments=table.unpack(spec)
   if not gui_started then
     gui_started=game.tick
-    remote.call("aether-architect-gui-test","create",player,target,rate,prefs(mode),locale)
+    local options=prefs(mode)
+    options.segments=segments
+    remote.call("aether-architect-gui-test","create",player,target,rate,options,locale)
     if name~="mining" then
       local queued=remote.call("aether-architect","jobs")
       assert(#queued==1 and queued[1].owner=="gui","no factory GUI job")

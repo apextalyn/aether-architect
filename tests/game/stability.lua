@@ -1,7 +1,5 @@
--- Targeted 0.4.3 checks: mod load, shared machine limit, staged classic
--- build, compact cancellation and staged-build initialization failure.
--- Runs only in the disposable profile created by
--- tools/stability_check.py. It never touches user saves.
+-- Check generation, cancellation, and cleanup in the isolated Factorio
+-- profile created by tools/stability_check.py.
 local P = require("__MOD__/scripts/pipeline")
 local Piper = require("__MOD__/scripts/piper")
 local Protos = require("__MOD__/scripts/protos")

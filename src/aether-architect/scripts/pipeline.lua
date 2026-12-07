@@ -1,31 +1,22 @@
--- Pipeline: the GUI-independent build and solve pipeline.
+-- Solve production plans and build blueprints for the planner and remote callers.
 --
 --   pipeline.solve{ plan_surface, force, targets, prefs }
---       -> solver result (+ global_power), or nil, "no-targets"
+--       -> solver result (+ global_power), or nil, error, detail
 --   pipeline.build{ plan_surface, stamp_surface, force, result, targets,
 --                   prefs, origin, keep, blueprint, mode, trace }
 --       -> { area, w, h, plan, routes, pipes, gp, belt_set, ... }
---
--- The planner and remote interface both use this pipeline.
 --
 -- `targets` are GUI rows: { kind = "item"|"fluid", name, rate } with the
 -- rate in prefs.unit ("s", "min" or "belt"). `prefs` is the GUI's prefs
 -- table: { unit, belt, inserter, surplus, segments, recipe_for,
 -- machine_for, external }.
 --
--- `mode` ("classic" by default) is threaded into every library call.
--- "compact" runs the Compact & tidy engine (scripts/compact.lua): it evaluates candidates through
--- pipeline.build_one(args, cand) and ships the winner, or exactly the
--- classic build. Test modes: "compact-identity" ships the compact-identity
--- candidate as is, "compact-forcefail" makes every candidate fail (the
--- classic fallback). Any other string builds classic.
--- pipeline.build_one(args, cand) is one build: cand == nil is today's
--- classic build, a candidate threads into geo_ctx, layout.stamp,
--- router.route and piper.route (built.cand, built.geometry).
--- args.created (optional, a list): every entity the build creates is
--- appended to it (the build is traced). The compact engine uses it to
--- remove exactly what an evaluation built; nothing else is touched.
---
+-- A nil candidate builds Classic. Compact evaluates candidates through
+-- build_one and exports the selected build or a Classic fallback.
+-- The caller reserves a clear stamp area. Preparing a build clears everything
+-- inside that area. The optional args.created list records the objects created
+-- during evaluation so candidate cleanup can remove them.
+
 local supply = require("scripts.supply")
 local heat = require("scripts.heat")
 local solver = require("scripts.solver")
@@ -81,16 +72,9 @@ function pipeline.surplus_value(k)
 	return pipeline.SURPLUS[pipeline.surplus_index(k)].value
 end
 
--- SEGMENTS: build the plan as N identical tiles instead of one monolith.
--- Purely a solve-time division — each target's rate is divided by N, so the
--- blueprint IS one segment and the player places N copies to hit the asked
--- rate. Nothing downstream knows or cares: layout, router and piper see an
--- ordinary smaller plan. That keeps the feature free of the phase-3 2D
--- placement work, at the cost of per-segment integer rounding (each step
--- rounds its machine count up independently, so N segments provision
--- slightly more than the monolith) and of each segment carrying its own
--- routing margins and supply chests. Users asked for this because one
--- 96x169 ribbon can't be threaded around cliffs; 8 tiles of 35x32 can.
+-- Divide the target rates before solving so the blueprint shows one of N
+-- identical copies. Each copy needs its own connections, and rounding its
+-- machine counts can add machines to the combined design.
 pipeline.SEGMENTS = { 1, 2, 3, 4, 6, 8 }
 function pipeline.segments_index(n)
 	for i, v in ipairs(pipeline.SEGMENTS) do
@@ -143,8 +127,7 @@ function pipeline.solve(args)
 		local proto = prefs.belt and prototypes.entity[prefs.belt]
 		mult = ((proto and proto.belt_speed) or 0.03125) * 480
 	end
-	-- one segment carries 1/N of the asked rate; everything downstream
-	-- (tree, machine counts, blueprint) then describes that single tile
+	-- The result describes one copy, including its machine counts and rates.
 	local segments = pipeline.segments_of(prefs)
 	for i, t in ipairs(args.targets or {}) do
 		local rate = tonumber(t.rate)
@@ -191,23 +174,14 @@ function pipeline.solve(args)
 		recipe_overrides = prefs.recipe_for,
 		machine_overrides = prefs.machine_for,
 		external = external,
-		-- S9 (DESIGN.md 4.7): opt-in anatomy pricing (S9 review F6: the
-		-- ONLY caller that sets it is the harness for the
-		-- "compact-anatprobe" kind — there is no preview solve; the GUI
-		-- never ticks it). With it, every effective_crafts in the solver
-		-- delegates to anatomy.eff_crafts (scripts/anatomy.lua).
+		-- Compact can estimate inserter throughput using the slot model.
 		anatomy = prefs.anatomy or nil,
-		-- S10 (DESIGN 4.7): opt-in lane2 anatomy pricing, same opt-in
-		-- discipline as anatomy (probe kinds only; classic inert)
+		-- Forward the lane-sharing option. The layout tests it for each candidate.
 		lane2 = prefs.lane2 or nil,
-		-- S11 (DESIGN 4.7, C5): opt-in direct-insertion fuse, same
-		-- opt-in discipline (probe kinds only; classic and the accepted
-		-- compact kinds never set it, so their solves stay byte-identical)
+		-- Mark eligible producer and consumer steps for direct insertion.
 		di = prefs.di or nil,
-		-- S12 (DESIGN 4.7 hardware): opt-in machine policy (the
-		-- compact-anatprobe-mp kind only; the solve ranks the
-		-- AUTOMATIC machine pick by tiles per productivity-adjusted
-		-- craft - overrides and every other caller untouched)
+		-- The optional machine policy ranks automatic choices by tiles per
+		-- productivity-adjusted craft. Explicit machine choices take priority.
 		machine_policy = prefs.machine_policy or nil,
 	}
 	for _, target in ipairs(targets) do
@@ -219,11 +193,8 @@ function pipeline.solve(args)
 			return nil, "target-unavailable", { type = target.type, name = target.name }
 		end
 	end
-	-- captured at solve time with the rest of the surface context: real
-	-- space platforms power everything through the foundation (global
-	-- electric network), so the layout must plant NO poles for them —
-	-- decided by the surface the plan is FOR, not the scratch lab it is
-	-- stamped on (which never has one)
+	-- Read the destination's power network. A space platform with a global
+	-- network needs no poles in the blueprint.
 	result.global_power = args.plan_surface.has_global_electric_network
 	return result
 end
@@ -236,15 +207,9 @@ end
 -- `created` (optional, args.created): every entity the build created is
 -- appended to it, so the compact engine can remove exactly what one of its
 -- evaluations built and nothing else on the caller's surface.
--- `pending` (optional): the retry bookkeeping, kept by a staged build
--- across its stages. `deact` (optional, the compact job's staged builds):
--- every inserter is created disabled (disabled_by_script; `active` is read
--- only in 2.1) and listed there, so nothing moves an item into a machine (a
--- furnace would take its recipe) or onto the ground while the build stands
--- on the lab between slices (a powered lab: a platform's global network); a
--- kept build is enabled again before anyone sees it. The checks read
--- inserter positions, never the flag. Loaders stay as they are: one nobody
--- registered with EE is inert.
+-- A staged build tracks disabled inserters so they cannot move items on
+-- the temporary surface between slices. A kept build re-enables them before
+-- delivery. `pending` tracks placement retries between stages.
 -- failures == nil: no failure is recorded (the stand-in only disables).
 local DEACT = { ["inserter"] = true }
 local function traced_surface(real, failures, created, pending, deact)
@@ -398,11 +363,8 @@ function pipeline.build(args)
 	return pipeline.build_one(args, nil)
 end
 
--- The compact ctx (DESIGN.md 3.2) for a candidate: exactly the ctx
--- build_one sizes and stamps that candidate with (the classic geo_ctx plus
--- the candidate and the solver's inserter prices, the same calls
--- pipeline.solve makes), so the engine's pure geometry (seeds, P1) and its
--- builds agree
+-- Use the same geometry inputs when predicting a candidate's footprint and
+-- building it, including the solver's inserter throughput estimates.
 function pipeline.compact_ctx(args, cand)
 	local result = args.result
 	local force = args.force
@@ -419,12 +381,8 @@ function pipeline.compact_ctx(args, cand)
 	for k, rate in pairs(result.missing) do
 		externals[k] = rate
 	end
-	-- 0.2.2 round 3: items whose producing recipe puts MORE than one item
-	-- on its output belt (by-products, returned catalysts such as the
-	-- asteroid chunks a crusher hands back). A lane2-packed far row must
-	-- not be fed from such a belt: a third item reaching the packed row
-	-- has no taker and jams both lanes (r022k-ll2: space-science sandbox
-	-- ran at 0.02 with chunks on the carbon/ice row)
+	-- Keep belts that carry by-products or returned catalysts out of shared
+	-- far rows. A third item could stall both lanes when no inserter takes it.
 	local multi_out = {}
 	for _, st in ipairs(result.steps or {}) do
 		local r = st.kind ~= "spoil" and st.recipe and prototypes.recipe[st.recipe]
@@ -457,13 +415,11 @@ function pipeline.compact_ctx(args, cand)
 		multi_out = multi_out,
 		ins_ips = ins_ips,
 		long_ips = long_ips,
-		-- S12 (DESIGN 4.7 hardware): the bulk class's stamp-ready facts
-		-- (nil when the class is not buildable here); the bulk knob's
-		-- qualification and the bulk stamp's records read this
+		-- The build and verifier use these bulk inserter details when the force
+		-- can build that inserter.
 		bulk = (st and st.bulk) or protos.bulk_info(
 			protos.buildable_items(force), force),
-		-- the router's target item keys (B1: a multi-row target's stub
-		-- needs rows below its last sub-row)
+		-- Reserve space for the output connector of a target that spans several rows.
 		targets = pipeline.target_keys(args.targets), heating = heat.required(args.plan_surface) }
 end
 
@@ -487,9 +443,7 @@ function pipeline.static_of(args, buildable)
 	}
 end
 
--- protos.buildable_items in steps, for the compact job's slices (on a
--- small plan the scan of every recipe costs about as much as the whole
--- classic build): the same set, a recipe at a time in name order.
+-- Collect buildable items in batches, reading recipes in name order.
 --   sc = pipeline.static_begin(args)
 --   pipeline.static_step(args, sc, n) -> true once every recipe is read
 --   pipeline.static_of(args, sc.items)
@@ -515,27 +469,12 @@ function pipeline.static_step(args, sc, n)
 	return last >= #sc.names
 end
 
--- One build of the plan. cand == nil: the classic build, exactly as
--- pipeline.build has always done it. A compact candidate (DESIGN.md 3.2)
--- joins geo_ctx (with the inserter rates the solver priced), so measure,
--- suggest_width and stamp read the one layout.geometry; the router and
--- piper pick their cost profiles from it.
---
--- STAGED (stage S3, DESIGN.md 3.7): the compact job runs one build over
--- several slices.
---   bs = pipeline.build_begin(args, cand)         sizes and contexts (pure)
---   built = pipeline.build_step(args, bs, budget) the next stage; the built
---                                                 table after the last one
--- Stages, in order: "gen" (the lab impersonates the plan surface, chunks),
--- "stamp" (clear the area, layout.stamp), "route" (router passes), "emit"
--- (the routes' entities), "pipe" (piper), "prune" (poles, then the
--- caller's blueprint and keep). budget = { exp = A* expansions, pops =
--- pipe search steps, prune = work units } per call: the route, pipe and
--- prune stages may then stop part-way and the next call goes on
--- (scripts/router.lua, piper.lua, layout.prune_step). bs is
--- plain data (plus the lists of created and deactivated entities), so a
--- job keeps it in storage between slices. build_one runs every stage at
--- once, without a budget: the statements it always ran, in the same order.
+-- Classic and Compact use the same staged build. A Compact candidate supplies
+-- the geometry and routing choices used to size, stamp, and route the plan.
+-- build_begin prepares state, and build_step returns the build after the last
+-- stage. The router, pipe search, and pole pruning can yield when the current
+-- slice's work budget is exhausted. State and entity lists persist in storage
+-- between slices. `build_one` runs the stages in one call without a budget.
 -- Engine-only args (scripts/compact.lua): static (pipeline.static), fast
 -- (memoised A* heuristic, heap pipe search: the same layouts, faster),
 -- deact (a list: inserters are built disabled and listed), count_h (the
@@ -564,9 +503,8 @@ function pipeline.build_begin(args, cand)
 	local buildable = (not st) and protos.buildable_items(force) or nil
 	local belt_set = st and st.belt_set or protos.belt_set(buildable, prefs.belt)
 
-	-- items nothing produces get auto-provisioned supply chests; missing
-	-- fluids get infinity pipes, while solver-expanded fluids are piped
-	-- from their producer block by the piper
+	-- Provide external inputs at marked connections. The pipe router connects
+	-- fluids produced in the plan to the machines that use them.
 	local externals = {}
 	for k, rate in pairs(result.missing) do
 		externals[k] = rate
@@ -585,7 +523,7 @@ function pipeline.build_begin(args, cand)
 	local exports = fluid_exports(args.targets, result.steps)
 	local geometry
 	if cand then
-		-- the compact ctx (DESIGN.md 3.2): one ctx for measure,
+		-- the compact ctx: one ctx for measure,
 		-- suggest_width and stamp, plus the solver's inserter prices
 		geo_ctx = pipeline.compact_ctx(args, cand)
 		if next(exports) then geo_ctx.edges, geo_ctx.fluid_exports = result.edges, exports end
@@ -670,7 +608,7 @@ function STAGE.stamp(args, bs)
 	local scratch = args.stamp_surface
 	local result = args.result
 	local area, cand, geo_ctx = bs.area, bs.cand, bs.geo_ctx
-	-- Another queued job may have used the shared lab after chunk generation.
+	-- A queued caller sharing the surface may have built here since chunk generation.
 	protos.copy_surface_properties(args.plan_surface, scratch)
 	clear_area(scratch, args.clear_area or area)
 
@@ -744,8 +682,7 @@ function STAGE.pipe(args, bs, budget)
 	}
 	local pipes
 	if args.fast then
-		-- the compact engine: the resumable piper (the same pipes), at
-		-- most budget.pops search steps per call
+		-- Continue the pipe search for at most `budget.pops` steps this slice.
 		bs.pipe_calls = (bs.pipe_calls or 0) + 1
 		bs.ps = bs.ps or piper.route_begin(params)
 		if not piper.route_step(params, bs.ps, budget and budget.pops) then return end
@@ -762,15 +699,11 @@ end
 function STAGE.prune(args, bs, budget)
 	local result = args.result
 	local area, cand = bs.area, bs.cand
-	-- stamp places poles generously; now that every belt is down, take
-	-- back every pole that powers nothing and isn't a needed relay — dead
-	-- pole columns down the routing margin otherwise ship in the blueprint
-	-- compact exact poles (DESIGN.md 4.2): the redundant prune and the
-	-- wires follow the classic prune
+	-- Keep poles that power a machine or connect the grid. Compact's exact pole
+	-- layout also removes poles with duplicate coverage and restores the wiring.
 	local exact = cand and cand.poles == "exact" and not result.global_power
 	if args.fast then
-		-- the compact engine: the resumable prune (the same poles go), its
-		-- scan in one call, then at most budget.prune work units per call
+		-- Scan once, then prune within the slice's work budget.
 		if not bs.pruned then
 			if not bs.prs then
 				bs.prs = layout.prune_begin(build_surface(args, bs), area)
@@ -864,7 +797,7 @@ function pipeline.summary(built)
 	local out = { area = built.area, w = built.w, h = built.h, gp = built.gp,
 		belt_set = built.belt_set, pole = built.pole, mode = built.mode,
 		loader = built.loader, pipe = built.pipe, failures = built.failures }
-	-- compact engine report and the candidate's geometry (DESIGN.md 3.4)
+	-- compact engine report and the candidate's geometry
 	out.compact = built.compact
 	out.geometry = layout.geometry_digest(built.geometry)
 	out.cand_key = built.cand and built.cand.key or nil
@@ -895,20 +828,14 @@ function pipeline.summary(built)
 	p.pipe_sinks = plan.pipe_sinks
 	p.fluid_exports = plan.fluid_exports
 	p.blocked = plan.blocked
-	-- compact stamps record every priced inserter (V13's slot audit); the
-	-- harness runs verify on this digest (classic plans have no slots)
+	-- Keep Compact's inserter slot records for the verifier. Classic has no slot records.
 	p.slots = plan.slots
-	-- S10 (DESIGN 4.7): the lane2 junction records (packed far rows);
-	-- the harness's lane-purity and round-trip checks read them
+	-- The verifier uses the shared far rows' junction records.
 	p.junctions = plan.junctions
-	-- S11 (DESIGN 4.7, C5): the fused-pair records (P/C indices, k,
-	-- inserter cells); the harness's DI audit and gates read them
+	-- Keep the producer and consumer indices and inserter cells for each direct-insertion group.
 	p.di_groups = plan.di_groups
-	-- S12 (DESIGN 4.7 hardware): the bulk class facts the stamp recorded
-	-- (name/ips/derate/bonus) - V13 audits every bulk slot's entity name
-	-- against them, so the digest MUST carry them (the scalar loop above
-	-- drops tables; the live barrel run failed 88 bulk slots on
-	-- 'bulk class not the planned one' with plan.bulk_info nil here)
+	-- The verifier needs the bulk inserter's name, throughput, calibration factor,
+	-- and researched capacity bonus to check the exported slot records.
 	p.bulk_info = plan.bulk_info
 	out.plan = p
 	out.routes = built.routes

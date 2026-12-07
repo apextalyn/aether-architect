@@ -1,27 +1,15 @@
--- Aether Architect — control-stage glue.
---
--- Flow: shortcut opens the planner GUI (scripts/gui.lua) -> declare products
--- + rates, pick belt/inserter tiers -> Solve previews machine counts ->
--- Create blueprint synthesizes the factory with real entities on a hidden lab
--- surface (scripts/layout.lua + scripts/router.lua), snapshots it into a
--- blueprint, and puts it in the cursor. The player places it wherever they
--- like; ordinary external belt/pipe inputs with resource displays mark every
--- raw input.
---
--- Per-player planner state lives in storage.ui[player_index]:
---   { targets, prefs, result } — persists across sessions of the GUI.
--- Compact & tidy layouts and large classic layouts are built by tick-chunked
--- jobs (scripts/jobs.lua, state in storage.compact_jobs): on_tick runs their
--- slices; leaving, removal and a configuration change cancel them.
+-- Load the planner and expose the same solve and build pipeline to remote callers.
+-- The planner saves targets and preferences per player. Factory generation uses
+-- a queue, with each player's temporary build on a separate surface.
+-- Remote callers must reserve an empty build area on their stamp surface.
 
 local gui = require("scripts.gui")
 local pipeline = require("scripts.pipeline")
 local jobs = require("scripts.jobs")
 
--- Remote interface for test harnesses and other mods: the same pipeline
--- the GUI runs (scripts/pipeline.lua), returning serialisable summaries.
+-- Remote callers use the same pipeline as the planner and receive plain data.
 --   remote.call("aether-architect", "solve", { plan_surface, force, targets, prefs })
---     -> solver result (+ global_power), or { error = "no-targets" }
+--     -> solver result (+ global_power), or { error, detail }
 --   remote.call("aether-architect", "build", { plan_surface, stamp_surface, force,
 --       result, targets, prefs, origin = {x, y}, keep = true, mode, trace,
 --       blueprint = <LuaItemStack, optional> })
@@ -54,17 +42,16 @@ remote.add_interface("aether-architect", {
 		out.result = solved
 		return out
 	end,
-	-- The Compact & tidy JOB, the planner's tick-chunked path (scripts/
-	-- jobs.lua), for test harnesses: build's args (no blueprint: the job
-	-- makes its own) plus
+	-- Start a queued build with the same arguments as build, except the job
+	-- allocates its own blueprint stack when a blueprint is requested.
 	--   blueprint_out = true   the result carries the blueprint string
 	--   on_done = { interface, func }   remote.call(interface, func, id, out)
 	--       when the job ends: out = pipeline.summary(...) (+ blueprint,
 	--       entity_count) and out.job (slices, evaluations, ticks), or
 	--       { error } / { cancelled }
 	--   profile = "<label>"    every slice is logged as
-	--       "AETHER-ARCHITECT-TIMING <label>#sNN-<phase> Duration: ..."
-	--   -> { id }, or { error = "no-targets" }, or { error = "bad-args: ..." }
+	--       AETHER-ARCHITECT-TIMING <label>#sNN-<phase>.<stage> Duration: <ms>ms
+	--   -> { id }, or { error, detail }
 	--      (surfaces/force not valid LuaObjects, origin not {x, y} numbers:
 	--      nothing is queued)
 	job_start = function(args)
@@ -105,13 +92,11 @@ end)
 script.on_configuration_changed(function(event)
 	storage.ui = storage.ui or {}
 	jobs.init()
-	-- a job of the old code stops: its state may not fit the new code.
-	-- Cancelling removes what it has standing on the lab (the candidate
-	-- between two slices, compact.job_abort)
+	-- Pending jobs may hold build state from an older version. Cancel them and
+	-- remove their temporary entities before restoring the planner.
 	jobs.cancel_all("configuration")
 	if event.mod_changes[script.mod_name] then gui.remove_legacy_scratch() end
-	-- a planner left open in the save is restored with its OLD layout;
-	-- rebuild it so new buttons/fields show up after an update
+	-- Rebuild open planners to show any controls added by the update.
 	for _, player in pairs(game.players) do
 		if player.gui.screen["aether-architect-frame"] then gui.open(player) end
 	end
@@ -120,7 +105,7 @@ end)
 -- One generation slice per tick while the queue has work.
 script.on_event(defines.events.on_tick, jobs.on_tick)
 
--- a player who leaves or is removed takes their job along
+-- Cancel pending work when the player leaves or is removed.
 script.on_event(defines.events.on_player_left_game, function(event)
 	jobs.cancel_player(event.player_index, "left")
 end)

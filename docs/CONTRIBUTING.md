@@ -2,7 +2,7 @@
 
 Open an [issue](https://github.com/apextalyn/aether-architect/issues) for a bug or feature request. For a planner bug, include the mod and Factorio versions, enabled mods, the surface, and the target products and rates. A small blueprint string or the report from **Settings → Save diagnostics** helps when it illustrates the problem. Review attachments before sharing. Send security reports [privately](SECURITY.md).
 
-Keep pull requests focused and include the checks you ran. The Factorio mod lives in `src/aether-architect/`, the Python tooling in `tools/`, and the tests in `tests/`. Update both English and Russian locale strings when player-facing text changes.
+Keep pull requests focused and include the checks you ran. The Factorio mod lives in `src/aether-architect/`, the Python tooling in `tools/`, and the tests in `tests/`.
 
 ## Build and test
 
@@ -15,4 +15,77 @@ python -m unittest discover -s tests
 
 The build writes the install ZIP, development ZIP, and checksum manifest under `dist/aether-architect/<version>/`. The offline suite builds in a temporary copy and runs without Factorio.
 
-For in-game verification, use a separate Factorio profile and the Sandbox or the supplied harnesses. The [Russian build and testing guide](BUILD_RU.md) covers the harnesses, LuaLS, and release acceptance.
+Run all in-game checks in a separate Factorio profile. Use Sandbox or the
+map editor for visual checks and the supplied harnesses for automated checks.
+Keep the main profile, saves, and installed mods out of test runs. After Lua
+changes, compare LuaLS diagnostics with the starting version of the affected
+code. Use the in-game checks that cover the changed behavior. Commands are
+in the [build and testing guide](BUILD_RU.md).
+
+## Editorial style
+
+Use plain, natural language in English and Russian. Say what happens and
+what the reader can do. Keep technical detail where it helps the reader.
+Use descriptive names for modules, functions, and variables. Keep identifiers
+that saves, interfaces, or diagnostics rely on. Use comments to explain a
+constraint or decision and keep dated experiments in the development history.
+
+Use this sentence as the main public description.
+
+> Plan production in Factorio and generate factory blueprints from target rates.
+
+Keep the slogan **From production goals to factory blueprints.** Introduce
+mining as an additional use. Use American English, sentence-case headings,
+and consistent terms. Distinguish the total target, target per copy,
+estimated output per copy, and measured output.
+
+Keep install, use, and example sections easy to scan. Keep the existing logo,
+social preview, and badges. Use real gameplay screenshots and refresh the
+images and captions when the workflow or layout they show changes. Give
+each image useful alt text. Keep credits and upstream attribution with the
+work they describe.
+
+Put player instructions and limits in the user guides, testing steps in the
+build guide, and dated results in the history. Match both locales for meaning
+and use the exact button labels in the guides. After a text change, check the
+affected EN/RU strings, exported blueprint names and descriptions, and links.
+Update the guides, localization, screenshots, and public copy where the
+change affects them.
+
+### Release notes
+
+Use the title `Aether Architect X.Y.Z`. Start with one sentence about the
+player benefit, then use **What's changed** and **Install and update**.
+Use **What's included** for a first release. Include compatibility and any
+action players need to take. Keep the title in the release title field and
+use the changelog for the detailed record. A small update can use one bullet.
+
+```markdown
+This update makes factory connections easier to identify.
+
+## What's changed
+
+- Item and fluid outputs are marked like inputs.
+
+## Install and update
+
+Requires Factorio 2.1. Space Age is optional.
+```
+
+### Factorio changelog
+
+Follow the [Factorio changelog format](https://lua-api.factorio.com/latest/auxiliary/changelog-format.html)
+and date each entry as `YYYY-MM-DD`. Keep the order **Features**, **Changes**,
+**Bugfixes**, **Compatibility**, **Known limitations**. Include only relevant
+categories. Start change entries with a verb in the past tense. Explain
+player-facing effects and retain significant limitations. Keep historical
+facts tied to their version and use the development history for implementation
+details and benchmark results.
+
+```text
+---------------------------------------------------------------------------------------------------
+Version: 0.6.1
+Date: 2026-12-07
+  Changes:
+    - Added markers for item and fluid outputs.
+```

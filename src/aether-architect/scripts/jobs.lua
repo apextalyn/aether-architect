@@ -1,5 +1,4 @@
--- Compact & tidy jobs: the engine (scripts/compact.lua) run tick-chunked,
--- so a compact blueprint never freezes the game for the whole search.
+-- Run one generation slice per tick across queued Classic and Compact jobs.
 --
 --   jobs.start{ owner, args, player_index, on_done, profile,
 --               blueprint_out }                        -> job id
@@ -9,24 +8,14 @@
 --   jobs.of_player(index) -> job or nil, jobs.status(id) -> digest or nil
 --
 -- State: storage.compact_jobs = { jobs = { [id] = job }, queue = { id .. },
--- seq, next_tick }. A job is plain data only: its pipeline args with the
--- surfaces and the force as index/name (looked up again every slice), its
--- own copies of the solver result, targets and prefs, and the engine's
--- job (compact.job_new). No closures, no coroutines, no LuaObjects, so it
--- survives save/load and a player joining mid-job sees the same state.
+-- seq, next_tick }. A job stores the surface indices and force name, a copy
+-- of the plan and preferences, and the current build state. That state can
+-- reference entities awaiting the next slice. Jobs resume from storage after
+-- a normal save and load. A configuration change cancels pending builds.
 --
--- Pacing: one slice per tick across all jobs, round robin
--- (the queue), and a slice is one engine step: ONE STAGE of an evaluation
--- or of the final build (stamp, a share of the routing, piping or pole
--- pruning, a third of verify, metrics, the removal ...), a chunk of the
--- force's recipes, or P1_CHUNK widths of the P1
--- enumeration (scripts/compact.lua "SLICES"). Budgets are counted in
--- evaluations, A* expansions and pipe search steps (compact.BUDGET, EXP_*,
--- SLICE_*), never in wall-clock time, so every client runs the same slices
--- with the same results. Between slices the candidate being evaluated (or
--- the final build) stands on the job's patch of the stamp surface with its
--- inserters disabled; the job's state lists it, and cancelling or a
--- failure removes it (compact.job_abort).
+-- Advance one job per tick and rotate through the queue. Each slice uses a
+-- fixed work budget so every client advances the same build. Inserters stay
+-- disabled between slices. A cancellation or failure removes the build.
 --
 -- Owners say what happens with a job's progress and its end:
 --   "gui"     the planner (scripts/gui.lua registers jobs.owners.gui):
@@ -94,10 +83,8 @@ local function is_obj(x, name)
 	return ok and n == name
 end
 
--- nil when spec.args can start a job, else why not. A job keeps only the
--- surfaces' indices and the force's name; storing a nil there (a
--- malformed remote job_start) used to fail every later slice and abort()
--- outside a pcall, and blocked cancel_all on a configuration change.
+-- Check that the job can store valid surface indices, a force name,
+-- and origin coordinates before queueing work.
 function jobs.check_args(a)
 	if type(a) ~= "table" then return "bad-args: args must be a table" end
 	if not is_obj(a.plan_surface, "LuaSurface") then
@@ -163,7 +150,7 @@ function jobs.start(spec)
 		local ok, engine = pcall(compact.job_new, job.args)
 		if not ok then return nil, "compact-init: " .. tostring(engine) end
 		job.engine = engine
-		-- tick-chunked: route budgets per slice, idle candidates (compact.lua)
+		-- Budget long routing work and keep inserters disabled between ticks.
 		job.engine.sliced = true
 	end
 	r.jobs[job.id] = job
@@ -227,10 +214,8 @@ end
 
 -- what the job has standing on its stamp surface goes (compact.job_abort)
 local function abort(job)
-	-- the surface lookup sits inside the pcall too: a job saved by 0.2.0
-	-- from a malformed remote call carries a nil index, and
-	-- game.get_surface(nil) raises (this runs in cancel_all on a
-	-- configuration change, which must clear such a job)
+	-- A malformed or older job may have no stamp surface. Protect cleanup
+	-- so cancellation can still remove the queue entry.
 	local ok, err = pcall(function()
 		local s = job.args.stamp_surface
 		local surface = s ~= nil and game.get_surface(s) or nil
@@ -281,7 +266,7 @@ end
 -- the job's pipeline args with live objects, or nil and why not
 local function live_args(job)
 	local a = job.args
-	-- nil-safe: a 0.2.0 save may hold a job queued with nil indices
+	-- Older saves can contain jobs with missing surface indices.
 	local ps = a.plan_surface ~= nil and game.get_surface(a.plan_surface) or nil
 	local ss = a.stamp_surface ~= nil and game.get_surface(a.stamp_surface) or nil
 	local force = type(a.force) == "string" and game.forces[a.force] or nil
@@ -337,8 +322,7 @@ local function run_classic_slice(job, args)
 		remove(job)
 		call_owner(job, "failed", tostring(built), args)
 	elseif built then
-		-- the staged build deactivated every inserter: a delivered
-		-- blueprint's machines must work again
+		-- Resume inserters before handing a kept build to its caller.
 		for _, e in ipairs(job.deact or {}) do
 			if e.valid then e.disabled_by_script = false end
 		end

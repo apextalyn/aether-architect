@@ -537,15 +537,25 @@ local function blueprint_label(player, st, built)
 				tostring(t.rate), sep, unit, t.kind or "item", t.name)
 		end
 	end
-	-- the rates above are what the player ASKED for; a segmented blueprint
-	-- only delivers its share, so say so on the label rather than shipping
-	-- a stack that claims a rate it can't make alone
+	-- The title shows the total target. Each copy supplies only its share.
 	local segments = segments_of(st)
-	local suffix = segments > 1
-		and string.format(ru and "  (сегмент 1/%d)" or "  (segment 1/%d)", segments) or ""
+	local goal, suffix = "", ""
+	if segments > 1 then
+		goal = ru and "Общая цель " or "Total target "
+		suffix = string.format(ru and " (копий: %d)" or " (place %d copies)", segments)
+	end
 	local c = built and built.compact
 	if c and c.winner == "compact" then suffix = suffix .. (ru and " (компактная)" or " (Compact)") end
-	return "Aether Architect: " .. table.concat(parts, "  ") .. suffix
+	return "Aether Architect: " .. goal .. table.concat(parts, "  ") .. suffix
+end
+
+local function set_blueprint_text(player, st, bp, built)
+	pcall(function() bp.label = blueprint_label(player, st, built) end)
+	local segments = segments_of(st)
+	if segments > 1 then
+		local copies = russian(player) and "Число копий для общей цели: %d." or "Place %d copies for the total target."
+		bp.blueprint_description = bp.blueprint_description .. "\n" .. string.format(copies, segments)
+	end
 end
 
 local function build_args(player, st, mode)
@@ -563,11 +573,6 @@ local function build_args(player, st, mode)
 	}
 end
 
--- The delivery half of "Create blueprint": the unpiped warning, the label, the blueprint
--- into the cursor (or the inventory), the chat notes, the planner closed.
--- `st` holds the targets and prefs the blueprint was built for; `headline`
--- (optional) adds the layout result to the success message. Returns
--- false when the blueprint could not be handed over.
 local function log_build_error(reason)
 	log("Aether Architect: " .. tostring(reason))
 	return { "aether-architect.error-log" }
@@ -597,15 +602,15 @@ local function unpiped_details(entries)
 	return message
 end
 
+-- Use the job's targets and show the layout result when one is available.
 local function deliver(player, st, bp, built, headline)
 	local plan, pipes = built.plan, built.pipes
 	local width, height = built.w, built.h
-	-- a fluid the solver expanded MUST reach its consumers — a silent
-	-- routing failure ships a blueprint with disconnected plumbing
+	-- Warn the player if an internally produced fluid still needs a connection.
 	if #pipes.unpiped > 0 then
 		player.print({ "aether-architect.unpiped", unpiped_details(pipes.unpiped) })
 	end
-	pcall(function() bp.label = blueprint_label(player, st, built) end)
+	set_blueprint_text(player, st, bp, built)
 
 	local delivered = false
 	if player.clear_cursor() and player.cursor_stack then
@@ -660,14 +665,12 @@ local function build_mine(player, st, bp)
 	return pipeline.build(args)
 end
 
--- A drill field for a mined target (scripts/miner.lua): stamped on the
--- scratch lab like a factory, snapshotted into a blueprint the player
--- drops over the ore patch.
+-- Export a drill field that the player can place over a deposit.
 local function do_mine_blueprint(player, st, dbg)
 	local inventory = game.create_inventory(1)
 	local bp = inventory[1]
 	bp.set_stack("blueprint")
-	-- drill fields are classic in both layout modes (decision 13.5)
+	-- Mining always uses the same layout.
 	local ok, built = pcall(build_mine, player, st, bp)
 	if not ok then
 		inventory.destroy()
@@ -678,10 +681,17 @@ local function do_mine_blueprint(player, st, dbg)
 	end
 	local width, height, field = built.w, built.h, built.field
 	local step = built.step
-	pcall(function() bp.label = blueprint_label(player, st) end)
-	bp.blueprint_description = russian(player)
-		and "Разместите на месторождении, подайте питание и заберите руду с восточной стороны."
-		or "Place over the deposit, supply power, and collect ore on the east side."
+	local ru = russian(player)
+	bp.blueprint_description = ru
+		and "Разместите чертёж на месторождении, подайте питание и забирайте добытые ресурсы с восточной стороны."
+		or "Place the blueprint over the deposit, supply power, and collect the mined resource on the east side."
+	if segments_of(st) > 1 then
+		bp.blueprint_description = bp.blueprint_description .. string.format(
+			ru and "\nЦель на одну копию: %.4g/мин. Оценка на одну копию: %.4g/мин."
+				or "\nTarget per copy: %.4g/min. Estimated per copy: %.4g/min.",
+			step.crafts_per_sec * 60, field.rate * 60)
+	end
+	set_blueprint_text(player, st, bp)
 	local entity_count = bp.is_blueprint_setup() and bp.get_blueprint_entity_count() or 0
 	if dbg then
 		dbg.size = { width = width, height = height }
@@ -978,9 +988,7 @@ end
 
 ------------------------------------------------------------- compact jobs
 
--- The planner's side of a Compact & tidy job (scripts/jobs.lua calls these
--- after its slices). A player who left has no job any more (control.lua
--- cancels it), so nothing here runs for one.
+-- Planner callbacks update progress and deliver results to connected players.
 
 local function job_player(job)
 	local p = job.player_index and game.get_player(job.player_index)
@@ -988,8 +996,7 @@ local function job_player(job)
 	return nil
 end
 
--- what the job's blueprint is built for: its own copies, the planner may
--- have been edited meanwhile
+-- Use the job's saved targets and settings if the player edited the planner.
 local function job_state(job)
 	return { targets = job.args.targets, prefs = job.args.prefs, result = job.args.result }
 end
@@ -1018,7 +1025,7 @@ jobs.owners.gui = {
 			if #pipes.unpiped > 0 then
 				player.print({ "aether-architect.unpiped", unpiped_details(pipes.unpiped) })
 			end
-			pcall(function() bp.label = blueprint_label(player, st, built) end)
+			set_blueprint_text(player, st, bp, built)
 			local setup = bp.is_blueprint_setup()
 			write_debug(player, st, {
 				size = { width = built.w, height = built.h },
@@ -1045,9 +1052,7 @@ jobs.owners.gui = {
 			return
 		end
 	end,
-	-- the job could not finish: its surface or force went away, or an
-	-- error the engine does not contain (it contains every evaluation's).
-	-- The classic layout is built instead, as classic mode would have.
+	-- Retry a failed Compact job in Classic when the build context still exists.
 	failed = function(job, err, args)
 		local player = job_player(job)
 		if not player then return end

@@ -1,11 +1,8 @@
 -- Pipe autorouter: connects intermediate fluids' export headers
 -- (plan.pipe_sources) to every consumer supply pipe (plan.pipe_sinks).
 --
--- Pipes have no lanes and, at factory scale, no meaningful throughput
--- limit — but they JOIN ON CONTACT: a plain pipe laid beside a foreign
--- network mixes the fluids, and a plain pipe on a machine's fluidbox
--- connection tile plumbs straight into the machine. So the model is the
--- inverse of the belt router's: adjacency is the hazard, not the tool.
+-- Adjacent pipes can join different fluids or connect to a machine.
+-- Keep each route clear of other networks and machine connections.
 --
 --   * Nodes are cells holding a PLAIN pipe. A surface step lays one
 --     plain pipe; it must sit on a free, in-bounds cell that is not a
@@ -23,8 +20,7 @@
 --     completed route joins the network, so later sinks may attach to
 --     earlier plumbing instead of walking back to the header.
 --
--- Costs count entities (surface pipe 1, hop 2) plus a whisker per cell
--- so long hops beat pipe carpets and short routes beat scenic ones.
+-- Price the number of pipes first and distance second.
 
 local protos = require("scripts.protos")
 
@@ -37,17 +33,9 @@ local DEF_DIR = { defines.direction.north, defines.direction.east,
 local OPP = { 3, 4, 1, 2 }
 local UG_SPAN = 10 -- pipe-to-ground max_underground_distance (base game)
 
--- Pipe cost profiles, chosen like the belt
--- router's: classic unless a compact candidate asks for a tidy routing
--- profile. classic IS today's search: surface step 1.05, hop 2 + 0.05 L
--- for L >= 3.
---   step              cost of one surface pipe
---   hop, hop_l, hop_min   an underground hop of length L >= hop_min costs
---                     hop + hop_l * L
--- tidy (stage S5) adds the (cell, dir) turn state (turn = elbow cost, the
--- flow direction a piece continues), the empty-span surcharge (hop_free:
--- a hop that buries nothing is a gratuitous pipe-to-ground pair) and the
--- Prim sink order (the sink nearest the grown network is piped first).
+-- Classic uses simple pipe and tunnel costs. The tidy profile charges for
+-- turns and unnecessary tunnels, and connects the closest remaining end first.
+-- An underground run of length L costs `hop + hop_l * L`, with L at least `hop_min`.
 local COSTS = {
 	classic = { name = "classic", step = 1.05, hop = 2, hop_l = 0.05, hop_min = 3 },
 	tidy = { name = "tidy", step = 1.0, hop = 1.5, hop_l = 0.05, hop_min = 4,
@@ -459,14 +447,9 @@ local function search(w, net, friendly, sink, bud, hold)
 	return rev
 end
 
--- A fluid made
--- in several separate rows has several source headers. net_from seeds the
--- network with ALL of them, so a sink that reaches any one header counts
--- as connected and the other rows' output has nowhere to go
--- (fluids.undrained: every ice-melting row but the nearest, r022v). Seed
--- with each fluid's FIRST header only and make the others sinks of their
--- own, so the route joins them. Only fluids with a real consumer; a plan
--- with one header per fluid gets plan.pipe_sinks and its seeds unchanged.
+-- Start each fluid network from one outlet. Route the other outlets to it
+-- as consumers, so every producing row can drain. Only join outlets for
+-- fluids with an actual consumer in the plan.
 -- Returns the sink list and the seeds per fluid.
 local function join_sources(plan, src)
 	local consumed = {}
@@ -500,7 +483,7 @@ local function sink_indices(plan, fluid)
 	return idx
 end
 
--- Prim step (DESIGN.md 3.6): the unconnected sink nearest the current
+-- Prim step: the unconnected sink nearest the current
 -- network - Manhattan distance to its nearest cell - is piped next; ties
 -- break on plan order. Returns the entry's position in idx (removed).
 local function nearest_sink(net, sinks, idx)
@@ -572,13 +555,8 @@ local function commit_chain(params, w, net, friendly, res, chain)
 	return true
 end
 
--- a chain may SELF-intersect: hop entrance/exit cells are
--- not Dijkstra nodes, so a later surface step can land on
--- one (a plain pipe over its own pipe-to-ground broke a
--- water main in half at scale) — and a hop's buried span
--- may cross an earlier same-axis piece of the same chain
--- (pair stealing). Validate; on conflict, block the cell
--- and re-search.
+-- Reject a path if a pipe overlaps its own buried run or opening.
+-- Block the conflicting cell and try again.
 local function chain_conflict(chain, sink)
 	local pieces = {} -- cell -> axis ("h"/"v") or "p" (plain)
 	local spans = {}
@@ -719,19 +697,10 @@ function piper.route(params)
 end
 
 
--- RESUMABLE ROUTE (stage S3, the compact engine's builds): piper.route as
--- an explicit state machine over its loops (the fluids, each fluid's
--- sinks, a sink's conflict retries) and the search in flight, with the
--- heap frontier (the same chains), so the compact job can stop after
--- `budget` frontier pops and go on in the next slice:
---   ps = piper.route_begin(params)
---   piper.route_step(params, ps, budget) -> true once done (ps.res is the
---       route's result), false when the budget ran out (call again)
--- ps is plain data: the scan's "x:y"-keyed maps, the fluid and sink in
--- progress, the search's frontier. Each chain is laid the moment it is
--- found, exactly as piper.route lays it; between slices those pipes stand
--- on the lab. ps.pops counts the frontier pops (the engine sizes its
--- slices with the classic reference's).
+-- Keep pipe search state between ticks, including the frontier and the
+-- next connection. Each completed route is placed immediately.
+-- `route_step` returns true when all routes are done and false when the
+-- budget runs out. The result is `ps.res`.
 function piper.route_begin(params)
 	local plan = params.plan
 	local res = { piped = 0, unpiped = {}, failed = 0 }

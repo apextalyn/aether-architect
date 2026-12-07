@@ -1,61 +1,16 @@
--- Shared slot model (stage S9, DESIGN.md 4.7): the one definition of what
--- slots a crafting block has, what rides each one, which inserter serves
--- it and at what items/sec the solver prices it. Both sides that mirror
--- this today (solver.lua effective_crafts 349-408 and layout.lua's stamp
--- rows, whose comments at 212/227/3203/4031 say "mirrors the solver's
--- effective_crafts") are meant to call THIS module once their pricing
--- flips (S10+). Until then the solver keeps its verbatim classic copy for
--- anat == nil (G-HASH: classic is frozen), and this module is the audit
--- oracle: anatomy.audit cross-checks the model against the built geometry,
--- the same two checks verify.lua's V13 runs on plan.slots (every recorded
--- slot holds an inserter of the recorded name, at least as fast as the
--- solver priced it) plus a model-vs-record cross-check.
+-- Model the item paths, inserters, and rates of a stamped production block.
+-- The near and far belts, side spur, output, catalyst pickup, and direct
+-- insertion slots carry the item assignments and inserter rates used by
+-- Compact pricing and verification.
 --
--- Slots (DESIGN.md 4.7): near, far, spur, out, di — each { items, inserter,
--- ips } or nil when the anatomy does not have it. `repick` is the sixth:
--- the catalyst re-pickup inserter layout stamps beside the output drop
--- (layout.lua 4008-4032, priced at ips / catalyst.repick); plan.slots
--- records it and V13 audits it, so the model carries it too. `di` is the
--- S11 direct-insertion slot: nil until S11 adds the anatomy.
+-- A chest pair may use the configured inserter on the far slot if it
+-- matches the required rate. A full catalyst recirculates through a pickup
+-- inserter. A partial catalyst still needs belt delivery for the net amount.
+-- Burner fuel uses the first free ingredient slot.
 --
--- Slot assignment (identical on both sides today):
---   * ingredient 1 rides the NEAR belt, served by the configured inserter;
---   * ingredient 2 rides the FAR belt, served by the long-handed inserter
---     (A8 chest_pair candidates stamp the configured inserter there
---     instead — layout.lua 672-686; the audit accepts the configured
---     name on far only when the exemption actually applied: the record
---     carries the stamp's chest_pair marker (plan.slots cp) AND
---     ins_ips >= long_ips — S9 review F2);
---   * ingredient 3 rides the side SPUR, served by the configured inserter;
---   * the item PRODUCTS leave through the OUT inserter (configured), unless
---     the demanded product is a fluid (east riser, no out inserter);
---   * a FULL catalyst never rides an input belt (re-pickup inserter);
---     a PARTIAL one rides with its amount netted by what the re-pickup
---     recovers;
---   * burner FUEL rides the slot after the real item ingredients;
---   * a RAW third ingredient swaps onto a belt row with a produced one
---     (loaders cannot feed a single spur cell) — the same swap the solver
---     prices and the layout stamps (solver 373-386, layout 209-224).
--- far exists only with two rows (>= 2 item ingredients and a machine at
--- least 2x2), spur only with a third ingredient on a two-row block — the
--- layout's stamping guards (layout.lua 231-232, 3476-3510).
---
--- eff_crafts is the pricing twin of the solver's verbatim copy (solver.lua
--- 349-408): same expressions, same order, driven from the anatomy context
--- anatomy.context builds. solver.effective_crafts(proto, machine, anat)
--- delegates here ONLY when anat ~= nil; the classic path never touches
--- this file. params.anatomy is an OPT-IN flag and its only caller today
--- is the S9 probe kind "compact-anatprobe" (compact.MODES), whose solve
--- runs every effective_crafts through eff_crafts (S9 review F6: there is
--- no compact preview solve).
---
--- Audit price semantics (S9 review F5): the price half of audit_record
--- runs only when the caller passes ctx.ins_ips / ctx.long_ips (the stamp
--- prices from pipeline.summary). ctx without prices audits entities,
--- names and the model cross-check only — the check is SKIPPED, never
--- silently passed as priced.
---
--- No globals; requires only scripts.protos.
+-- The solver uses this model when an anatomy context is supplied. The audit
+-- checks the stamped slots against the model and checks throughput when the
+-- caller supplies inserter rates.
 
 local protos = require("scripts.protos")
 
@@ -68,9 +23,7 @@ local function key(kind, name)
 	return kind .. "/" .. name
 end
 
--- Expected items per craft for one product entry — the same arithmetic the
--- solver uses (solver.lua 132-139); duplicated deliberately until the
--- pricing flip lets both sides call one copy (DESIGN.md 4.7).
+-- Expected item yield before machine productivity.
 local function expected_amount(product)
 	local amount = product.amount or ((product.amount_min + product.amount_max) / 2)
 	amount = amount * protos.product_probability(product)
@@ -80,9 +33,8 @@ local function expected_amount(product)
 	return amount
 end
 
--- The recipe a step runs, as a plain one-in/one-out proto for spoil steps
--- — the synthesis layout.lua's step_recipe (134-144) uses, so a spoil
--- "block" (buffer chest) models like any other step.
+-- Give chest spoilage a synthetic recipe so the slot model can treat it
+-- like an ordinary step with one input and one output.
 local function step_recipe(step)
 	if step.kind == "spoil" then
 		local result = step.item and step.item:match("^item/(.+)$")
@@ -95,13 +47,10 @@ local function step_recipe(step)
 	return prototypes.recipe[step.recipe]
 end
 
--- The belt-riding item ingredient list, highest-volume first: catalyst
--- netting, the (amount desc, name asc) sort, the raw-third swap and the
--- fuel tail — the single definition both mirrors copy (solver 352-393,
--- layout 191-230). ext(name) answers "does this item come from outside the
--- plan?" — solver passes its live `missing` lookup, layout passes
--- ctx.externals; nil behaves like "nothing external" (classic pricing).
--- Returns items, catalyst (protos.catalyst_of or nil).
+-- List belted ingredients in order of demand. Subtract the catalyst's
+-- return, move external ingredients to belt rows, and add burner fuel.
+-- `ext` identifies external ingredients. A missing lookup treats all
+-- ingredients as produced in the plan.
 local function belt_items(proto, catalyst, ext)
 	local items = {}
 	for _, ing in pairs(proto.ingredients) do
@@ -153,9 +102,8 @@ local function fuel_item(step, proto, machine, fuel_of)
 		amount = protos.energy_per_craft(proto, machine) / f.fuel_value }
 end
 
--- The demanded product is a fluid (thruster fuel): the product leaves
--- through the east riser and the block has no OUT inserter — the same
--- fluid_out test layout's step_geometry makes (245-251).
+-- A fluid product leaves through a pipe. Add an output inserter only
+-- when the same step also makes an item for a belt.
 local function demands_fluid(step, proto)
 	if step.kind == "spoil" then return false end
 	for _, p in pairs(proto.products) do
@@ -166,7 +114,7 @@ local function demands_fluid(step, proto)
 	return false
 end
 
--- The slot model for one stamped step (DESIGN.md 4.7).
+-- The slot model for one stamped step.
 --   step  a solver result step (recipe/machine/count/crafts_per_sec/item,
 --         optional fuel/seeder/kind) — the shape layout.stamp stamps
 --   ctx   { inserter, ins_ips, long_ips, externals } — the configured
@@ -190,7 +138,7 @@ function anatomy.slots(step, ctx)
 	local items = belt_items(proto, catalyst, ext)
 	local fuel = fuel_item(step, proto, prototypes.entity[step.machine], nil)
 	if fuel then items[#items + 1] = fuel end
-	-- 0.2.2 round 8: a packed row the stamp re-ordered (junction.ings_order)
+	-- a packed row the stamp re-ordered (junction.ings_order)
 	if ctx.ings_order then
 		local by, re = {}, {}
 		for _, it in ipairs(items) do by[it.name] = it end
@@ -204,21 +152,12 @@ function anatomy.slots(step, ctx)
 	local mproto = step.machine and prototypes.entity[step.machine]
 	if mproto then mw, mh = protos.footprint(mproto) end
 	local two = #items >= 2 and mw >= 2 and mh >= 2
-	-- a fluid product leaves through the east riser: the out inserter is
-	-- gone and the spur too — the east gap belongs to the riser (layout
-	-- step_geometry 245-251, spur = false at 422)
-	-- round 9: a co-product row leaves on a belt (layout co_item)
+	-- A fluid-only product needs the outer column for its pipe, so it leaves
+	-- no output inserter or space for a side feed.
 	local fluid_out = demands_fluid(step, proto) and not ctx.co_step
 	local spur = two and #items >= 3 and not fluid_out
-	-- S10 (DESIGN 4.7): the lane2-packed step - ingredients 2 AND 3 ride
-	-- one lane each of the far belt and the far (long-handed) inserter
-	-- picks up both, priced long_ips/(a2+a3); the spur slot disappears.
-	-- ctx.lane2 is set by anatomy.audit when the plan carries a junction
-	-- record for this step (layout.stamp registers one per packed row);
-	-- the mirrors below repeat layout.step_geometry's own guards so the
-	-- model can only pack where the stamp could have.
-	-- 0.2.2 round 5: four items - the packed far row (2, 3) plus the
-	-- spur (4), layout.step_geometry's `four`
+	-- A shared far belt carries one ingredient per lane. Its inserter must
+	-- cover the combined demand. A fourth ingredient can still use the side feed.
 	local four = #items == 4 and not protos.spoil_closure(items[4].name)[1]
 		and not protos.spoils_to_trigger(items[4].name)
 	local lane2 = ctx.lane2 and spur and (#items == 3 or four)
@@ -227,23 +166,9 @@ function anatomy.slots(step, ctx)
 		and not protos.spoils_to_trigger(items[3].name)
 		and not protos.spoils_to_trigger(items[2].name)
 	if lane2 and #items == 3 then spur = false end
-	-- S11 (DESIGN 4.7, C5): the fused DI pair. ctx.di_role is set by
-	-- anatomy.audit when the plan carries a di_groups record for this
-	-- step (layout.stamp registers one per fused block, keyed by the
-	-- CONSUMER's si; the producer's index is the record's si_p, located
-	-- from the solve's marks via layout.di_ppos - NO adjacency to the
-	-- consumer is guaranteed, e021f3e). A fused P has
-	-- no output hardware (its product leaves through the d-column
-	-- stacks; full_output on P is expected, DESIGN 8 S11 gate) and no
-	-- near row of its own (the band stamps P's feed inserter under the
-	-- CONSUMER's si, like every other band record) - so the model
-	-- prices no slots for it. A fused C loses the absorbed ingredient
-	-- from its belted list (it rides no belt, sink or trunk: fuse_di
-	-- deleted the cable/belt blocks between the steps) and gains the
-	-- di slot: k = mh machine-adjacent inserters per flank, the
-	-- configured inserter, filtered to the absorbed item, priced at
-	-- the configured ips (the probe-calibrated DERATE.di tightens the
-	-- eligibility gate in layout.di_pair, not this price).
+	-- A direct-insertion block records both steps under the consumer's index.
+	-- The producer has no output belt. The consumer's direct-insertion slot
+	-- replaces the feed for the item it receives from the producer.
 	local di_slot
 	if ctx.di_role == "P" then
 		items = {}
@@ -300,15 +225,9 @@ function anatomy.slots(step, ctx)
 	}
 end
 
--- Build the pricing context solver.effective_crafts hands to eff_crafts
--- when anat ~= nil: the inserter prices, the live `missing` table
--- (the raw-third swap reads it as solve progresses, exactly as the solver's
--- closure does) and the cached burner-fuel lookup.
--- S9 review F5: a missing inserter_ips would leave eff_crafts silently
--- UNCAPPED (its `if not ips then return cap end` early-out), so the
--- delegation path must not be able to build such a context by accident —
--- error instead. The audit's price half keeps its own skip semantics
--- (ctx without prices audits entities/names/model only; HARNESS.md).
+-- Keep the live external-input lookup. The solver can discover new inputs
+-- while it works. Require inserter rates so a missing estimate cannot
+-- silently skip the throughput limit.
 function anatomy.context(params)
 	local ips = params.inserter_ips
 	if not ips then
@@ -323,30 +242,13 @@ function anatomy.context(params)
 		fuel_of = params.fuel_of,
 		force = params.force,
 		belt_input = params.belt_input,
-		-- S10 fix12 (s10v-eswp additivity): the solve NEVER packs.
-		-- params.lane2 arrives from prefs.lane2 (the harness's
-		-- compact-anatprobe-lane2 kind) and used to switch eff_crafts
-		-- to the packed far cap long_ips/(a2+a3) - but the solve runs
-		-- ONCE and its result.steps feed the classic reference, the
-		-- facts/widths and EVERY L0 arm, so a packed price that
-		-- raised a step's cap changed machine counts (sw-steam-engine-1
-		-- count 2 -> 3, sw-fast-inserter-10 5 -> 7, sw-radar-1 2 -> 3
-		-- ...) and re-stamped the whole plan: the classic winner's
-		-- blueprint was no longer byte-identical to the plain-compact
-		-- kind's. Packing is a STAMP-side decision (layout
-		-- .step_geometry gates cand.lane2 on the real per-machine
-		-- demand vs long_ips; anatomy.audit re-prices the packed far
-		-- row from protos); the plan the search runs stays the
-		-- lane2-off plan byte-for-byte. params.lane2 is accepted and
-		-- dropped here so pipeline/solver keep their plumbing.
+		-- The layout decides whether each candidate can share the far belt.
+		-- Keep the same solver estimates for candidates that share it and those
+		-- that keep separate feeds.
 	}
 end
 
--- Effective crafts/sec one machine of `machine` running `proto` sustains
--- under the anatomy `anat` — the pricing twin of solver.lua 349-408: same
--- expressions in the same order (cap, catalyst repick cap, per-slot caps,
--- output cap), so with the same inputs it is numerically identical to the
--- solver's verbatim copy. anat: anatomy.context's shape.
+-- Return sustainable crafts per second for one machine using the slot model.
 function anatomy.eff_crafts(proto, machine, anat)
 	local cap = protos.machine_speed(machine) / proto.energy
 	local ips = anat.ips
@@ -360,18 +262,8 @@ function anatomy.eff_crafts(proto, machine, anat)
 	local items = belt_items(proto, catalyst, ext)
 	local fuel = fuel_item(nil, proto, machine, anat.fuel_of)
 	if fuel then items[#items + 1] = fuel end
-	-- S10 fix12 (s10v-eswp additivity): the packed-far pricing lives on
-	-- the STAMP side only. Layout.step_geometry decides packing per
-	-- candidate (cand.lane2, its own eligibility list, and the
-	-- per-machine demand vs long_ips check) and anatomy.audit re-prices
-	-- the packed far row from protos.inserter_throughput; eff_crafts is
-	-- the solver's numeric twin, and the solver's classic body prices
-	-- every slot per-item, so this twin must too - a packed cap here
-	-- (long_ips/(a2+a3)) raised step caps in the ONE shared solve,
-	-- changed machine counts, and re-stamped the classic reference
-	-- (the four s10v-eswp additivity violations). anat.lane2 no longer
-	-- arrives (anatomy.context drops it); the per-item caps below are
-	-- the solver's verbatim order.
+	-- Use per-ingredient caps in the solver. The layout and verifier check the
+	-- combined demand separately if they put both ingredients on the far belt.
 	-- ingredient 1: near belt (configured inserter); 2: far belt
 	-- (long-handed); 3: side spur (configured inserter again)
 	for i, ing in ipairs(items) do
@@ -385,28 +277,18 @@ function anatomy.eff_crafts(proto, machine, anat)
 	return cap
 end
 
--- The two V13 halves on one recorded slot (verify.lua 1829-1855): the
--- entity at the recorded cell is an inserter of the recorded name, and it
--- moves at least what the solver priced the slot at. ents_by_tile: tile
--- key -> entity, or nil to skip the entity half (record-only audit).
+-- Check the recorded inserter's name and throughput. Without an entity map,
+-- check the record alone.
 local function audit_record(sl, ctx, ents_by_tile)
 	local price = (sl.kind == "far") and ctx.long_ips or ctx.ins_ips
 	if sl.bulk then
-		-- S12 (DESIGN 4.7 hardware): a bulk-class stamp is certified
-		-- against its OWN recorded demand (bulk_need x the calibrated
-		-- derate the stamp qualified it at), never the configured
-		-- class's price; the record's class must be the plan's one.
-		-- near and DI slots ONLY (the V13 mirror of that invariant)
+		-- Use the bulk inserter's own recorded demand and calibrated throughput.
+		-- Only near and direct-insertion slots can use bulk inserters.
 		if sl.kind ~= "near" and sl.kind ~= "di" then
 			return "bulk class outside near/di"
 		end
 		price = nil
-		-- S12 fix round: parity with verify V13 (:1894-1897) - a
-		-- bulk slot with NO recorded class facts fails here too;
-		-- the mirror used to pass whenever plan.bulk_info was nil,
-		-- so an offline record could pass anatomy and fail verify.
-		-- Classic records are unaffected: sl.bulk is nil there,
-		-- this branch never runs.
+		-- Reject a bulk slot when the plan has no matching bulk inserter record.
 		if not ctx.plan or not ctx.plan.bulk_info then
 			return "bulk class not the planned one"
 		end
@@ -434,48 +316,23 @@ local function audit_record(sl, ctx, ents_by_tile)
 	return nil
 end
 
--- Cross-check the slot model against the built geometry for one step
--- (DESIGN.md 4.7 "audit"; the gate's "V13 through anatomy.audit").
---   step  the result step at index ctx.si of result.steps
---   ctx   { si, plan, force, surface, area, inserter, ins_ips, long_ips,
---         externals } — plan.slots as recorded by layout.stamp
---         ({kind,name,x,y,si,blk[,cp]}); surface+area given, the audit
---         also resolves every recorded cell to a real inserter (the V13
---         entity half); nil runs the record/pricing half only. externals
---         (result.missing) drives the raw-third swap in the model — the
---         harness passes it through (S9 review F3: omitting it made a
---         swapped third ingredient model the pre-swap order).
--- -> { checked, positions_checked, failures = { {kind, why, x, y, name,
---    blk}, ... } }.
--- Per-record checks mirror V13 exactly. The model cross-check requires
--- every modelled slot kind to be recorded for this step and every recorded
--- kind to be modelled (per-machine counts belong to the geometry check,
--- plan.geometry_mismatch — this compares KINDS and NAMES, not tallies).
--- The far slot accepts the long-handed inserter always, and the CONFIGURED
--- one only when the A8 exemption actually applied (S9 review F2): the
--- record carries the stamp's chest_pair marker (plan.slots cp, set at
--- layout.lua 3481-3484) AND ins_ips >= long_ips, the exemption's own
--- precondition (layout.lua 672-686). Without prices in ctx the ips half
--- is skipped (the cp marker alone is accepted: name/entity/model checks
--- still run); a NON-chest_pair far stamped with the configured inserter
--- while ins_ips < long_ips fails.
--- Positions (S9 review F2b): per machine block the recorded rows must be
--- the stamp's rows, derived from the block's own records + the machine
--- footprint — every near/far row of a block shares one y (the inserter
--- row r_ins), near_x - far_x == floor(mw/2) per machine column, spur x -
--- far_x == mw with |y - r_ins| in {1, mh} (upper row / mirrored lower
--- row), out and repick |y - r_ins| == 1 + mh. Mirrored pairs cluster by
--- y (upper and lower half each form one cluster); steps without a machine
--- prototype (spoil buffers) skip the row math. This is a row/column
--- cross-check from the recorded block rects, not a full per-tile model:
--- the exact cell of a stamp that misplaced a WHOLE block (records and
--- entities moved together) stays a documented blind spot (header,
--- HARNESS.md); positions_checked counts the checks that ran.
+-- Check the inserter slots for the solver step at `ctx.si` against
+-- `plan.slots`. With `surface` and `area`, also check the placed entities.
+-- With inserter rates, check throughput. Use `externals` to apply the same
+-- ingredient order as the layout.
+--
+-- The configured inserter can replace the long-handed inserter on a far
+-- slot only for a chest pair. When rates are available, it must be at
+-- least as fast as the long-handed inserter.
+--
+-- Check positions relative to each block's feed row and machine footprint.
+-- A block moved as a whole can still pass this check. Direct-insertion
+-- blocks use their own column check. Return the number of checks and the
+-- failed slots with their positions and reasons.
 function anatomy.audit(step, ctx)
 	local out = { checked = 0, positions_checked = 0, failures = {} }
 	local plan = ctx.plan
-	-- classic builds record no slots (layout.stamp 2792-2795 gates
-	-- plan.slots on compact): the audit runs where V13 runs
+	-- Classic does not record inserter slots.
 	if not plan or not plan.slots then
 		out.skipped = "no plan.slots"
 		return out
@@ -487,10 +344,7 @@ function anatomy.audit(step, ctx)
 			rec[#rec + 1] = sl
 		end
 	end
-	-- S10: a packed (lane2) step records its junction in plan.junctions
-	-- (layout.stamp); the model then packs the far slot exactly like the
-	-- stamp did, and the junction's two sink items are cross-checked
-	-- against the model's packed far items below.
+	-- Use the recorded junction to compare both far-belt lanes with the model.
 	local junction
 	for _, j in ipairs(plan.junctions or {}) do
 		if j.si == si then junction = j break end
@@ -503,13 +357,8 @@ function anatomy.audit(step, ctx)
 		mctx.co_step = co_step
 	end
 	local model = anatomy.slots(step, mctx or ctx) or {}
-	-- S11: a fused pair records its band in plan.di_groups (keyed by
-	-- the CONSUMER's si; the producer's index rides the record's si_p,
-	-- resolved from the marks by layout.di_ppos - no adjacency between
-	-- the two steps is guaranteed). The model then
-	-- prices exactly the band's inserters, and the d columns are
-	-- cross-checked below (the generic row math is skipped for fused
-	-- steps: the band is not the classic block anatomy).
+	-- Check a direct-insertion block from its recorded producer and consumer
+	-- indices. Those steps can be apart in the solver's order.
 	local digrp, di_role, digrps
 	for _, g in ipairs(plan.di_groups or {}) do
 		if g.si_c == si then
@@ -561,10 +410,7 @@ function anatomy.audit(step, ctx)
 				why = "configured inserter on far without A8 exemption"
 			end
 		end
-		-- S10: a packed far slot's price covers BOTH items - the
-		-- recorded long-handed inserter must move the far row's whole
-		-- combined demand (a2+a3) x crafts_per_machine, not just the
-		-- long_ips floor a single-item far row is priced at.
+		-- The far inserter must move both ingredients at their combined rate.
 		if not why and sl.kind == "far" and model.far and model.far.pack
 			and ctx.ins_ips then
 			local ips = protos.inserter_throughput(sl.name, ctx.force)
@@ -586,9 +432,7 @@ function anatomy.audit(step, ctx)
 				why = "modelled slot not recorded" }
 		end
 	end
-	-- S10: the junction's two sink items are the packed far row's two
-	-- lanes - they must be exactly the model's packed far items, in the
-	-- model's order (a swapped/renamed lane buries the wrong inserter).
+	-- Check that junction lanes carry the model's items in the same order.
 	if junction then
 		local mf = model.far
 		if not mf or not mf.pack or #mf.items ~= 2 then
@@ -657,11 +501,8 @@ function anatomy.audit(step, ctx)
 			local ok = true
 			for _, sl in ipairs(rec) do
 				if sl.kind == "di" then
-					-- every di record sits on a recorded d column of
-					-- ANY band this step belongs to (one consumer can
-					-- carry several group rows - sw-display-panel-10
-					-- ships three), k rows from that band's y0, on
-					-- the configured inserter
+					-- A direct-insertion slot must sit on a recorded column of a group this
+					-- step belongs to. One consumer can take part in several block rows.
 					local found, fband
 					for _, g in ipairs(digrps or { digrp }) do
 						for _, dc in ipairs(g.dcols or {}) do
@@ -676,12 +517,8 @@ function anatomy.audit(step, ctx)
 						fail_pos(sl, "di inserter off the d columns")
 						ok = false
 					elseif fband.filters_ok == false then
-						-- S11 fix round (MINOR-4): the stamp records
-						-- whether every d stack's use_filters/set_filter
-						-- applied (layout.stamp di branch); a band
-						-- whose filters never landed moves whatever
-						-- reaches the pickup side - the audit fails it
-						-- like the dcols/k/configured-inserter checks
+						-- Reject unfiltered inserters. They could move the wrong item from
+						-- producer to consumer.
 						fail_pos(sl, "di inserter filters not applied")
 						ok = false
 					end
