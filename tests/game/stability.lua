@@ -1,6 +1,6 @@
 -- Targeted 0.4.3 checks: mod load, shared machine limit, staged classic
 -- build, compact cancellation and staged-build initialization failure.
--- Runs only in the disposable .runtime/stability-043 profile created by
+-- Runs only in the disposable profile created by
 -- tools/stability_check.py. It never touches user saves.
 local P = require("__MOD__/scripts/pipeline")
 local Piper = require("__MOD__/scripts/piper")
@@ -141,14 +141,14 @@ local function setup()
 		prefs = { unit = "min", belt = "transport-belt",
 			inserter = "fast-inserter", surplus = "off" },
 	}
-	local result = remote.call("aether-autoprint", "solve", args)
+	local result = remote.call("aether-architect", "solve", args)
 	if not (type(result) == "table" and result.steps and #result.steps > 0) then
 		error("solve did not return steps")
 	end
 	args.result = result
 	report.factorio = script.active_mods.base
-	report.mod_version = script.active_mods["aether-architect-autoprint"]
-	check("mod-version", remote.call("aether-autoprint", "version") == report.mod_version)
+	report.mod_version = script.active_mods["aether-architect"]
+	check("mod-version", remote.call("aether-architect", "version") == report.mod_version)
 	check("limit-sync", P.plan_build_kind(80) == "sync")
 	check("limit-staged", P.plan_build_kind(81) == "staged")
 	check("limit-too-big", P.plan_build_kind(2001) == "too-big")
@@ -189,13 +189,13 @@ local function setup()
 	local fake = { plan_surface = args.plan_surface, stamp_surface = lab,
 		force = force, origin = { x = 0, y = 0 },
 		result = { missing = {}, steps = { { count = 2001 } } } }
-	local built = remote.call("aether-autoprint", "build", fake)
+	local built = remote.call("aether-architect", "build", fake)
 	check("remote-build-limit", type(built) == "table" and built.error
 		and built.error:find("plan%-too%-big"), built.error)
-	local started = remote.call("aether-autoprint", "job_start", fake)
+	local started = remote.call("aether-architect", "job_start", fake)
 	check("remote-job-limit", type(started) == "table" and started.error
 		and started.error:find("plan%-too%-big"), started.error)
-	check("limit-no-job", #remote.call("aether-autoprint", "jobs") == 0)
+	check("limit-no-job", #remote.call("aether-architect", "jobs") == 0)
 
 	local item = "item/iron-plate"
 	local head = { x = 5, y = 5 }
@@ -279,7 +279,7 @@ local function start_classic()
 	local job = shallow(args)
 	job.blueprint_out = true
 	job.on_done = { interface = "stability", func = "done" }
-	local id = remote.call("aether-autoprint", "job_start", job)
+	local id = remote.call("aether-architect", "job_start", job)
 	check("classic-start", id and id.id, id and id.error)
 	small_id = id and id.id or nil
 	if not small_id then finish() end
@@ -294,7 +294,7 @@ local function start_cancel()
 	job.mode = "compact"
 	job.blueprint_out = false
 	job.on_done = { interface = "stability", func = "done" }
-	local id = remote.call("aether-autoprint", "job_start", job)
+	local id = remote.call("aether-architect", "job_start", job)
 	check("compact-start", id and id.id, id and id.error)
 	cancel_id = id and id.id or nil
 	cancel_tick = game.tick + 10
@@ -321,7 +321,7 @@ local function start_fallback()
 	job.result = nil
 	job.blueprint_out = true
 	job.on_done = { interface = "stability", func = "done" }
-	local started = remote.call("aether-autoprint", "job_start", job)
+	local started = remote.call("aether-architect", "job_start", job)
 	check("compact-fallback-start", started.id, started.error)
 	if not started.id then finish() end
 end
@@ -377,17 +377,17 @@ local function check_belt_output()
 end
 
 local function run_cancel()
-	local ok = remote.call("aether-autoprint", "job_cancel", cancel_id)
+	local ok = remote.call("aether-architect", "job_cancel", cancel_id)
 	check("cancel-called", ok == true)
 	check("cancel-callback", cancel_out and cancel_out.cancelled == "remote",
 		cancel_out and cancel_out.cancelled)
-	check("cancel-no-job", #remote.call("aether-autoprint", "jobs") == 0)
+	check("cancel-no-job", #remote.call("aether-architect", "jobs") == 0)
 	check("cancel-clean", clean_area() == 0, clean_area())
 	stage = "init"
 	callbacks.init = function(id, out)
 		check("init-error", type(out) == "table" and out.error,
 			out and (out.error or out.cancelled or "no error"))
-		check("init-no-job", #remote.call("aether-autoprint", "jobs") == 0)
+		check("init-no-job", #remote.call("aether-architect", "jobs") == 0)
 		check("init-clean", clean_area() == 0, clean_area())
 		stage = "fallback-start"
 	end
@@ -399,7 +399,7 @@ local function run_cancel()
 	-- be removed instead of erroring every tick
 	job.result = { missing = {}, steps = { { kind = "factory", count = 1,
 		machine = "no-such-machine", recipe = "no-such-recipe" } } }
-	local id = remote.call("aether-autoprint", "job_start", job)
+	local id = remote.call("aether-architect", "job_start", job)
 	check("init-start", id and id.id, id and id.error)
 	if not (id and id.id) then finish() end
 end

@@ -1,14 +1,12 @@
 local P=require("__MOD__/scripts/pipeline")
 local Compact=require("__MOD__/scripts/compact")
 local Verify=require("__MOD__/scripts/verify")
-local staged_classic=false
+local staged_classic=__STAGED_CLASSIC__
 local Jobs=staged_classic and require("__MOD__/scripts/jobs")
-local replay=false
-local accuracy=false
-local original=script.active_mods["autoprint-fixed"]~=nil
-local Supply;if not original then Supply=require("__MOD__/scripts/supply")end
+local accuracy=__ACCURACY__
+local Supply=require("__MOD__/scripts/supply")
 local route_work
-if not original then
+do
  local router=require("__MOD__/scripts/router")
  local finish_routes=router.route_finish
  router.route_finish=function(params,rs,budget)
@@ -25,7 +23,7 @@ if not original then
 end
 local isolation
 local specs={{"military","military-science-pack",45},{"production","production-science-pack",45},{"circuits","advanced-circuit",60},{"chemical","chemical-science-pack",45},{"chemical100","chemical-science-pack",100},{"battery250","battery",250},{"accumulator250","accumulator",250},{"rails","rail",240},{"iron","iron-plate",1800},{"battery-chain","battery",250},{"chemical-capacity","chemical-science-pack",220}}
-local planet_name=nil
+local planet_name=__PLANET__
 local planet_surface
 local planet_cases={
  nauvis={{"accumulator250","accumulator",250},{"chemical100","chemical-science-pack",100},
@@ -71,9 +69,24 @@ local additional_cases={
  {"casting","iron-plate",1800},
  {"shared-battery","accumulator",72,coproduct={kind="item",name="battery",rate=65}},
 }
-local report={status="running",engine=script.active_mods.base,original=original,scenarios={}}
+local requested={__CASES__}
+if next(requested) then
+ if not planet_name then
+  for _,spec in ipairs(additional_cases) do specs[#specs+1]=spec end
+ end
+ local selected={}
+ for _,spec in ipairs(specs) do
+  if requested[spec[1]] then selected[#selected+1]=spec end
+ end
+ assert(#selected>0,"no cases for this surface")
+ specs=selected
+end
+local selected_mode=__MODE__
+local modes=selected_mode and {selected_mode} or {"classic","compact"}
+local case_count=#specs*#modes
+local report={status="running",engine=script.active_mods.base,scenarios={}}
 local current,force,index,fixtures,done=nil,nil,1,{},false
-local warmup,window=72000,36000
+local warmup,window=__WARMUP__,__MEASUREMENT__
 local function write()helpers.write_file("supply-acceptance.json",helpers.table_to_json(report),false)end
 local function surface(name)
  local s=game.create_surface(name,{default_enable_all_autoplace_controls=false});s.request_to_generate_chunks({0,0},10);s.force_generate_chunk_requests()
@@ -164,35 +177,6 @@ local function isolated_ports()
  end
  return {surface=s,sources=sources,tick=game.tick}
 end
-local function connect_fluids(f)
- local connectors={}
- for _,machine in ipairs(f.machines)do
-  for i=1,machine.fluids_count do
-   local filter=machine.get_fluid_filter(i)
-   if filter and f.raw["fluid/"..filter.name]then
-    connectors[#connectors+1]={name=filter.name,ports=machine.get_fluid_box_pipe_connections(i)or {}}
-   end
-  end
- end
- -- Connecting a pipe can renumber fluid storages: snapshot all connectors first.
- local supplied={}
- for _,connector in ipairs(connectors)do
-  for _,port in ipairs(connector.ports)do
-   local pipe=port.target
-   if not pipe and f.surface.can_place_entity{name="pipe",position=port.target_position,force=force}then
-    pipe=f.surface.create_entity{name="pipe",position=port.target_position,force=force}
-   end
-   if pipe and (pipe.type=="pipe"or pipe.type=="pipe-to-ground")then
-    f.fluidpipes[#f.fluidpipes+1]={entity=pipe,name=connector.name};supplied[connector.name]=true;break
-   end
-  end
- end
- f.row.unconnectable_fluids={}
- for _,name in ipairs(f.fluidnames)do
-  if not supplied[name]then f.row.unconnectable_fluids[#f.row.unconnectable_fluids+1]=name end
- end
- f.row.fluid_supply_points=#f.fluidpipes;f.fluids_connected=true
-end
 local function finish(c,built)
  local bp=c.bp;assert(bp.is_blueprint_setup(),"empty blueprint")
  local exported=bp.export_stack();helpers.write_file(c.name..".txt",exported,false);bp.clear();assert(bp.import_stack(exported)==0)
@@ -209,8 +193,8 @@ local function finish(c,built)
  local dx,dy=0,0
  if planet_name and drain then
   for _,e in ipairs(entities)do
-   if e.tags and e.tags.aether_supplies then
-    local port=e.tags.aether_supplies[1]
+   if e.tags and e.tags["aether-architect-supplies"] then
+    local port=e.tags["aether-architect-supplies"][1]
     dx,dy=e.position.x-port.x-.5,e.position.y-port.y-.5
     break
    end
@@ -235,21 +219,21 @@ local function finish(c,built)
   local number=g.tags.test_number;local tags=g.tags;local _,e=g.revive();assert(e,"revive failed")
   f.factory_entities[#f.factory_entities+1]=e
   if e.type=="heat-pipe"then f.factory_heat_pipes[#f.factory_heat_pipes+1]=e end
-  if tags.aether_heat then heat_ports[#heat_ports+1]={entity=e,port=tags.aether_heat} end
-  if tags.aether_supplies then annotated[#annotated+1]={entity=e,ports=tags.aether_supplies}end
+  if tags["aether-architect-heat"] then heat_ports[#heat_ports+1]={entity=e,port=tags["aether-architect-heat"]} end
+  if tags["aether-architect-supplies"] then annotated[#annotated+1]={entity=e,ports=tags["aether-architect-supplies"]}end
   if tags.test_drain then f.waste=e end
-  if tags.aether_waste_export then f.waste_ports[#f.waste_ports+1]=e end
-  if tags.aether_item_export then
-   local name=tags.aether_item_export
+  if tags["aether-architect-waste-export"] then f.waste_ports[#f.waste_ports+1]=e end
+  if tags["aether-architect-item-export"] then
+   local name=tags["aether-architect-item-export"]
    f.item_exports[name]=f.item_exports[name] or {}
    f.item_exports[name][#f.item_exports[name]+1]=e
   end
-  if tags.aether_fluid_export==c.target then
+  if tags["aether-architect-fluid-export"]==c.target then
    assert(not f.export,"duplicate fluid export")
    f.export=e
   end
   counts[e.name]=(counts[e.name]or 0)+1
-  assert(original or not e.name:find("infinity"),"cheat entity in prototype")
+  assert(not e.name:find("infinity"),"cheat entity in prototype")
   local b=e.bounding_box;xmin=math.min(xmin,b.left_top.x);ymin=math.min(ymin,b.left_top.y);xmax=math.max(xmax,b.right_bottom.x);ymax=math.max(ymax,b.right_bottom.y)
   if e.type=="transport-belt"then belts=belts+1 end
   if e.type=="underground-belt"then underground=underground+1 end
@@ -270,53 +254,47 @@ local function finish(c,built)
   f.output_blocked_longest=0
   f.output_blocked_runs={}
  end
- -- Original chest filters are the reference supply contract; all feeding is test-only.
  -- Fluid networks are fed only at external raw-fluid pipes, never directly into machines.
  for _,entry in ipairs(built.plan.pipe_sinks or {})do
   if c.args.result.missing["fluid/"..entry.fluid]then error("external fluid counted as internal sink")end
  end
-  -- Match external plain pipes using their fluidbox filter (AutoPrint places isolated raw headers).
- local fluidnames={};for k in pairs(c.args.result.missing)do if k:sub(1,6)=="fluid/"then fluidnames[#fluidnames+1]=k:sub(7)end end
- f.fluidnames=fluidnames;f.fluidpipes={}
- f.raw=c.args.result.missing
- if not original then
-  local vector={[defines.direction.east]={1,0},[defines.direction.west]={-1,0},[defines.direction.north]={0,-1},[defines.direction.south]={0,1}}
-  local seen={};local ports={}
-  for _,entry in ipairs(annotated)do
-   local first=entry.ports[1];local v=assert(vector[first.direction]);local upstream=entry.entity
-   for distance=1,2 do
-    local pos={entry.entity.position.x-v[1]*distance,entry.entity.position.y-v[2]*distance}
-    local name=first.type=="fluid"and"pipe"or"transport-belt"
-    assert(s.can_place_entity{name=name,position=pos,direction=first.direction,force=force},"blocked external approach: "..first.name)
-    upstream=assert(s.create_entity{name=name,position=pos,direction=first.direction,force=force})
-   end
-   local names={}
-   for _,port in ipairs(entry.ports)do
-    names[#names+1]=port.name;seen[port.type.."/"..port.name]=true
-    local pos={entry.entity.position.x+port.display.x-port.x,entry.entity.position.y+port.display.y-port.y}
-    local panel=assert(s.find_entity("display-panel",pos),"missing external display")
-    assert(panel.display_panel_icon.name==port.name and (panel.display_panel_icon.type or "item")==port.type,"wrong resource icon")
-     -- Detailed geometry and closest safe fallback are checked by the short
-     -- regression; this production test still verifies the port's own label.
-    local pv=assert(vector[port.direction])
-    local ox,oy=-pv[1],-pv[2]
-    local dx,dy=panel.position.x-entry.entity.position.x,panel.position.y-entry.entity.position.y
-    local along=dx*ox+dy*oy
-    local across=math.abs(dx*oy-dy*ox)
-     assert(across>=1 and ((along==0 and across==1) or port.display.fallback==true),
-       "external display geometry not recorded: "..port.name)
-    ports[#ports+1]={type=port.type,name=port.name,rate=port.rate,direction=port.direction,position=entry.entity.position}
-   end
-   if first.type=="fluid"then f.fluidpipes[#f.fluidpipes+1]={entity=upstream,name=first.name,
-    amount=c.spec.fluid_feed_per_tick and c.spec.fluid_feed_per_tick[first.name]}
-   else
-    f.feeds[#f.feeds+1]={entity=upstream,names=names,name=names[1],
-     interval=c.spec.feed_interval and c.spec.feed_interval[names[1]]}
-   end
+ f.fluidpipes={}
+ local vector={[defines.direction.east]={1,0},[defines.direction.west]={-1,0},[defines.direction.north]={0,-1},[defines.direction.south]={0,1}}
+ local seen={};local ports={}
+ for _,entry in ipairs(annotated)do
+  local first=entry.ports[1];local v=assert(vector[first.direction]);local upstream=entry.entity
+  for distance=1,2 do
+   local pos={entry.entity.position.x-v[1]*distance,entry.entity.position.y-v[2]*distance}
+   local name=first.type=="fluid"and"pipe"or"transport-belt"
+   assert(s.can_place_entity{name=name,position=pos,direction=first.direction,force=force},"blocked external approach: "..first.name)
+   upstream=assert(s.create_entity{name=name,position=pos,direction=first.direction,force=force})
   end
-  for name in pairs(c.args.result.missing)do assert(seen[name],"external resource has no connectable input: "..name)end
-  f.ports=ports
+  local names={}
+  for _,port in ipairs(entry.ports)do
+   names[#names+1]=port.name;seen[port.type.."/"..port.name]=true
+   local pos={entry.entity.position.x+port.display.x-port.x,entry.entity.position.y+port.display.y-port.y}
+   local panel=assert(s.find_entity("display-panel",pos),"missing external display")
+   assert(panel.display_panel_icon.name==port.name and (panel.display_panel_icon.type or "item")==port.type,"wrong resource icon")
+    -- Detailed geometry and closest safe fallback are checked by the short
+    -- regression; this production test still verifies the port's own label.
+   local pv=assert(vector[port.direction])
+   local ox,oy=-pv[1],-pv[2]
+   local dx,dy=panel.position.x-entry.entity.position.x,panel.position.y-entry.entity.position.y
+   local along=dx*ox+dy*oy
+   local across=math.abs(dx*oy-dy*ox)
+    assert(across>=1 and ((along==0 and across==1) or port.display.fallback==true),
+      "external display geometry not recorded: "..port.name)
+   ports[#ports+1]={type=port.type,name=port.name,rate=port.rate,direction=port.direction,position=entry.entity.position}
+  end
+  if first.type=="fluid"then f.fluidpipes[#f.fluidpipes+1]={entity=upstream,name=first.name,
+   amount=c.spec.fluid_feed_per_tick and c.spec.fluid_feed_per_tick[first.name]}
+  else
+   f.feeds[#f.feeds+1]={entity=upstream,names=names,name=names[1],
+    interval=c.spec.feed_interval and c.spec.feed_interval[names[1]]}
+  end
  end
+ for name in pairs(c.args.result.missing)do assert(seen[name],"external resource has no connectable input: "..name)end
+ f.ports=ports
  -- One generator per disconnected pole network exposes missing coverage on consumers.
  local powered={};local grids={}
  for _,pole in pairs(s.find_entities_filtered{type="electric-pole"})do
@@ -396,45 +374,39 @@ local function finish(c,built)
  end
   row.routing_work=route_work;row.generation_profile=tostring(c.prof);row.prefs=c.args.prefs
  row.failed_placements=built.plan.failed
- if c.previous then row.verification=c.previous.verification
+ local check_args={surface=c.args.stamp_surface,plan_surface=c.args.plan_surface,force=force,built=built,result=c.args.result,targets=c.args.targets,real=true,u=Compact.LANE_U,ins_ips=built.ins_ips,long_ips=built.long_ips}
+ local verdict=Verify.check(check_args)
+ row.verification=Verify.digest(verdict)
+ if row.heat then
+  assert(verdict.groups.heat.pass,"thermal verifier rejected built network")
+  local port=row.heat.ports[1]
+  assert(c.args.stamp_surface.find_entity(port.name,{port.x+.5,port.y+.5})).destroy()
+  local missing=Verify.check(check_args)
+  assert(not missing.ok and missing.groups.heat.issue:find("Missing heat port",1,true),
+   "thermal verifier accepted a removed inlet")
+  row.heat.removed_inlet_rejected=true
  else
-  local check_args={surface=c.args.stamp_surface,plan_surface=c.args.plan_surface,force=force,built=built,result=c.args.result,targets=c.args.targets,real=true,u=Compact.LANE_U,ins_ips=built.ins_ips,long_ips=built.long_ips}
-  local verdict=Verify.check(check_args)
-  row.verification=Verify.digest(verdict)
-  if row.heat then
-   assert(verdict.groups.heat.pass,"thermal verifier rejected built network")
-   local port=row.heat.ports[1]
-   assert(c.args.stamp_surface.find_entity(port.name,{port.x+.5,port.y+.5})).destroy()
-   local missing=Verify.check(check_args)
-   assert(not missing.ok and missing.groups.heat.issue:find("Missing heat port",1,true),
-    "thermal verifier accepted a removed inlet")
-   row.heat.removed_inlet_rejected=true
-  else
-   assert(not counts["heat-pipe"] and not verdict.groups.heat,"heat design on a warm surface")
-  end
-  if planet_name and not verdict.groups.belts.pass then row.belt_diagnostics=verdict.groups.belts end
-  if c.spec.kind~="fluid" and c.spec.waste_product and c.mode=="classic" and verdict.groups.feeds.pass then
-   local item=c.spec.waste_product
-   local filtered=false
-   for _,e in pairs(c.args.stamp_surface.find_entities_filtered{area=built.area,type="inserter"})do
-    for _,source in ipairs(c.args.stamp_surface.find_entities_filtered{position=e.pickup_position,type="assembling-machine"})do
-     for _,product in ipairs(source.get_recipe().products)do
-      if product.type=="item" and product.name==item then
-       e.set_filter(1,{name=c.target})
-       e.use_filters=true
-       filtered=true
-      end
+  assert(not counts["heat-pipe"] and not verdict.groups.heat,"heat design on a warm surface")
+ end
+ if planet_name and not verdict.groups.belts.pass then row.belt_diagnostics=verdict.groups.belts end
+ if c.spec.kind~="fluid" and c.spec.waste_product and c.mode=="classic" and verdict.groups.feeds.pass then
+  local item=c.spec.waste_product
+  local filtered=false
+  for _,e in pairs(c.args.stamp_surface.find_entities_filtered{area=built.area,type="inserter"})do
+   for _,source in ipairs(c.args.stamp_surface.find_entities_filtered{position=e.pickup_position,type="assembling-machine"})do
+    for _,product in ipairs(source.get_recipe().products)do
+     if product.type=="item" and product.name==item then
+      e.set_filter(1,{name=c.target})
+      e.use_filters=true
+      filtered=true
      end
     end
    end
-   assert(filtered,"no co-product outlet to obstruct")
-   local feeds=Verify.check(check_args).groups.feeds
-   for _,detail in ipairs(feeds.no_output_at)do if detail.item==item then row.blocked_output_diagnostic=true end end
-   assert(row.blocked_output_diagnostic,"missing diagnosis for filtered-out co-product")
   end
- end
- if c.previous then
-  for _,key in ipairs({"compact","routes","pipes","failed_placements"})do row[key]=c.previous[key]end
+  assert(filtered,"no co-product outlet to obstruct")
+  local feeds=Verify.check(check_args).groups.feeds
+  for _,detail in ipairs(feeds.no_output_at)do if detail.item==item then row.blocked_output_diagnostic=true end end
+  assert(row.blocked_output_diagnostic,"missing diagnosis for filtered-out co-product")
  end
  f.row=row;report.scenarios[#report.scenarios+1]=row;fixtures[#fixtures+1]=f;c.inv.destroy();game.delete_surface(c.args.stamp_surface);write()
  if c.spec.monitor then
@@ -492,7 +464,7 @@ script.on_event(defines.events.on_tick,function(ev)
    report.planet={name=planet_name,surface=planet_surface.name,properties=properties}
   end
  end
- if not original and not report.fluid_isolation then
+ if not report.fluid_isolation then
   if not isolation then isolation=isolated_ports()
   elseif game.tick>isolation.tick then
    local a,b=isolation.sources[1],isolation.sources[2]
@@ -503,9 +475,9 @@ script.on_event(defines.events.on_tick,function(ev)
    report.fluid_isolation={passed=true,underground_fallback=true};game.delete_surface(isolation.surface);isolation=nil
   end
  end
- if index<=#specs*2 and (not planet_name or not fixtures[#fixtures] or fixtures[#fixtures].finished) then
+ if index<=case_count and (not planet_name or not fixtures[#fixtures] or fixtures[#fixtures].finished) then
   if not current then
-   local spec=specs[math.floor((index-1)/2)+1];local mode=index%2==1 and "classic"or "compact"
+   local spec=specs[math.floor((index-1)/#modes)+1];local mode=modes[(index-1)%#modes+1]
    local args={plan_surface=planet_surface or game.surfaces.nauvis,force=force,origin={x=0,y=0},keep=true,trace=true,mode=mode,targets={{kind="item",name=spec[2],rate=spec[3]}},prefs={unit="min",belt="transport-belt",inserter="fast-inserter",surplus="off",external={["item/iron-plate"]=true,["item/copper-plate"]=true,["item/steel-plate"]=true,["item/stone-brick"]=true,["item/plastic-bar"]=true,["fluid/water"]=true}}}
    for _,name in ipairs(spec.external or {})do args.prefs.external[name]=true end
    args.targets[1].kind=spec.kind or "item"
@@ -516,10 +488,10 @@ script.on_event(defines.events.on_tick,function(ev)
     args.prefs.external["item/"..spec.coproduct.name]=nil
    end
    if spec.blocked then
-    local result=remote.call("aether-autoprint","solve",args)
+    local result=remote.call("aether-architect","solve",args)
     local reason,detail=result.error,result.detail
     args.targets[#args.targets+1]={kind="item",name="iron-gear-wheel",rate=12}
-    local mixed=remote.call("aether-autoprint","build",args)
+    local mixed=remote.call("aether-architect","build",args)
     local row={name=spec[1].."-"..mode,mode=mode,surface=planet_name,target=spec[2],
      error=reason,detail=detail,ok=reason=="target-surface-conditions" and mixed.error==reason
      and detail.property==spec.blocked and detail.machine==spec.machine
@@ -543,18 +515,15 @@ script.on_event(defines.events.on_tick,function(ev)
     end
    local wait=helpers.create_profiler()
    route_work={builds=0,passes=0,reused=0,expansions=0}
-   local previous=replay and replay[spec[1].."-"..mode]
-   local result,reason
-   if previous then result={missing=previous.raw,steps=previous.steps} else result,reason=P.solve(args)end
+   local result,reason=P.solve(args)
    assert(result and not result.unconverged,reason or "solver did not converge");args.result=result
    if spec.coproduct and spec.coproduct.name=="stone-brick" then
     assert(not result.missing["item/stone"],"co-product was replaced by imported stone")
    end
    local inv=game.create_inventory(1);inv[1].set_stack("blueprint");args.blueprint=inv[1]
-   if previous then assert(inv[1].import_stack(previous.blueprint)==0)end
-   current={wait=wait,previous=previous,args=args,inv=inv,bp=inv[1],target=spec[2],rate=spec[3],name=spec[1].."-"..mode,mode=mode,prof=helpers.create_profiler(true),spec=spec}
-   if not previous and mode=="compact"then current.job=Compact.job_new(args);current.job.sliced=true end
-   if not previous and mode=="classic" and staged_classic then
+   current={wait=wait,args=args,inv=inv,bp=inv[1],target=spec[2],rate=spec[3],name=spec[1].."-"..mode,mode=mode,prof=helpers.create_profiler(true),spec=spec}
+   if mode=="compact"then current.job=Compact.job_new(args);current.job.sliced=true end
+   if mode=="classic" and staged_classic then
     current.build=P.build_begin(args,nil);args.fast=true;args.deact={}
    end
    log("NEXT_BEGIN "..current.name)
@@ -564,8 +533,7 @@ script.on_event(defines.events.on_tick,function(ev)
     or (c.build and c.build.stage or "classic")
   log("NEXT_SLICE_BEGIN "..c.name.." "..phase)
   local slice=helpers.create_profiler()
-  if c.previous then b={plan={}}
-  elseif c.job then b=Compact.job_step(c.job,c.args,P)
+  if c.job then b=Compact.job_step(c.job,c.args,P)
   elseif c.build then b=P.build_step(c.args,c.build,Jobs.CLASSIC_BUDGET)
   else b=P.build(c.args)end
   slice.stop();c.prof.add(slice);log({"", "NEXT_SLICE ",c.name," ",phase," ",slice})
@@ -616,10 +584,6 @@ script.on_event(defines.events.on_tick,function(ev)
     end
     measurement.previous_cycles=e.products_finished
    end
-  end
-  -- Fluid storages become available on the tick after reviving recipe ghosts.
-  if elapsed>0 and not f.fluids_connected then
-   if original then connect_fluids(f)else f.fluids_connected=true end
   end
   for _,feed in ipairs(f.feeds)do
    local e=feed.entity
@@ -816,12 +780,12 @@ script.on_event(defines.events.on_tick,function(ev)
    if row.name=="battery-chain-"..row.mode then
     local minimum=math.floor(lower*window/18000)
     for _,sample in ipairs(f.samples)do row.ok=row.ok and sample>=minimum end
-    if not original then row.ok=row.ok and row.verification.ok and row.fluid_mismatch_count==0 end
+    row.ok=row.ok and row.verification.ok and row.fluid_mismatch_count==0
    end
    write()
   end
  end end
- if index>#specs*2 then local complete=true;for _,f in ipairs(fixtures)do complete=complete and f.finished end
+ if index>case_count then local complete=true;for _,f in ipairs(fixtures)do complete=complete and f.finished end
   if complete then report.status="passed";for _,row in ipairs(report.scenarios)do if not row.ok then report.status="failed"end end;done=true;write()end
  end
  end,debug.traceback)

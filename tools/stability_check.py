@@ -7,10 +7,9 @@ loads the built install ZIP instead of the source tree.
 """
 import argparse
 import json
-import shutil
 
-from common import EVIDENCE, INSTALL, ROOT, SOURCE, VERSION, check, run, sha
-from factorio import add_factorio_option, find_executable, fresh_profile, run_harness
+from common import EVIDENCE, INSTALL, MOD, ROOT, VERSION, check, display, run, sha
+from factorio import add_factorio_option, find_executable, fresh_profile, install_mod, run_harness
 
 TEST = ROOT / "tests/game/stability.lua"
 REPORT = "stability.json"
@@ -24,20 +23,14 @@ def main():
     args = parser.parse_args()
 
     find_executable(args.factorio)
-    work, mods = fresh_profile(f"aa-stability-{VERSION}")
-    if args.package:
-        shutil.copy2(INSTALL, mods / INSTALL.name)
-    else:
-        shutil.copytree(SOURCE, mods / SOURCE.name)
-
-    test = TEST.read_text(encoding="utf8").replace(
-        "__MOD__", "__aether-architect-autoprint__")
-    report, _, seconds, _ = run_harness(
+    work, mods = fresh_profile("stability")
+    install_mod(mods, args.package)
+    test = TEST.read_text(encoding="utf8").replace("__MOD__", f"__{MOD}__")
+    report, _, seconds, unchanged = run_harness(
         args.factorio, work, mods,
-        mod_name="aether-architect-autoprint",
         harness_name="stability-tests",
         harness_title="Aether Architect stability checks",
-        harness_dependency=f"aether-architect-autoprint = {VERSION}",
+        harness_dependency=f"{MOD} = {VERSION}",
         test_source=test, report_name=REPORT, ticks=200000, timeout=600)
 
     print(report.get("status"))
@@ -46,13 +39,17 @@ def main():
     print("seconds:", round(seconds, 2))
     check(report.get("status") == "passed", json.dumps(report, indent=2))
 
+    check(unchanged, "disposable save was modified")
     if args.package:
+        EVIDENCE.mkdir(parents=True, exist_ok=True)
         evidence = {
             "package": INSTALL.name,
             "package_sha256": sha(INSTALL),
             "factorio": report.get("factorio"),
             "mod_version": report.get("mod_version"),
             "status": report.get("status"),
+            "source_save_unchanged": unchanged,
+            "profile": display(work),
             "checks": report.get("checks"),
         }
         (EVIDENCE / "stability-acceptance.json").write_text(

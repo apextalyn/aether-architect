@@ -1,0 +1,91 @@
+---------------------------------------------------------------------------------------------------
+Version: 0.5.0
+Date: 2026-12-06
+  Features:
+    - Show estimated output and limiting factors for the generated factory, with output control for supported chains and shared production.
+    - Check recipes and machines against the current surface. On Aquilo, route heat to the factory and label the heat inlets with their power and temperature requirements.
+    - Run Classic factory generation, Compact fallback, and Debug through the job queue. Cancel factory generation from the planner.
+  Changes:
+    - Use the aether-architect mod ID for the planner, localization and blueprint tags.
+    - Spread Compact routing, layout checks, power network pruning, output control, heating, and blueprint delivery across ticks. Retain the active search when routing resumes.
+    - Improve row spacing, item and fluid routing, shared recipe outputs, and disposal of surplus by-products.
+    - Make long target lists scroll, refresh rate units when the resource type changes, and clarify normal-quality planning and blueprint notes.
+  Bugfixes:
+    - Account for machine productivity, shared recipe outputs, and constrained supply when estimating output. Check fluid isolation and heat coverage before delivery.
+---------------------------------------------------------------------------------------------------
+Version: 0.4.9
+Date: 2026-11-23
+  Changes:
+    - Use the approved Aether Architect artwork for the thumbnail and both shortcut sizes.
+---------------------------------------------------------------------------------------------------
+Version: 0.4.8
+Date: 2026-11-22
+  Bugfixes:
+    - Localise rate units, production rows, messages, and blueprint labels.
+---------------------------------------------------------------------------------------------------
+Version: 0.4.7
+Date: 2026-11-22
+  Changes:
+    - Use Aether Architect artwork in the mod list and on the planner shortcut.
+    - Update English and Russian planner messages, mod descriptions, and the diagnostic filename.
+---------------------------------------------------------------------------------------------------
+Version: 0.4.6
+Date: 2026-11-22
+  Bugfixes:
+    - Leave room for spur approaches between repeated production rows.
+    - Balance parallel item trunks with the existing per-bin lane planner.
+    - Distinguish geometric routing failures from exhausted search budgets.
+  Changes:
+    - Build larger Classic factories in tick slices and bound large Compact searches.
+---------------------------------------------------------------------------------------------------
+Version: 0.4.5
+Date: 2026-11-22
+  Bugfixes:
+    - Account for placing a full inserter hand onto a moving belt when sizing production.
+    - Deliver mining blueprints without reading factory routing diagnostics.
+---------------------------------------------------------------------------------------------------
+Version: 0.4.4
+Date: 2026-11-19
+  Bugfixes:
+    - Exclude passive lane-packing records from route totals and expose partial-build diagnostics.
+    - Keep display labels out of routing corridors and protect external approaches from new pipes.
+    - Join fluid producer headers in Classic too; roll back incomplete pipe links.
+  Changes:
+    - Prefer fewer external hookups within Compact's verified area band.
+---------------------------------------------------------------------------------------------------
+Version: 0.4.3
+Date: 2026-11-19
+  Bugfixes:
+    - External resource displays now prefer an unambiguous side tile of the actual belt or pipe endpoint, leaving every external continuation free. Where neither side is safe, the blueprint discloses the offset display.
+---------------------------------------------------------------------------------------------------
+Version: 0.4.2
+Date: 2026-11-18
+  Bugfixes:
+    - External displays are now placed after their candidate chunks are generated. Large chemical layouts and other edge-positioned fluid inputs no longer report every valid display cell as unavailable.
+    - Display placement failures return a controlled error, remove any panels already created for that export, clear a non-kept build, and show a localized GUI message instead of an unhandled on_gui_click exception or a partial blueprint.
+  Changes:
+    - The fix is generic for item and fluid inputs, Classic and Compact layouts, and multiple external ports. Solver, routing and Compact search logic are unchanged.
+---------------------------------------------------------------------------------------------------
+Version: 0.4.1
+Date: 2026-11-18
+  Bugfixes:
+    - A failed Compact search no longer falls back to a synchronous classic build of a large plan: plans above 200 machines fall back to the tick-chunked classic job, and plans above the 2000-machine ceiling are refused before anything starts. Large-plan cleanup still removes the failed job's temporary entities.
+    - A staged classic build whose initialization fails is now contained: the job is removed, its temporary objects are cleaned up, and the error is reported instead of retrying every tick.
+    - Invalid or over-limit jobs started through the remote interface return an error and leave no job behind. The 2000-machine limit is checked consistently by the GUI, remote build, remote job_start and mining-field builds.
+  Changes:
+    - Remaining player-facing English messages are translated: the unpiped-fluid warning and the blueprint description follow the player's Russian locale; the English locale stays complete.
+    - The Compact & tidy hint no longer claims that machine counts are always the same as classic; the compact search can add machines for throughput.
+    - The build and dev archive no longer depend on historical evidence. Historical comparison is optional and reports its absence instead of blocking the normal build. Distributed evidence no longer contains absolute user paths.
+---------------------------------------------------------------------------------------------------
+Version: 0.4.0
+Date: 2026-11-18
+  Features:
+    - Russian interface via locale/ru, with the English locale kept complete. Buttons, hints, warnings and generator messages are translated; item, recipe and entity names still come from Factorio's own localization.
+    - External resource displays now sit beside the outer end of their belt or pipe input, clear of the two-cell approach and the line continuation. Several inputs of the same resource each keep their own display.
+    - Large classic layouts are built by a tick-chunked job instead of being refused at 300 machines: progress and Cancel in the planner, no frozen tick, the same staged build pipeline the Compact engine uses. The memory/save-size ceiling is 2000 machines.
+  Changes:
+    - Classic solver, layout, verifier and pipeline are byte-identical to 0.3.0; the router, piper, prototypes, anatomy, metrics and miner are byte-identical to AutoPrint Fixed 0.2.2. Only supply displays, job pacing, GUI threshold/progress and localization changed.
+    - External inputs remain local per-row belts and pipes; no shared bus, no automatic connection to existing factories, no new generator modes.
+  Known limitations:
+    - Production science 45/min classic still settles around 29/min (0.3.0: 29.1; Compact: 43.7). The cause is the classic layout's zero-margin row/trunk split, not the external inputs. A global classic row-planning change was rejected because it made the plan larger and the measured rate worse.
+    - A 500/min processing-unit plan with 259 machines built safely in 13,505 steps (27,010 ticks), but the classic router left 42 of 104 connections unrouted; the blueprint is delivered with an explicit warning and is not a complete factory. A 386-machine variant is accepted by the 2000-machine ceiling and uses the same path, but the full run exceeded the test window, so 386-machine success is not claimed.

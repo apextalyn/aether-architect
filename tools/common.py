@@ -2,17 +2,18 @@
 from pathlib import Path
 from collections import Counter
 import hashlib
+import json
 import re
 import sys
 
-VERSION = "0.5.0"
-MOD = "aether-architect-autoprint"
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "src" / f"{MOD}_{VERSION}"
-DIST = ROOT / "dist"
-EVIDENCE = DIST / VERSION
-INSTALL = DIST / f"{MOD}_{VERSION}.zip"
-DEV = DIST / f"aether-architect_{VERSION}-dev.zip"
+MOD = "aether-architect"
+SOURCE = ROOT / "src" / MOD
+VERSION = json.loads((SOURCE / "info.json").read_bytes())["version"]
+PACKAGE = f"{MOD}_{VERSION}"
+EVIDENCE = ROOT / "dist" / MOD / VERSION
+INSTALL = EVIDENCE / f"{PACKAGE}.zip"
+DEV = EVIDENCE / f"{PACKAGE}-dev.zip"
 VENDOR = ROOT / "vendor" / "autoprint-fixed_0.2.2.zip"
 
 
@@ -94,6 +95,6 @@ def check_locales(source=SOURCE):
 
     for path in source.rglob("*.lua"):
         text = path.read_text(encoding="utf8")
-        for key in re.findall(r'"(autoprint\.[a-z][a-z0-9-]*)"', text):
+        for key in re.findall(rf'"({MOD}\.[a-z][a-z0-9-]*)"', text):
             check(key in keys, f"unknown locale key: {key} in {path.name}")
     return {"en_keys": len(keys), "ru_keys": len(keys)}

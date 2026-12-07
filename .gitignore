@@ -1,7 +1,20 @@
+# Python
 __pycache__/
 *.py[cod]
+
+# Local build output, test profiles and release archives
+/dist/
 /.runtime/
+/archive/
 /data/
+/saves/
+/mods/
+/script-output/
+/config.ini
+/player-data.json
+/mod-settings.dat
+
+# Local settings and transient files
 .env
 .env.*
 !.env.example
@@ -11,22 +24,3 @@ __pycache__/
 *.log
 *.tmp
 *.bak
-/config.ini
-/player-data.json
-/mod-settings.dat
-/saves/
-/mods/
-/script-output/
-/archive/releases/
-/archive/previous-development/Factorio-archives.zip
-/archive/previous-development/dist/
-/archive/previous-development/tests/fixtures/*-upgrade.zip
-/dist/*.zip
-!/dist/aether-architect-autoprint_0.4.[2-9].zip
-/dist/0.4.8/*
-!/dist/0.4.8/reference.json
-!/dist/0.4.8/manifest.json
-!/dist/0.4.8/*-acceptance.json
-
-/dist/0.5.0/*
-!/dist/0.5.0/reference.json

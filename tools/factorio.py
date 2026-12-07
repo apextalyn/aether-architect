@@ -5,8 +5,9 @@ import os
 import shutil
 import subprocess
 import time
+import tempfile
 
-from common import ROOT, check, sha
+from common import INSTALL, MOD, PACKAGE, SOURCE, check, require, sha
 
 DEFAULT_INSTALL = Path(r"C:\Program Files (x86)\Steam\steamapps\common\Factorio")
 BASE_MODS = ("base", "space-age", "quality", "elevated-rails")
@@ -26,17 +27,27 @@ def find_executable(install):
 
 
 def fresh_profile(name):
-    """Empty .runtime/<name> directory; returns (work, mods)."""
-    work = ROOT / ".runtime" / name
-    if work.exists():
-        shutil.rmtree(work)
+    """Create a new profile and leave existing test runs intact."""
+    configured = os.environ.get("AETHER_RUNTIME")
+    runtime = Path(configured).expanduser() if configured else Path(tempfile.gettempdir()) / MOD
+    check(runtime.is_absolute(), "AETHER_RUNTIME must be an absolute path")
+    runtime = runtime.resolve()
+    runtime.mkdir(parents=True, exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix=f"aa-{name}-", dir=runtime))
     mods = work / "mods"
-    mods.mkdir(parents=True)
+    mods.mkdir()
     return work, mods
 
 
-def run_harness(install, work, mods, *, mod_name, harness_name, harness_title,
-                harness_dependency, test_source, report_name, ticks, timeout=None, graphical=False, locale=None):
+def install_mod(mods, package):
+    if package:
+        shutil.copy2(require(INSTALL), mods / INSTALL.name)
+    else:
+        shutil.copytree(SOURCE, mods / PACKAGE)
+
+
+def run_harness(install, work, mods, *, harness_name, harness_title,
+                harness_dependency, test_source, report_name, ticks, timeout=None, locale=None):
     """Create a save, run the harness in benchmark mode and return its JSON report.
 
     Returns (report, engine_log, wall_seconds, save_unchanged).
@@ -52,13 +63,13 @@ def run_harness(install, work, mods, *, mod_name, harness_name, harness_title,
     (harness / "control.lua").write_text(test_source, encoding="utf8")
     (mods / "mod-list.json").write_text(json.dumps({"mods": [
         {"name": name, "enabled": True}
-        for name in (*BASE_MODS, mod_name, harness_name)]}))
+        for name in (*BASE_MODS, MOD, harness_name)]}))
     config = work / "config.ini"
     config.write_text(
         f"[path]\nread-data={install.as_posix()}/data\n"
         f"write-data={work.as_posix()}/userdata\n[other]\ncheck-updates=false\n"
         + (f"[general]\nlocale={locale}\n" if locale else "")
-        + ("[graphics]\nfull-screen=false\n" if graphical else ""))
+        + ("[graphics]\nfull-screen=false\n" if locale else ""), encoding="utf8")
     command = [str(executable), "--config", str(config),
                "--mod-directory", str(mods), "--disable-audio"]
     env = {**os.environ, "SteamAppId": "427520", "SteamGameId": "427520"}
@@ -77,7 +88,6 @@ def run_harness(install, work, mods, *, mod_name, harness_name, harness_title,
     started = time.monotonic()
     with (work / "engine.log").open("w") as log:
         launch = (["--load-scenario", "base/sandbox", "--window-size", "1280x900"] if locale
-                  else ["--load-game", str(save), "--window-size", "1280x900"] if graphical
                   else ["--benchmark", str(save), "--benchmark-ticks", str(ticks),
                         "--benchmark-runs", "1"])
         process = subprocess.Popen(command + launch, stdout=log, stderr=subprocess.STDOUT, env=env)

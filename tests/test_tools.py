@@ -4,8 +4,8 @@ Standard library only; no Factorio. The build test runs in a temporary copy
 of the project so the real dist/ is never touched.
 """
 from pathlib import Path
-import hashlib
 import json
+import os
 import posixpath
 import re
 import shutil
@@ -13,15 +13,16 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / "tools"
 PYTHON = sys.executable
-VERSION = "0.5.0"
 
 sys.path.insert(0, str(TOOLS))
 import common  # noqa: E402
+from factorio import fresh_profile  # noqa: E402
 
 
 def run_tool(*args, cwd=None):
@@ -29,77 +30,34 @@ def run_tool(*args, cwd=None):
                           capture_output=True, encoding="utf8")
 
 
-def sha(path):
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
-
 
 def copy_project(destination):
-    """Copy only what the offline build needs (no .runtime, data or archive)."""
-    for name in ("README.md", "README_RU.md", "HISTORY_RU.md", "AGENTS.md", ".gitignore", ".gitattributes"):
+    for name in ("README.md", "HISTORY_RU.md", "AGENTS.md", ".gitignore", ".gitattributes"):
         shutil.copy2(ROOT / name, destination / name)
-    for folder in ("src", "tools", "tests", "docs", "vendor", "dist", "assets"):
+    for folder in ("src", "tools", "tests", "docs", "vendor", "assets"):
         shutil.copytree(ROOT / folder, destination / folder,
                         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
 
 
-class CurrentVersion(unittest.TestCase):
-    def test_paths_point_at_current_version(self):
-        self.assertEqual(common.VERSION, VERSION)
-        self.assertEqual(common.SOURCE.name, f"aether-architect-autoprint_{VERSION}")
-        self.assertTrue(common.SOURCE.is_dir())
-        info = json.loads((common.SOURCE / "info.json").read_text(encoding="utf8"))
-        self.assertEqual(info["version"], VERSION)
-        self.assertEqual(common.INSTALL.name, f"aether-architect-autoprint_{VERSION}.zip")
+class ModIdentity(unittest.TestCase):
+    def test_mod_uses_version_independent_source_directory(self):
+        self.assertEqual(list((ROOT / "src").iterdir()), [common.SOURCE])
+        info = json.loads((common.SOURCE / "info.json").read_bytes())
+        self.assertEqual(info["name"], "aether-architect")
+        self.assertEqual(common.SOURCE.name, info["name"])
+        self.assertEqual(common.INSTALL.name, f"{info['name']}_{info['version']}.zip")
 
-    def test_only_current_source_and_artifacts_in_tree(self):
-        self.assertEqual({p.name for p in (ROOT / "src").iterdir()}
-                         - {f"{common.MOD}_{v}" for v in ("0.4.2", "0.4.3", "0.4.4", "0.4.5", "0.4.6", "0.4.7", "0.4.8")}, {common.SOURCE.name})
-        expected = {VERSION, common.INSTALL.name, common.DEV.name, "aether-architect_0.4.8-dev.zip",
-                    "aether-architect_0.4.9-dev.zip", f"aether-architect-{VERSION}-acceptance.zip"}
-        for version in ("0.4.2", "0.4.3", "0.4.4", "0.4.5", "0.4.6", "0.4.7", "0.4.8", "0.4.9"):
-            expected.update((version, f"{common.MOD}_{version}.zip"))
-        self.assertEqual({path.name for path in common.DIST.iterdir()} - expected, set())
-
-    def test_tools_and_docs_do_not_reference_old_versions(self):
-        pattern = re.compile(r"0\.(?:3\.0|4\.[01])(?!\d)|_04[01]\b|_040\b")
-        allowed = {
-            # these name earlier releases on purpose (comparison chain, changelog)
-            "tools/build_043.py",
-        }
-        offenders = []
-        for folder in ("tools", "tests/game"):
-            for path in sorted((ROOT / folder).glob("*")):
-                if path.suffix not in (".py", ".lua"):
+    def test_runtime_and_harnesses_use_current_identifiers(self):
+        old = re.compile(r"aether-autoprint|aether-architect-autoprint|autoprint[.\[-]|\btags\.af\b")
+        for folder in (common.SOURCE, ROOT / "tests/game", TOOLS):
+            for path in folder.rglob("*"):
+                if path.suffix not in (".lua", ".cfg", ".py"):
                     continue
-                relative = path.relative_to(ROOT).as_posix()
-                if relative in allowed:
-                    continue
-                if pattern.search(path.read_text(encoding="utf8")):
-                    offenders.append(relative)
-        self.assertEqual(offenders, [])
-
-    def test_current_docs_link_to_existing_files(self):
-        link = re.compile(r"`((?:docs|tools|tests|vendor|dist|src)/[A-Za-z0-9_./-]+"
-                          r"\.(?:md|py|lua|json|zip|txt))`")
-        missing = []
-        for name in ("README_RU.md", "HISTORY_RU.md", "tests/README_RU.md",
-                     "vendor/README_RU.md", "docs/BUILD_RU.md",
-                     "docs/PROJECT_DIRECTION.md", "docs/REPORT_0.4.4_RU.md",
-                     "docs/REPORT_0.4.5_RU.md", "docs/REPORT_0.4.6_RU.md",
-                     "docs/REPORT_0.4.7_RU.md"):
-            text = (ROOT / name).read_text(encoding="utf8")
-            for target in sorted(set(link.findall(text))):
-                if "*" in target or target.startswith("archive/"):
-                    continue
-                if target.startswith(("dist/0.4.3/", "dist/0.4.4/", "dist/0.4.5/", "dist/0.4.6/",
-                                      "dist/0.4.7/", "dist/0.4.9/")):
-                    continue  # historical reports are optional in the current dev ZIP
-                if target in (f"dist/{VERSION}/manifest.json", f"dist/{common.INSTALL.name}",
-                              f"dist/{common.DEV.name}"):
-                    continue  # generated by the current build
-                if not (ROOT / target).exists() and "-dev" not in target:
-                    missing.append(f"{name}: {target}")
-        self.assertEqual(missing, [])
+                text = path.read_text(encoding="utf8")
+                if path in (TOOLS / "common.py", TOOLS / "build.py"):
+                    text = text.replace("autoprint-fixed", "")
+                with self.subTest(path=path):
+                    self.assertIsNone(old.search(text))
 
 
 class Locales(unittest.TestCase):
@@ -125,9 +83,9 @@ class Locales(unittest.TestCase):
             for language in ("en", "ru"):
                 folder = source / "locale" / language
                 folder.mkdir(parents=True)
-                (folder / "strings.cfg").write_text("[autoprint]\nknown=OK\n", encoding="utf8")
-            (source / "gui.lua").write_text('player.print({"autoprint.unknown"})', encoding="utf8")
-            with self.assertRaisesRegex(common.ToolError, "unknown locale key: autoprint.unknown"):
+                (folder / "strings.cfg").write_text("[aether-architect]\nknown=OK\n", encoding="utf8")
+            (source / "gui.lua").write_text('player.print({"aether-architect.unknown"})', encoding="utf8")
+            with self.assertRaisesRegex(common.ToolError, "unknown locale key: aether-architect.unknown"):
                 common.check_locales(source)
 
     def test_missing_locale_file_is_reported(self):
@@ -138,8 +96,19 @@ class Locales(unittest.TestCase):
 
 
 class CommandLine(unittest.TestCase):
+    def test_external_runtime_gets_distinct_profiles(self):
+        with tempfile.TemporaryDirectory() as temp:
+            runtime = Path(temp).resolve() / "external runtime"
+            with patch.dict(os.environ, {"AETHER_RUNTIME": str(runtime)}):
+                work, mods = fresh_profile("test")
+                another, _ = fresh_profile("test")
+            self.assertEqual(work.parent, runtime)
+            self.assertEqual(another.parent, runtime)
+            self.assertNotEqual(work, another)
+            self.assertTrue(mods.is_dir())
+
     def test_game_tools_have_help_and_work_from_any_directory(self):
-        for tool in ("stability_check.py", "supply_check.py", "supply_regression_043.py"):
+        for tool in ("stability_check.py", "supply_check.py", "blueprint_check.py"):
             with tempfile.TemporaryDirectory() as elsewhere:
                 result = run_tool(TOOLS / tool, "--help", cwd=elsewhere)
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -169,7 +138,7 @@ class CommandLine(unittest.TestCase):
             copy = Path(temp)
             copy_project(copy)
             (copy / "vendor/autoprint-fixed_0.2.2.zip").unlink()
-            result = run_tool(copy / "tools/build_050.py", cwd=temp)
+            result = run_tool(copy / "tools/build.py", cwd=temp)
             self.assertEqual(result.returncode, 1)
             self.assertIn("error: missing: vendor/autoprint-fixed_0.2.2.zip", result.stderr)
             self.assertNotIn("Traceback", result.stderr)
@@ -184,7 +153,7 @@ class Build(unittest.TestCase):
         cls.copy = Path(cls.temp.name) / "project"
         cls.copy.mkdir()
         copy_project(cls.copy)
-        cls.build = run_tool(cls.copy / "tools/build_050.py", cwd=cls.temp.name)
+        cls.build = run_tool(cls.copy / "tools/build.py", cwd=cls.temp.name)
 
     @classmethod
     def tearDownClass(cls):
@@ -193,37 +162,16 @@ class Build(unittest.TestCase):
     def test_build_succeeds(self):
         self.assertEqual(self.build.returncode, 0, self.build.stderr)
 
-    def test_install_zip_matches_release_reference(self):
-        built = self.copy / "dist" / common.INSTALL.name
-        reference = json.loads((common.EVIDENCE / "reference.json").read_bytes())
-        self.assertEqual(sha(built), reference["sha256"])
-
-    def test_working_build_packages_current_source_without_writing_dist(self):
-        with tempfile.TemporaryDirectory() as temp:
-            copy = Path(temp)
-            copy_project(copy)
-            before = {path: sha(path) for path in (copy / "dist").rglob("*") if path.is_file()}
-            result = run_tool(copy / "tools/build_050.py", "--working", cwd=temp)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            package = copy / ".runtime" / "working" / common.INSTALL.name
-            with zipfile.ZipFile(package) as archive:
-                for path in common.SOURCE.rglob("*"):
-                    if path.is_file():
-                        name = path.relative_to(common.SOURCE).as_posix()
-                        self.assertEqual(archive.read(f"{common.SOURCE.name}/{name}"), path.read_bytes())
-            self.assertEqual({path: sha(path) for path in (copy / "dist").rglob("*")
-                              if path.is_file()}, before)
-
     def test_install_zip_layout(self):
-        with zipfile.ZipFile(self.copy / "dist" / common.INSTALL.name) as archive:
+        with zipfile.ZipFile(self.copy / common.INSTALL.relative_to(ROOT)) as archive:
             self.assertIsNone(archive.testzip())
             names = archive.namelist()
             for asset, target in (("AA-logo.png", "thumbnail.png"),
                                   ("AA-shortcut.png", "graphics/shortcut.png"),
                                   ("AA-shortcut-small.png", "graphics/shortcut-small.png")):
-                self.assertEqual(archive.read(common.SOURCE.name + "/" + target),
+                self.assertEqual(archive.read(common.PACKAGE + "/" + target),
                                  (ROOT / "assets" / asset).read_bytes())
-        root = common.SOURCE.name + "/"
+        root = common.PACKAGE + "/"
         self.assertTrue(all(name.startswith(root) for name in names))
         self.assertIn(root + "info.json", names)
         self.assertIn(root + "control.lua", names)
@@ -231,80 +179,90 @@ class Build(unittest.TestCase):
         self.assertFalse([n for n in names if n.endswith((".zip", ".pyc")) or "\\" in n])
 
     def test_dev_zip_is_self_contained(self):
-        with zipfile.ZipFile(self.copy / "dist" / common.DEV.name) as archive:
+        with zipfile.ZipFile(self.copy / common.DEV.relative_to(ROOT)) as archive:
             self.assertIsNone(archive.testzip())
             names = [n.split("/", 1)[1] for n in archive.namelist()]
-        for required in ("README_RU.md", "tools/build_050.py", "tools/common.py",
+        for required in ("README.md", "tools/build.py", "tools/common.py",
                          "tests/test_tools.py", "vendor/autoprint-fixed_0.2.2.zip",
                          "assets/AA-logo.png", "assets/AA-shortcut.png", "assets/AA-shortcut-small.png",
-                         "dist/aether-architect-autoprint_0.4.8.zip",
-                         "dist/aether-architect-autoprint_0.4.9.zip",
-                         f"dist/{common.INSTALL.name}"):
+                         common.INSTALL.relative_to(ROOT).as_posix()):
             self.assertIn(required, names)
         self.assertFalse([n for n in names
-                          if n.startswith((".runtime/", "data/", "archive/", ".git/"))
+                          if n.startswith((".runtime/", "data/", "archive/", ".git/", "dist/0."))
                           or "__pycache__" in n])
 
     def test_dev_zip_markdown_links_resolve(self):
-        with zipfile.ZipFile(self.copy / "dist" / common.DEV.name) as archive:
+        with zipfile.ZipFile(self.copy / common.DEV.relative_to(ROOT)) as archive:
             names = set(archive.namelist())
             for document in sorted(name for name in names if name.endswith(".md")):
                 text = archive.read(document).decode("utf8")
                 for link in re.findall(r"\]\(([^)]+)\)", text):
                     if "://" in link or link.startswith("#"):
                         continue
-                    target = posixpath.normpath(posixpath.join(posixpath.dirname(document), link))
+                    target = posixpath.normpath(posixpath.join(posixpath.dirname(document),
+                                                              link.partition("#")[0]))
                     self.assertIn(target, names, f"{document}: {link}")
 
     def test_build_is_deterministic(self):
-        before = (sha(self.copy / "dist" / common.INSTALL.name),
-                  sha(self.copy / "dist" / common.DEV.name))
-        again = run_tool(self.copy / "tools/build_050.py", cwd=self.temp.name)
+        before = (common.sha(self.copy / common.INSTALL.relative_to(ROOT)),
+                  common.sha(self.copy / common.DEV.relative_to(ROOT)))
+        again = run_tool(self.copy / "tools/build.py", cwd=self.temp.name)
         self.assertEqual(again.returncode, 0, again.stderr)
-        after = (sha(self.copy / "dist" / common.INSTALL.name),
-                 sha(self.copy / "dist" / common.DEV.name))
+        after = (common.sha(self.copy / common.INSTALL.relative_to(ROOT)),
+                 common.sha(self.copy / common.DEV.relative_to(ROOT)))
         self.assertEqual(before, after)
 
+    def test_version_bump_only_requires_editing_info(self):
+        with tempfile.TemporaryDirectory() as temp:
+            copy = Path(temp)
+            copy_project(copy)
+            info_path = copy / common.SOURCE.relative_to(ROOT) / "info.json"
+            info = json.loads(info_path.read_bytes())
+            version = "99.0.0"
+            info_path.write_text(json.dumps({**info, "version": version}), encoding="utf8")
+            result = run_tool(copy / "tools/build.py", cwd=temp)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            root = f"{common.MOD}_{version}"
+            package = copy / "dist" / common.MOD / version / f"{root}.zip"
+            with zipfile.ZipFile(package) as archive:
+                self.assertEqual(json.loads(archive.read(f"{root}/info.json"))["version"], version)
+
     def test_dev_zip_unpacks_and_rebuilds_identically(self):
-        dev = self.copy / "dist" / common.DEV.name
+        dev = self.copy / common.DEV.relative_to(ROOT)
         with tempfile.TemporaryDirectory() as clean:
             with zipfile.ZipFile(dev) as archive:
                 archive.extractall(clean)
             project = next(Path(clean).iterdir())
-            result = run_tool(project / "tools/build_050.py", cwd=clean)
+            result = run_tool(project / "tools/build.py", cwd=clean)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(sha(project / "dist" / common.INSTALL.name),
-                             sha(self.copy / "dist" / common.INSTALL.name))
-            self.assertEqual(sha(project / "dist" / common.DEV.name), sha(dev))
+            self.assertEqual(common.sha(project / common.INSTALL.relative_to(ROOT)),
+                             common.sha(self.copy / common.INSTALL.relative_to(ROOT)))
+            self.assertEqual(common.sha(project / common.DEV.relative_to(ROOT)), common.sha(dev))
 
     def test_manifest_matches_archives(self):
-        manifest = json.loads((self.copy / "dist" / VERSION / "manifest.json")
+        manifest = json.loads((self.copy / common.EVIDENCE.relative_to(ROOT) / "manifest.json")
                               .read_text(encoding="utf8"))
-        self.assertEqual(manifest["version"], VERSION)
+        self.assertEqual(manifest["version"], common.VERSION)
         self.assertEqual(manifest["install_zip"]["sha256"],
-                         sha(self.copy / "dist" / common.INSTALL.name))
+                         common.sha(self.copy / common.INSTALL.relative_to(ROOT)))
         self.assertEqual(manifest["dev_zip"]["sha256"],
-                         sha(self.copy / "dist" / common.DEV.name))
+                         common.sha(self.copy / common.DEV.relative_to(ROOT)))
 
-    def test_changed_source_is_refused_until_reference_refreshed(self):
+    def test_install_payload_matches_working_source(self):
+        with zipfile.ZipFile(self.copy / common.INSTALL.relative_to(ROOT)) as archive:
+            packaged = {name.removeprefix(common.PACKAGE + "/"): archive.read(name)
+                        for name in archive.namelist()}
+        self.assertEqual(packaged, {path.relative_to(common.SOURCE).as_posix(): path.read_bytes()
+                                    for path in common.SOURCE.rglob("*") if path.is_file()})
+
+    def test_artwork_change_is_caught_before_packaging(self):
         with tempfile.TemporaryDirectory() as temp:
             copy = Path(temp)
             copy_project(copy)
-            readme = copy / "src" / common.SOURCE.name / "changelog.txt"
-            readme.write_text(readme.read_text(encoding="utf8") + "\nextra\n", encoding="utf8")
-            result = run_tool(copy / "tools/build_050.py", cwd=temp)
+            (copy / common.SOURCE.relative_to(ROOT) / "thumbnail.png").write_bytes(b"edited")
+            result = run_tool(copy / "tools/build.py", cwd=temp)
             self.assertEqual(result.returncode, 1)
-            self.assertIn("--refresh-reference", result.stderr)
-
-    def test_modified_vendor_module_is_refused(self):
-        with tempfile.TemporaryDirectory() as temp:
-            copy = Path(temp)
-            copy_project(copy)
-            protos = copy / "src" / common.SOURCE.name / "scripts/miner.lua"
-            protos.write_text(protos.read_text(encoding="utf8") + "\n-- edit\n", encoding="utf8")
-            result = run_tool(copy / "tools/build_050.py", "--refresh-reference", cwd=temp)
-            self.assertEqual(result.returncode, 1)
-            self.assertIn("miner.lua differs from 0.4.9", result.stderr)
+            self.assertIn("thumbnail.png differs from assets/AA-logo.png", result.stderr)
 
 
 if __name__ == "__main__":
