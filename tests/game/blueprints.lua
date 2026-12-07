@@ -13,6 +13,7 @@ local gui_cases={{"mining","classic","iron-ore",60},cases[1],
   {"items-compact","compact","automation-science-pack",45},
   {"large-classic","classic","chemical-science-pack",220}}
 local force,current,index,gui_started,fixture_state
+local exercise_stage=1
 local function lab(name)
   local s=game.create_surface(name);s.generate_with_lab_tiles=true;return s
 end
@@ -65,6 +66,7 @@ local function inspect(name,bp,expected)
     assert(sx==offset_x and sy==offset_y,"tag on wrong endpoint "..id)
     local panel=assert(s.find_entity("display-panel",point(e,x,y)),"missing matching panel "..id)
     assert(not matched[panel.unit_number],"shared display "..id);matched[panel.unit_number]=true
+    assert(panel.display_panel_text==(locale=="ru" and "Вход" or "Input"),"wrong input label")
     local icon=panel.display_panel_icon
     assert(icon and icon.name==p.name and (icon.type or "item")==p.type,"wrong icon "..id)
     local distance=x*x+y*y
@@ -217,6 +219,23 @@ local function build_gui(spec,player)
       inv.destroy();gui_started=nil;index=index+1;write()
       return
     end
+    if name=="items-compact" then
+      -- Frame the actual placed entities. Blueprint coordinates may be far from their anchor.
+      local view=lab("screenshot-blueprint")
+      local center={0,0}
+      view.request_to_generate_chunks(center,3);view.force_generate_chunk_requests()
+      local ghosts=bp.build_blueprint{surface=view,force=force,position=center,build_mode=defines.build_mode.forced}
+      local left,top,right,bottom=math.huge,math.huge,-math.huge,-math.huge
+      for _,ghost in ipairs(ghosts) do
+        local pos=ghost.position
+        left=math.min(left,pos.x);right=math.max(right,pos.x)
+        top=math.min(top,pos.y);bottom=math.max(bottom,pos.y)
+        local _,entity=ghost.revive();assert(entity,"screenshot blueprint did not revive")
+      end
+      game.take_screenshot{player=player,surface=view,position={(left+right)/2,(top+bottom)/2},show_gui=false,
+        zoom=math.min(1.3,player.display_resolution.width/(32*(right-left+6)),
+          player.display_resolution.height/(32*(bottom-top+6))),force_render=true,daytime=0,path="05-blueprint.png"}
+    end
     current=inspect("gui-"..name,bp)
     assert(not player.gui.screen["aether-architect-frame"],"GUI did not close after delivery")
     current.row.gui_delivery=true
@@ -240,7 +259,7 @@ local function fixture()
     assert(w,err)
     current=inspect("fixture",bp,plan.supply_ports)
     assert(current.row.fallbacks==1,"fixture must have exactly one fallback")
-    assert(bp.blueprint_description:find("adjacency"),"no fallback disclosure")
+    assert(bp.blueprint_description:find("offset"),"no fallback disclosure")
     inv.destroy();game.delete_surface(s)
     return
   end
@@ -291,13 +310,22 @@ script.on_event(defines.events.on_tick,function()
       if locale then
         assert(player.locale==locale,"expected locale "..locale..", got "..player.locale)
         report.locale=player.locale
+        report.display={width=player.display_resolution.width,height=player.display_resolution.height,
+          scale=player.display_scale}
+        assert(math.abs(player.display_scale-(locale=="ru" and 1.25 or 1))<0.01,
+          "unexpected UI scale: "..player.display_scale)
       end
       if player and player.controller_type==defines.controllers.cutscene then player.exit_cutscene() end
       if player and player.gui.screen.sandbox_window then player.gui.screen.sandbox_window.destroy() end
+      if player then player.game_view_settings.show_minimap=false end
       force=player and player.force or game.create_force("supply-regression")
       force.research_all_technologies();index=1;write()
     end
-    if current then finish(current);current=nil;index=index+1;write()
+    if graphical and exercise_stage<=6 then
+      if remote.call("aether-architect-gui-test","exercise",player,exercise_stage) then
+        exercise_stage=exercise_stage+1
+      end
+    elseif current then finish(current);current=nil;index=index+1;write()
     elseif graphical then
       if gui_cases[index] then build_gui(gui_cases[index],player)
       else

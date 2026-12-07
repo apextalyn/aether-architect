@@ -116,15 +116,22 @@ end
 -- they are annotations, and moving them outside the factory must not change
 -- the production layout the player gets. They sit beside the OUTER end of
 -- each line, never on the two approach cells or the continuation lane.
-function supply.displays(surface, force, area, plan)
+function supply.displays(surface, force, area, plan, ru)
   local function key(x,y) return x .. ":" .. y end
-  local ports={}
-  for _,p in ipairs(plan.supply_ports or {})do ports[#ports+1]=p end
-  for _,p in ipairs(plan.item_exports or {})do ports[#ports+1]=p end
-  for _,p in ipairs(plan.waste_ports or {})do ports[#ports+1]=p end
+  local ports, labels = {}, {}
+  local function collect(group, label)
+    for _,p in ipairs(group or {})do
+      ports[#ports+1]=p
+      labels[p]=label
+    end
+  end
+  collect(plan.supply_ports, ru and "Вход" or "Input")
+  collect(plan.item_exports, ru and "Продукция" or "Product")
+  collect(plan.waste_ports, ru and "Порча и избыток" or "Spoilage and surplus")
   for _,p in ipairs(plan.heat and plan.heat.ports or {})do
     p.type="item"
-    p.label=string.format("Heat / Тепло\n≥ %.3g MW · ≥ %d °C",p.watts/1e6,p.temperature)
+    labels[p]=string.format(ru and "Тепло ≥ %.3g МВт при ≥ %d °C" or "Heat ≥ %.3g MW at ≥ %d °C",
+      p.watts/1e6,p.temperature)
     ports[#ports+1]=p
   end
   local outward,ends,lanes={},{},{}
@@ -228,7 +235,7 @@ function supply.displays(surface, force, area, plan)
     end
     created[#created+1]=panel
     panel.display_panel_icon={type=port.type or "item",name=port.icon or port.name}
-    panel.display_panel_text=port.label or ""
+    panel.display_panel_text=labels[port]
     panel.display_panel_always_show=true
     panel.display_panel_show_in_chart=true
     plan.placed=plan.placed+1
@@ -268,25 +275,34 @@ local rate_explanations = {
 
 function supply.blueprint_description(plan, ru)
   local text = (ru
-    and "Aether Architect: подведите ресурсы к отмеченным входам конвейеров и труб, подайте питание и отведите продукцию."
-    or "Aether Architect: connect resources at the marked belt and pipe inputs, supply power and collect the outputs.")
+    and "Подведите ресурсы к отмеченным входам, подайте питание и отведите продукцию."
+    or "Connect the marked inputs, supply power, and collect the products.")
     .. heat_description(plan, ru)
   local b,f,i,c,p = supply.issue_counts(plan)
-  if b+f+i+c+p>0 then
-    text = text .. string.format(ru
-      and " Частичный чертёж: непроложенные ленты — %d, трубы — %d, дополнительные ингредиенты — %d, превышения ёмкости входов — %d, ошибки размещения — %d."
-      or " Partial: %d unrouted belt links, %d unpiped links, %d unsupported ingredients, %d over-capacity inputs, %d placement failures.", b,f,i,c,p)
+  local unmerged = (plan.routing_issues or {}).unmerged or 0
+  local warnings = {}
+  local function note(count, en, russian)
+    if count > 0 then warnings[#warnings+1] = string.format(ru and russian or en, count) end
+  end
+  note(b, "unconnected belts: %d", "неподключённые конвейеры: %d")
+  note(unmerged, "unmerged outputs: %d", "необъединённые выходы: %d")
+  note(math.max(f, plan.skipped_fluids or 0), "pipe connections to check: %d", "проверка труб: %d")
+  note(i, "ingredients without belts: %d", "ингредиенты без конвейеров: %d")
+  note(c, "overloaded inputs: %d", "перегруженные входы: %d")
+  note(p, "placement failures: %d", "ошибки размещения: %d")
+  if #warnings > 0 then
+    text = text .. (ru and "\nПроверьте подключения: " or "\nCheck connections: ") .. table.concat(warnings, "; ") .. "."
   end
   local fallback=0
   for _,port in ipairs(plan.supply_ports or {})do
     if port.display and port.display.fallback then fallback=fallback+1 end
   end
   if fallback>0 then
-    text = text .. (ru and " Дисплеев с отступом от входа: " or " Displays without direct adjacency: ") .. fallback .. "."
+    text = text .. (ru and "\nДисплеев рядом со входом, с отступом: " or "\nDisplays offset from their inputs: ") .. fallback .. "."
   end
   if #(plan.waste_ports or {})>0 then
     text = text .. (ru and " Освобождайте отдельные выходы порчи и избытка побочных продуктов."
-      or " Collect the separate spoilage or surplus by-product outlets.")
+      or " Keep the spoilage and surplus outlets clear.")
   end
   if (plan.rate_outlet_issues or 0)>0 then
     text = text .. (ru and " Возможен недовыпуск. Проверьте отвод продукции и отходов."
@@ -302,8 +318,8 @@ function supply.blueprint_description(plan, ru)
     table.sort(reasons)
     local kind,name=key:match("^([^/]+)/(.+)$")
     local estimate=target.expected
-      and string.format(ru and "Оценка %.4g/мин на чертёж при штатной подаче"
-        or "Estimated %.4g/min per blueprint with nominal supply",target.expected*60)
+      and string.format(ru and "Оценка %.4g/мин на чертёж"
+        or "Estimated %.4g/min per blueprint",target.expected*60)
       or (ru and "Оценка выпуска недоступна" or "Production estimate unavailable")
     text = text .. string.format(ru and "\n[%s=%s] %s, запрошено %.4g/мин%s."
       or "\n[%s=%s] %s, requested %.4g/min%s.",
@@ -313,7 +329,7 @@ function supply.blueprint_description(plan, ru)
   return text
 end
 
-function supply.blueprint(stack, surface, force, area, plan, keep, belt, created_entities)
+function supply.blueprint(stack, surface, force, area, plan, keep, belt, created_entities, ru)
   if plan.heat and plan.heat.error then return nil,nil,plan.heat.error end
   if plan.supply_ports then
     supply_belts.join(surface,force,plan,belt,created_entities)
@@ -321,7 +337,7 @@ function supply.blueprint(stack, surface, force, area, plan, keep, belt, created
   end
   -- The display pass can expand the annotation bbox beyond the factory area;
   -- generate that complete candidate region before exporting it.
-  local w,h,created,err=supply.displays(surface,force,area,plan)
+  local w,h,created,err=supply.displays(surface,force,area,plan,ru)
   if not w then
     for _,e in ipairs(created or {})do if e.valid then e.destroy() end end
     return nil,nil,err,created
@@ -372,7 +388,7 @@ function supply.blueprint(stack, surface, force, area, plan, keep, belt, created
     local number=assert(connectors[port.x .. ":" .. port.y], "missing item outlet in blueprint")
     stack.set_blueprint_entity_tag(number,"aether-architect-item-export",port.name)
   end
-  stack.blueprint_description=supply.blueprint_description(plan)
+  stack.blueprint_description=supply.blueprint_description(plan,ru)
   -- a non-kept build leaves the scratch lab clean: the outer labels were
   -- created directly on the real surface, not through the build's traced
   -- create list, so the caller's area cleanup would not see them

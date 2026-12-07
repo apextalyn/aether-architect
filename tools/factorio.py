@@ -64,12 +64,14 @@ def run_harness(install, work, mods, *, harness_name, harness_title,
     (mods / "mod-list.json").write_text(json.dumps({"mods": [
         {"name": name, "enabled": True}
         for name in (*BASE_MODS, MOD, harness_name)]}))
+    window_size, ui_scale = ("1024x768", 1.25) if locale == "ru" else ("1280x900", 1)
     config = work / "config.ini"
     config.write_text(
         f"[path]\nread-data={install.as_posix()}/data\n"
         f"write-data={work.as_posix()}/userdata\n[other]\ncheck-updates=false\n"
         + (f"[general]\nlocale={locale}\n" if locale else "")
-        + ("[graphics]\nfull-screen=false\n" if locale else ""), encoding="utf8")
+        + (f"[graphics]\nfull-screen=false\n[interface]\nui-scale-mode=manual-pixels\n"
+           f"custom-ui-scale={ui_scale}\n" if locale else ""), encoding="utf8")
     command = [str(executable), "--config", str(config),
                "--mod-directory", str(mods), "--disable-audio"]
     env = {**os.environ, "SteamAppId": "427520", "SteamGameId": "427520"}
@@ -87,7 +89,7 @@ def run_harness(install, work, mods, *, harness_name, harness_title,
     report = work / "userdata" / "script-output" / report_name
     started = time.monotonic()
     with (work / "engine.log").open("w") as log:
-        launch = (["--load-scenario", "base/sandbox", "--window-size", "1280x900"] if locale
+        launch = (["--load-scenario", "base/sandbox", "--window-size", window_size] if locale
                   else ["--benchmark", str(save), "--benchmark-ticks", str(ticks),
                         "--benchmark-runs", "1"])
         process = subprocess.Popen(command + launch, stdout=log, stderr=subprocess.STDOUT, env=env)

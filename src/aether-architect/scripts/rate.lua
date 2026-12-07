@@ -248,12 +248,10 @@ local function waste_outlets(args, surface, area, plan, belt_set)
 			if exit then
 				if requested[key] and edges[key] then
 					exit.name = key:sub(6)
-					exit.label = "Product output"
 					plan.item_exports[#plan.item_exports + 1] = exit
 				else
 					local products = filter and protos.spoil_closure(filter) or {}
 					exit.name = products[1] or key:sub(6)
-					exit.label = "Spoilage or surplus output"
 					plan.waste_ports[#plan.waste_ports + 1] = exit
 				end
 				added = added + 1

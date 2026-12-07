@@ -37,59 +37,161 @@ script.on_event(defines.events.on_string_translated, function(event)
         }
     end
 end)
+local function frame_of(player)
+    return player.gui.screen["aether-architect-frame"]
+end
+local function find_action(el, action, item)
+    if el.tags.aether_action==action and (not item or el.tags.item==item) then return el end
+    for _,child in ipairs(el.children) do
+        local found=find_action(child,action,item)
+        if found then return found end
+    end
+end
+local function fire(player, action, event, value, item)
+    local element=assert(find_action(frame_of(player),action,item),action)
+    event=event or "on_gui_click"
+    if value then element[value[1]]=value[2] end
+    script.get_event_handler(defines.events[event]){player_index=player.index,element=element}
+end
+local function inspect(player, el)
+    if (el.type=="label" or el.type=="button" or el.type=="checkbox") and el.caption ~= "" then
+        player.request_translation(el.caption)
+    end
+    if el.type=="drop-down" then player.request_translations(el.items) end
+    if el.tooltip and el.tooltip ~= "" then player.request_translation(el.tooltip) end
+    for _,child in ipairs(el.children) do inspect(player, child) end
+end
+local function shot(player, name)
+    game.take_screenshot{player=player,show_gui=true,force_render=true,path=name..".png"}
+end
 remote.add_interface("aether-architect-gui-test", {
 translations=function() return storage.gui_test_translations end,
-create=function(player, target, rate, prefs, locale)
-    local shortcut = assert(script.get_event_handler(defines.events.on_lua_shortcut))
-    assert(prototypes.shortcut["aether-architect-planner"])
-    assert(not player.gui.screen["aether-architect-frame"])
-    shortcut{player_index=player.index, prototype_name="aether-architect-planner"}
-    assert(player.gui.screen["aether-architect-frame"], "shortcut did not open planner")
-    local function inspect(el)
-        if el.type=="label" or el.type=="button" or el.type=="checkbox" then
-            player.request_translation(el.caption)
-        end
-        if el.type=="drop-down" then player.request_translations(el.items) end
-        if el.tooltip and el.tooltip ~= "" then player.request_translation(el.tooltip) end
-        for _,child in ipairs(el.children) do inspect(child) end
-    end
-    local handler = assert(script.get_event_handler(defines.events.on_gui_click))
-    if locale and not storage.gui_test_locale then
-        storage.gui_test_locale = locale
+exercise=function(player, stage)
+    if stage==1 then
+        storage.gui_test_locale = player.locale
         storage.gui_test_translations = {}
         player.request_translations({
             {"shortcut-name.aether-architect-planner"},
             {"mod-name.aether-architect"},
             {"mod-description.aether-architect"}
         })
-        gui.open(player)
-        for _,button in ipairs(player.gui.screen["aether-architect-frame"].buttons.children) do
-            if button.tags.aether_action=="solve" then
-                handler{player_index=player.index,element=button}
+        script.get_event_handler(defines.events.on_lua_shortcut){
+            player_index=player.index,prototype_name="aether-architect-planner"}
+        assert(frame_of(player), "shortcut did not open planner")
+        inspect(player,frame_of(player))
+        shot(player,"01-empty")
+    elseif stage==2 then
+        fire(player,"blueprint")
+        local results=frame_of(player)["planner-scroll"].children[1].results
+        assert(results.children[1].caption[1]=="aether-architect.err-no-targets","validation missing")
+        inspect(player,results)
+        fire(player,"target-add")
+        fire(player,"target-add")
+        fire(player,"target-remove")
+        fire(player,"target-elem","on_gui_elem_changed",{"elem_value",{type="fluid",name="water"}})
+        fire(player,"pref-unit","on_gui_selection_state_changed",{"selected_index",3})
+        fire(player,"target-elem","on_gui_elem_changed",{"elem_value",{type="fluid",name="water"}})
+        local rate=find_action(frame_of(player),"target-rate")
+        assert(rate.parent["target-unit-1"].caption[1]=="aether-architect.unit-second")
+        fire(player,"pref-unit","on_gui_selection_state_changed",{"selected_index",2})
+        fire(player,"target-elem","on_gui_elem_changed",{"elem_value",{type="item",name="electronic-circuit"}})
+        fire(player,"target-rate","on_gui_text_changed",{"text","120"})
+        fire(player,"solve")
+        local machine=assert(find_action(frame_of(player),"tree-machine"),"no machine choice")
+        local recipe=machine.tags.recipe
+        local machine_name=machine.tags.names[2] or machine.tags.names[1]
+        local choice=machine.tags.names[2] and 3 or 2
+        fire(player,"tree-machine","on_gui_selection_state_changed",{"selected_index",choice})
+        local st=storage.ui[player.index]
+        assert(st.prefs.machine_for[recipe]==machine_name and st.result,"machine override did not re-solve")
+        local picker=assert(find_action(frame_of(player),"tree-recipe"),"no recipe choice")
+        local key=picker.tags.item
+        local chosen
+        for _,step in ipairs(st.result.steps) do
+            if step.item==key then chosen=step.recipe; break end
+        end
+        for i,name in ipairs(picker.tags.names) do
+            if name==chosen then
+                fire(player,"tree-recipe","on_gui_selection_state_changed",{"selected_index",i+1},key)
                 break
             end
         end
+        assert(chosen and st.prefs.recipe_for[key]==chosen and st.result,"recipe override did not re-solve")
+        fire(player,"tree-recipe","on_gui_selection_state_changed",{"selected_index",1},key)
+        local item=assert(find_action(frame_of(player),"tree-external"),"no external override").tags.item
+        fire(player,"tree-external","on_gui_checked_state_changed",{"state",true},item)
+        assert(st.prefs.external[item] and st.result.missing[item],"external input not reflected in plan")
+        fire(player,"tree-external","on_gui_checked_state_changed",{"state",false},item)
+        assert(not st.prefs.external[item] and not st.result.missing[item],"production not restored")
+        fire(player,"target-elem","on_gui_elem_changed",{"elem_value",{type="item",name="battery"}})
+        fire(player,"solve")
+        local acid="fluid/sulfuric-acid"
+        local acid_picker=assert(find_action(frame_of(player),"tree-recipe",acid),"no acid recipe choice")
+        for i,name in ipairs(acid_picker.tags.names) do
+            if name=="sulfuric-acid" then
+                fire(player,"tree-recipe","on_gui_selection_state_changed",{"selected_index",i+1},acid)
+                break
+            end
+        end
+        assert(not st.result.missing[acid],"acid recipe did not restore production")
+        fire(player,"tree-external","on_gui_checked_state_changed",{"state",true},acid)
+        assert(st.prefs.external[acid] and st.result.missing[acid],"external fluid not reflected in plan")
+        fire(player,"tree-external","on_gui_checked_state_changed",{"state",false},acid)
+        assert(not st.prefs.external[acid],"fluid override could not be cleared")
+        fire(player,"target-elem","on_gui_elem_changed",{"elem_value",{type="item",name="electronic-circuit"}})
+        fire(player,"settings")
+        assert(find_action(frame_of(player),"debug").parent.visible,"settings did not open")
+        fire(player,"pref-segments","on_gui_selection_state_changed",{"selected_index",2})
+        assert(st.prefs.segments==2 and st.result==nil)
+        fire(player,"pref-segments","on_gui_selection_state_changed",{"selected_index",1})
+        fire(player,"solve")
+        inspect(player,frame_of(player))
+        shot(player,"02-plan-and-settings")
+    elseif stage==3 then
+        fire(player,"settings")
+        fire(player,"pref-layout","on_gui_selection_state_changed",{"selected_index",2})
+        fire(player,"blueprint")
+        assert(not find_action(frame_of(player),"solve") and not find_action(frame_of(player),"blueprint"),
+            "primary actions still visible while busy")
+        assert(find_action(frame_of(player),"compact-cancel"),"missing compact cancellation")
+        inspect(player,frame_of(player).buttons)
+        shot(player,"03-compact-progress")
+    elseif stage==4 then
+        fire(player,"compact-cancel")
+        assert(#remote.call("aether-architect","jobs")==0 and find_action(frame_of(player),"blueprint"),
+            "cancel did not restore planner")
+        fire(player,"pref-layout","on_gui_selection_state_changed",{"selected_index",1})
+        fire(player,"settings")
+        fire(player,"debug")
+        assert(#remote.call("aether-architect","jobs")==1,"no diagnostic job")
+    elseif stage==5 then
+        if #remote.call("aether-architect","jobs")>0 then return false end
+        assert(frame_of(player) and not player.cursor_stack.valid_for_read,"diagnostics changed cursor")
+        fire(player,"settings")
+        for _=1,18 do fire(player,"target-add") end
+        local pane=frame_of(player)["planner-scroll"]
+        assert(pane.style.maximal_height<player.display_resolution.height/player.display_scale,
+            "planner does not fit configured display height")
+        shot(player,"04-long-list")
+    else
+        fire(player,"close")
     end
+    return true
+end,
+create=function(player, target, rate, prefs, locale)
+    local shortcut = assert(script.get_event_handler(defines.events.on_lua_shortcut))
+    assert(prototypes.shortcut["aether-architect-planner"])
+    assert(not player.gui.screen["aether-architect-frame"])
+    shortcut{player_index=player.index, prototype_name="aether-architect-planner"}
+    assert(player.gui.screen["aether-architect-frame"], "shortcut did not open planner")
     storage.ui[player.index] = {targets={{name=target,rate=tostring(rate),kind="item"}},prefs=prefs}
     gui.open(player)
     if locale then
-        for _,button in ipairs(player.gui.screen["aether-architect-frame"].buttons.children) do
-            if button.tags.aether_action=="solve" then
-                handler{player_index=player.index,element=button}
-                break
-            end
-        end
-        inspect(player.gui.screen["aether-architect-frame"])
+        fire(player,"solve")
+        inspect(player,frame_of(player))
     end
-    for _,button in ipairs(player.gui.screen["aether-architect-frame"].buttons.children) do
-        if button.tags.aether_action=="blueprint" then
-            handler{player_index=player.index,element=button}
-            local frame=player.gui.screen["aether-architect-frame"]
-            if locale and frame then inspect(frame.buttons) end
-            return
-        end
-    end
-    error("Create blueprint button not found")
+    fire(player,"blueprint")
+    if locale and frame_of(player) then inspect(player,frame_of(player).buttons) end
 end})
 ''')
     else:
@@ -106,6 +208,13 @@ end})
     if locale:
         report["scenario"] = "base/sandbox"
         validate_gui_locale(report, locale)
+        output = work / "userdata/script-output"
+        screens = ("01-empty", "02-plan-and-settings", "03-compact-progress", "04-long-list",
+                   "planner-progress", "05-blueprint")
+        for screenshot in screens:
+            check((output / f"{screenshot}.png").stat().st_size > 1024, f"missing screenshot: {screenshot}")
+        check((output / "aether-architect-debug.txt").stat().st_size > 1024, "missing diagnostic output")
+        report["screenshots"] = [f"{name}.png" for name in screens]
     else:
         report["source_save_unchanged"] = unchanged
     for row in report["cases"]:
@@ -123,9 +232,11 @@ end})
 def validate_gui_locale(report, locale):
     units, shortcut, fragments = {
         "ru": ({"/с", "/мин", "конвейеры"}, "Планировщик Aether Architect",
-               ("чертёж готов", "шаг 0", "компоновку…", "добавьте хотя бы", "цикл./с", "— вход трубы")),
+               ("чертёж готов", "Сборка чертежа…", "Проверка вариантов…", "Добавьте продукт",
+                "цикл./с", "· труба", "генерация отменена", "диагностика сохранена")),
         "en": ({"/s", "/min", "belts"}, "Aether Architect planner",
-               ("blueprint ready", "step 0", "compact layout…", "add at least", "crafts/s", "— pipe input")),
+               ("blueprint ready", "Building blueprint…", "Testing layouts…", "Add a product",
+                "crafts/s", "· pipe", "generation cancelled", "diagnostics saved")),
     }[locale]
     translated = {row["result"] for row in report.pop("translations")}
     check(units | {"Aether Architect", shortcut} <= translated,
@@ -143,8 +254,9 @@ def validate_gui_locale(report, locale):
         label, description = row["label"], row["description"]
         check(label.startswith("Aether Architect:") and ("/мин" if locale == "ru" else "/min") in label,
               f"{locale}: unexpected blueprint label: {label}")
-        check(description.startswith("Aether Architect: " + ("подведите" if locale == "ru" else "connect")),
-              f"{locale}: unexpected blueprint description: {description}")
+        opening = ("Разместите" if locale == "ru" else "Place") if row["name"] == "gui-mining" else (
+            "Подведите" if locale == "ru" else "Connect")
+        check(description.startswith(opening), f"{locale}: unexpected blueprint description: {description}")
     report["translations"] = sorted(text for text in translated if isinstance(text, str))
 
 

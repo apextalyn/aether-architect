@@ -6,34 +6,33 @@ Place the ZIP in the Factorio mods folder without extracting it and enable the m
 
 ## Planning
 
-Open **Aether Architect planner** from the shortcut bar. Add products and
-target rates, select equipment and calculate the recipe tree. You can override
-recipes and machines, mark resources as external, and split production into
-identical segments. Plan each mined resource separately.
+1. Open **Aether Architect planner** from the shortcut bar. Add a product and
+   its target rate. The planner uses normal quality.
+2. Select **Calculate** to review recipes, machines and external inputs. Use
+   the tree to change a selection or supply an intermediate from outside.
+   **Settings** holds the belt, inserter, reserve and segment count.
+3. Choose **Classic** or **Compact**, then select **Create blueprint**.
+   Compact searches for a smaller verified layout and uses Classic if needed.
+   You can cancel a factory build while it runs.
 
-Targets use normal quality. Rates can be entered per second, per minute, or
-in full belts of the selected tier. Fluid rates use units per second in belt mode.
+Rates use units per second, units per minute or full belts of the selected
+tier. In belt mode, fluid rates use units per second. The planner uses the
+surface you are on. Plan each mined resource separately.
 
-Classic layouts build over multiple ticks. **Compact & tidy** searches for a
-checked layout with a smaller footprint and may fall back to Classic.
-Large layouts can take several minutes. Factory jobs can be cancelled.
-The planner checks production conditions on the current surface.
+## Using the blueprint
 
-## Blueprint
+The blueprint goes into your cursor or inventory. For a factory, supply
+power, connect the marked inputs and keep the outputs clear, including
+spoilage and excess by-products. On Aquilo, supply heat as specified in the
+blueprint description. For mining, place the blueprint on a deposit.
 
-Select **Create blueprint** to receive it in your cursor or inventory.
-Connect resources at the marked ports, supply
-power and collect products, spoilage and surplus by-products.
-On Aquilo, supply heat at the marked inlets as specified in the description.
+Place the number of copies shown for a segmented design. If the description
+lists connections to check, review them before placing the blueprint.
+Allow belts and machines to fill before measuring output. Measure small
+batches and probabilistic recipes over several cycles.
 
-The output estimate assumes nominal supply and clear outlets.
-Complex factories may take longer to reach the planned rate after startup
-while belts and machine input buffers fill. Measure output once it stabilizes.
-Read warnings before placing a partial blueprint. Measure small batches
-and probabilistic products over multiple cycles.
-
-**Debug** writes diagnostics and the blueprint string, when available, to
-`script-output/aether-architect-debug.txt`.
+**Settings → Save diagnostics** writes a report and, when available, a
+blueprint string to `script-output/aether-architect-debug.txt`.
 
 ## Credits and license
 

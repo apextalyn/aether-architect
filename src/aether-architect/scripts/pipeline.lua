@@ -324,6 +324,7 @@ local function finish(built, args, surface, force, area)
 		plan.routing_issues = {
 			belts = #(routes.unrouted or {}), fluids = #(pipes.unpiped or {}),
 			ingredients = plan.skipped_ingredients or 0,
+			unmerged = routes.unmerged or 0,
 			placements = (routes.build_failed or 0) + (pipes.failed or 0),
 			lane_deficits = 0,
 		}
@@ -342,7 +343,7 @@ local function finish(built, args, surface, force, area)
 	end
 	if args.blueprint and built.plan then
 		local w, h, err = supply.blueprint(args.blueprint, surface, force, area, built.plan, args.keep,
-			built.belt_set, args.created)
+			built.belt_set, args.created, args.russian)
 		if not w then
 			if not args.keep then clean() end
 			error(err or "external display placement failed", 0)

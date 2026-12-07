@@ -1,26 +1,4 @@
--- Planner GUI. Opened from the shortcut.
---
---   Products   — rows of [signal chooser][rate/s][remove], plus Add
---   Hardware   — belt tier and inserter choice (default: fastest unlocked)
---   [Solve]    — runs the rate solver, renders the plan below
---   [Create blueprint] — synthesizes the factory with REAL entities on a
---       hidden lab surface sized to whatever the plan needs, snapshots it
---       into a blueprint, and puts it in the cursor. Place it anywhere.
---
--- Raw ingredients (anything no step produces) are fed from supply chests
--- included in the blueprint — infinity chests with the filter preset, which
--- the blueprint captures — so the paste is self-documenting. Replace the
--- chests with real supply after placing.
---
--- All state lives in storage.ui[player_index]; every clickable element
--- carries a tags.aether_action action string, dispatched from control.lua's gui events.
---
--- Solving and building live in scripts/pipeline.lua (shared with the
--- remote interface the test harness drives); this file is only the UI.
---
--- Factory blueprints are built by tick-chunked jobs (scripts/jobs.lua).
--- The button row shows progress and Cancel while the job runs. Debug jobs
--- export to a file and leave the cursor alone.
+-- Per-player planner and blueprint delivery. The pipeline and jobs handle generation.
 
 local pipeline = require("scripts.pipeline")
 local supply = require("scripts.supply")
@@ -32,7 +10,7 @@ local gui = {}
 local FRAME = "aether-architect-frame"
 local SCRATCH = "aether-architect-scratch"
 
--- Rate units: per second, per minute, or full belts of the chosen tier.
+-- Fluid targets use per-second rates in belt mode.
 local UNITS = { "s", "min", "belt" }
 -- surplus headroom choices and segment counts (see scripts/pipeline.lua)
 local SURPLUS = pipeline.SURPLUS
@@ -52,6 +30,7 @@ local function unit_index(unit)
 	return 2
 end
 
+local LAYOUTS = { { "aether-architect.layout-classic" }, { "aether-architect.layout-compact" } }
 local DEBUG_MAX_MACHINES = 200
 
 local function state_of(player, create)
@@ -84,9 +63,12 @@ end
 
 local function target_unit(st, target)
 	local unit = st.prefs.unit
-	-- "belts" applies to items. Fluid rates use units per second.
 	if unit == "belt" and target.kind == "fluid" then return "s" end
 	return unit
+end
+
+local function target_unit_caption(st, target)
+	return target_unit(st, target) ~= st.prefs.unit and UNIT_LABELS[1] or ""
 end
 
 -- key "item/iron-plate" -> "[item=iron-plate]" rich text
@@ -112,10 +94,10 @@ local function render_targets(table_el, st)
 		}
 		rate.style.width = 60
 		table_el.add{ type = "label",
-			name = "target-unit-" .. i, caption = UNIT_LABELS[unit_index(target_unit(st, t))] }
+			name = "target-unit-" .. i, caption = target_unit_caption(st, t) }
 		table_el.add{
 			type = "sprite-button", sprite = "utility/trash",
-			style = "tool_button_red",
+			style = "tool_button", tooltip = { "aether-architect.remove-target" },
 			tags = { aether_action = "target-remove", index = i },
 		}
 	end
@@ -180,20 +162,23 @@ local function recipe_dropdown_items(names)
 	return items
 end
 
--- The production tree: one row per step (consumer-first, targets on top —
--- the solver's step order), each with a recipe picker (all valid recipes
--- for the item, incl. recycling/casting the auto-solver refuses), a machine
--- picker, and an "external" checkbox that removes the step and ships the
--- item in like a raw input. External/unbuildable items follow as rows too.
--- Every control re-solves immediately; stale overrides display as Auto.
+-- Overrides stay next to the step they affect. External inputs have their own section.
 local function render_result(flow, st)
 	flow.clear()
 	local result = st.result
-	if not result then return end
+	if not result then
+		local hint_key = #st.targets == 0 and "aether-architect.empty-hint" or "aether-architect.preview-hint"
+		local hint = flow.add{ type = "label", caption = st.solve_error or { hint_key },
+			style = st.solve_error and "red_label" or "label" }
+		hint.style.single_line = false
+		hint.style.maximal_width = 420
+		return
+	end
 
 	if result.unconverged then
-		local warn = flow.add{ type = "label", caption = { "aether-architect.unconverged" } }
-		warn.style.font_color = { r = 1, g = 0.4, b = 0.4 }
+		local warn = flow.add{ type = "label", caption = { "aether-architect.unconverged" }, style = "red_label" }
+		warn.style.single_line = false
+		warn.style.maximal_width = 420
 	end
 
 	local target_keys = {}
@@ -202,74 +187,86 @@ local function render_result(flow, st)
 	end
 	local machine_choices = (st.choices or {}).machines or {}
 
-	local tree = flow.add{ type = "flow", direction = "vertical" }
+	local function tree_table(title, columns)
+		flow.add{ type = "label", caption = { title }, style = "heading_2_label" }
+		local tree = flow.add{ type = "table", column_count = #columns }
+		tree.style.horizontal_spacing = 8
+		for _, key in ipairs(columns) do
+			tree.add{ type = "label", caption = { "aether-architect." .. key }, style = "semibold_label" }
+		end
+		return tree
+	end
 
-	local function external_box(row, k, state)
-		row.add{ type = "checkbox", state = state,
-			caption = { "aether-architect.tree-external" },
+	local function external_box(tree, k, state)
+		tree.add{ type = "checkbox", state = state,
 			tooltip = { "aether-architect.tree-external-tooltip" },
 			tags = { aether_action = "tree-external", item = k } }
 	end
-	local function recipe_picker(row, k, current)
-		local cands = result.candidates and result.candidates[k]
-		if not (cands and #cands > (current and 1 or 0)) then return end
-		row.add{ type = "drop-down",
-			items = auto_dropdown(recipe_dropdown_items(cands)),
-			selected_index = (index_of(cands, st.prefs.recipe_for[k]) or 0) + 1,
-			tags = { aether_action = "tree-recipe", item = k, names = cands } }
+
+	local function picker(tree, names, items, current, tags)
+		if not names then
+			tree.add{ type = "empty-widget" }
+			return
+		end
+		tags.names = names
+		local dropdown = tree.add{ type = "drop-down", items = auto_dropdown(items(names)),
+			selected_index = (index_of(names, current) or 0) + 1, tags = tags }
+		dropdown.style.width = 214
+		dropdown.tooltip = dropdown.items[dropdown.selected_index]
 	end
 
-	for _, step in ipairs(result.steps) do
-		local row = tree.add{ type = "flow", direction = "horizontal" }
-		row.style.vertical_align = "center"
-		local machine = string.format("%d × [entity=%s]", step.count, step.machine)
-		local rate = fmt(step.crafts_per_sec)
-		local caption
-		if step.kind == "mine" then
-			caption = { "aether-architect.tree-rate", machine, rich(step.item), rate }
-		elseif step.kind == "spoil" then
-			local products = "[item=" .. step.source_item .. "] → " .. rich(step.item)
-			caption = { "aether-architect.tree-rate", machine, products, rate }
-		else
-			caption = { "aether-architect.tree-craft-rate", machine, "[recipe=" .. step.recipe .. "]", rate }
-		end
-		if step.seeder then
-			-- an auto-added priming machine; no pickers — its item's row is
-			-- the loop step, and a dropdown here would rewrite the MAIN pick
-			row.add{ type = "label",
-				caption = { "", caption, "  ", { "aether-architect.tree-seeder" } },
-				tooltip = { "aether-architect.tree-seeder-tooltip" } }
-		else
-			row.add{ type = "label", caption = caption }
-			if step.item then recipe_picker(row, step.item, step.recipe) end
-			local recipe_proto = prototypes.recipe[step.recipe]
-			local machines = step.machine_choices
-			if not machines and recipe_proto then
-				-- 2.1 recipes span several categories: offer every machine
-				-- that can craft it, fastest first
-				local seen, list = {}, {}
-				for _, c in ipairs(protos.recipe_categories(recipe_proto)) do
-					for _, n in ipairs(machine_choices[c] or {}) do
-						if not seen[n] then seen[n] = true; list[#list + 1] = n end
+	local function recipe_picker(tree, k, current)
+		local cands = result.candidates and result.candidates[k]
+		if not (cands and #cands > (current and 1 or 0)) then cands = nil end
+		picker(tree, cands, recipe_dropdown_items, st.prefs.recipe_for[k],
+			{ aether_action = "tree-recipe", item = k })
+	end
+
+	if #result.steps > 0 then
+		local tree = tree_table("aether-architect.production", { "tree-step", "tree-recipe", "tree-machine", "tree-external" })
+		for _, step in ipairs(result.steps) do
+			local machine = string.format("%d × [entity=%s]", step.count, step.machine)
+			local caption
+			if step.kind == "mine" then
+				caption = { "aether-architect.tree-rate", machine, rich(step.item), fmt(step.crafts_per_sec) }
+			elseif step.kind == "spoil" then
+				local products = "[item=" .. step.source_item .. "] → " .. rich(step.item)
+				caption = { "aether-architect.tree-rate", machine, products, fmt(step.crafts_per_sec) }
+			else
+				caption = { "aether-architect.tree-craft-rate", machine, "[recipe=" .. step.recipe .. "]",
+					fmt(step.crafts_per_sec) }
+			end
+			if step.seeder then
+				tree.add{ type = "label", caption = { "", caption, " ", { "aether-architect.tree-seeder" } },
+					tooltip = { "aether-architect.tree-seeder-tooltip" } }
+				for _ = 1, 3 do tree.add{ type = "empty-widget" } end
+			else
+				local recipe_proto = prototypes.recipe[step.recipe]
+				tree.add{ type = "label", caption = caption,
+					tooltip = recipe_proto and recipe_proto.localised_name }
+				if step.item then recipe_picker(tree, step.item, step.recipe)
+				else tree.add{ type = "empty-widget" } end
+				local machines = step.machine_choices
+				if not machines and recipe_proto then
+					-- A recipe may span several categories.
+					local seen, list = {}, {}
+					for _, c in ipairs(protos.recipe_categories(recipe_proto)) do
+						for _, n in ipairs(machine_choices[c] or {}) do
+							if not seen[n] then seen[n] = true; list[#list + 1] = n end
+						end
 					end
+					table.sort(list, function(a, b)
+						local sa = protos.machine_speed(prototypes.entity[a])
+						local sb = protos.machine_speed(prototypes.entity[b])
+						if sa ~= sb then return sa > sb end
+						return a < b
+					end)
+					machines = list
 				end
-				table.sort(list, function(a, b)
-					local sa = protos.machine_speed(prototypes.entity[a])
-					local sb = protos.machine_speed(prototypes.entity[b])
-					if sa ~= sb then return sa > sb end
-					return a < b
-				end)
-				machines = list
-			end
-			if machines and #machines > 1 then
-				row.add{ type = "drop-down",
-					items = auto_dropdown(dropdown_items(machines)),
-					selected_index =
-						(index_of(machines, st.prefs.machine_for[step.recipe]) or 0) + 1,
-					tags = { aether_action = "tree-machine", recipe = step.recipe, names = machines } }
-			end
-			if step.item and not target_keys[step.item] then
-				external_box(row, step.item, false)
+				picker(tree, machines and #machines > 1 and machines or nil, dropdown_items,
+					st.prefs.machine_for[step.recipe], { aether_action = "tree-machine", recipe = step.recipe })
+				if step.item and not target_keys[step.item] then external_box(tree, step.item, false)
+				else tree.add{ type = "empty-widget" } end
 			end
 		end
 	end
@@ -277,24 +274,16 @@ local function render_result(flow, st)
 	local mkeys = {}
 	for k in pairs(result.missing) do mkeys[#mkeys + 1] = k end
 	table.sort(mkeys)
+	if #mkeys == 0 then return end
+	local inputs = tree_table("aether-architect.external-inputs", { "tree-input", "tree-recipe", "tree-external" })
 	for _, k in ipairs(mkeys) do
-		local rate = result.missing[k]
-		if k:find("^item/") then
-			local row = tree.add{ type = "flow", direction = "horizontal" }
-			row.style.vertical_align = "center"
-			row.add{ type = "label", caption = { "", rich(k),
-				" ", { "aether-architect.rate-second", fmt(rate) }, " ", { "aether-architect.auto-chest" } } }
-			-- externally-forced items can be switched back on; items with a
-			-- valid recipe the auto pick refuses (recycling byproducts) can
-			-- be built by choosing one
-			if st.prefs.external[k] then
-				external_box(row, k, true)
-			end
-			recipe_picker(row, k, nil)
-		else
-			tree.add{ type = "label", caption = { "", rich(k),
-				" ", { "aether-architect.rate-second", fmt(rate) }, " ", { "aether-architect.auto-pipe" } } }
-		end
+		local item = k:find("^item/")
+		inputs.add{ type = "label", caption = { "", rich(k), " ",
+			{ "aether-architect.rate-second", fmt(result.missing[k]) }, " ",
+			{ item and "aether-architect.auto-chest" or "aether-architect.auto-pipe" } } }
+		recipe_picker(inputs, k, nil)
+		if st.prefs.external[k] then external_box(inputs, k, true)
+		else inputs.add{ type = "empty-widget" } end
 	end
 end
 
@@ -303,11 +292,9 @@ function gui.destroy(player)
 	if frame then frame.destroy() end
 end
 
--- "Designing compact layout... k/N" for the search, or the Classic step count.
 local function progress_caption(job)
-	if job.kind == "classic" then
-		return { "aether-architect.classic-progress", job.slices or 0 }
-	end
+	if job.debug then return { "aether-architect.debug-progress" } end
+	if job.kind == "classic" then return { "aether-architect.classic-progress" } end
 	local e = job.engine
 	return { "aether-architect.compact-progress", e.st.evals, e.max_evals or 1 }
 end
@@ -340,7 +327,7 @@ function gui.open(player)
 	}
 	frame.auto_center = true
 
-	local titlebar = frame.add{ type = "flow", direction = "horizontal" }
+	local titlebar = frame.add{ type = "flow", direction = "horizontal", style = "frame_header_flow" }
 	titlebar.drag_target = frame
 	titlebar.add{ type = "label", caption = { "aether-architect.gui-title" },
 		style = "frame_title", ignored_by_interaction = true }
@@ -354,21 +341,37 @@ function gui.open(player)
 	local scroll = frame.add{ type = "scroll-pane", name = "planner-scroll",
 		vertical_scroll_policy = "auto", horizontal_scroll_policy = "auto" }
 	local body = scroll.add{ type = "frame", direction = "vertical",
-		style = "inside_shallow_frame_with_padding" }
+		style = "inside_shallow_frame_with_padding_and_vertical_spacing" }
+	body.style.minimal_width = 510
 
 	local thead = body.add{ type = "flow", direction = "horizontal" }
+	thead.style.vertical_align = "center"
 	thead.add{ type = "label", caption = { "aether-architect.targets" }, style = "heading_2_label" }
-	thead.add{ type = "drop-down", items = UNIT_LABELS,
+	thead.add{ type = "empty-widget" }.style.horizontally_stretchable = true
+	thead.add{ type = "drop-down", items = UNIT_LABELS, tooltip = { "aether-architect.unit-tooltip" },
 		selected_index = unit_index(st.prefs.unit),
 		tags = { aether_action = "pref-unit" } }
+	thead.add{ type = "button", caption = { "aether-architect.add-target" },
+		tags = { aether_action = "target-add" } }
 	local targets = body.add{ type = "table", name = "targets", column_count = 4 }
 	render_targets(targets, st)
-	body.add{ type = "button", caption = { "aether-architect.add-target" },
-		tags = { aether_action = "target-add" } }
 
 	body.add{ type = "line" }
-	body.add{ type = "label", caption = { "aether-architect.hardware" }, style = "heading_2_label" }
-	local hw = body.add{ type = "table", column_count = 4 }
+	local options = body.add{ type = "flow", direction = "horizontal" }
+	options.style.vertical_align = "center"
+	options.add{ type = "label", caption = { "aether-architect.layout-label" } }
+	options.add{ type = "drop-down", items = LAYOUTS,
+		tooltip = { "aether-architect.layout-compact-tooltip" },
+		selected_index = st.prefs.layout_mode == "compact" and 2 or 1,
+		tags = { aether_action = "pref-layout" } }
+	options.add{ type = "empty-widget" }.style.horizontally_stretchable = true
+	options.add{ type = "button", caption = { "aether-architect.settings" },
+		toggled = st.settings_open == true, tags = { aether_action = "settings" } }
+
+	local settings = body.add{ type = "flow", name = "settings", direction = "vertical" }
+	settings.visible = st.settings_open == true
+	local hw = settings.add{ type = "table", column_count = 4 }
+	hw.style.horizontal_spacing = 12
 	hw.add{ type = "label", caption = { "aether-architect.belt-label" } }
 	hardware_dropdown(hw, st.choices.belts, st.prefs.belt, "pref-belt")
 	hw.add{ type = "label", caption = { "aether-architect.inserter-label" } }
@@ -390,17 +393,9 @@ function gui.open(player)
 	hw.add{ type = "drop-down", items = segment_labels,
 		selected_index = segments_index(segments_of(st)),
 		tags = { aether_action = "pref-segments" } }
-	hw.add{ type = "label", caption = { "aether-architect.layout-label" },
-		tooltip = { "aether-architect.layout-compact-tooltip" } }
-	hw.add{ type = "checkbox", caption = { "aether-architect.layout-compact" },
-		tooltip = { "aether-architect.layout-compact-tooltip" },
-		state = st.prefs.layout_mode == "compact",
-		tags = { aether_action = "pref-layout" } }
-
-	local hint = body.add{ type = "label", caption = { "aether-architect.inputs-hint" } }
-	hint.style.single_line = false
-	hint.style.maximal_width = 320
-	hint.style.font_color = { r = 0.7, g = 0.7, b = 0.7 }
+	settings.add{ type = "button", caption = { "aether-architect.debug" },
+		enabled = jobs.of_player(player.index) == nil,
+		tooltip = { "aether-architect.debug-tooltip" }, tags = { aether_action = "debug" } }
 
 	body.add{ type = "line" }
 	local results = body.add{ type = "flow", name = "results", direction = "vertical" }
@@ -408,20 +403,19 @@ function gui.open(player)
 
 	local buttons = frame.add{ type = "flow", name = "buttons", direction = "horizontal" }
 	buttons.style.vertical_align = "center"
-	local spacer = buttons.add{ type = "empty-widget" }
-	spacer.style.horizontally_stretchable = true
-	buttons.add{ type = "button", caption = { "aether-architect.debug" },
-		tooltip = { "aether-architect.debug-tooltip" }, tags = { aether_action = "debug" } }
-	buttons.add{ type = "button", caption = { "aether-architect.solve" }, tags = { aether_action = "solve" } }
 	local job = jobs.of_player(player.index)
 	if job then
-		-- a job is designing this player's blueprint: its progress
-		-- and Cancel take the Create button's place until it ends
-		buttons.add{ type = "label", name = "compact-progress",
-			caption = progress_caption(job) }
+		local status = buttons.add{ type = "label", name = "compact-progress", caption = progress_caption(job) }
+		status.style.single_line = false
+		status.style.maximal_width = 270
+	end
+	buttons.add{ type = "empty-widget" }.style.horizontally_stretchable = true
+	if job then
 		buttons.add{ type = "button", caption = { "aether-architect.compact-cancel" },
 			tags = { aether_action = "compact-cancel" } }
 	else
+		buttons.add{ type = "button", caption = { "aether-architect.solve" },
+			tags = { aether_action = "solve" } }
 		buttons.add{ type = "button", caption = { "aether-architect.create-blueprint" },
 			style = "confirm_button", tags = { aether_action = "blueprint" } }
 	end
@@ -435,8 +429,9 @@ function gui.resize(player)
 	local scroll = frame and frame["planner-scroll"]
 	if not scroll then return end
 	local resolution, scale = player.display_resolution, player.display_scale
-	scroll.style.maximal_height = math.max(120, math.floor(resolution.height / scale) - 112)
-	scroll.style.maximal_width = math.max(280, math.floor(resolution.width / scale) - 36)
+	scroll.style.maximal_height = math.max(120, math.floor(resolution.height / scale) - 132)
+	scroll.style.maximal_width = math.max(180, math.floor(resolution.width / scale) - 44)
+	frame.force_auto_center()
 end
 
 function gui.toggle(player)
@@ -447,8 +442,14 @@ function gui.toggle(player)
 	end
 end
 
-local function refresh(player)
-	if player.gui.screen[FRAME] then gui.open(player) end
+local function refresh(player, show_results)
+	if not player.gui.screen[FRAME] then return end
+	gui.open(player)
+	if show_results then
+		local scroll = player.gui.screen[FRAME]["planner-scroll"]
+		local results = scroll.children[1].results
+		if results.children[1] then scroll.scroll_to_element(results.children[1], "in-view") end
+	end
 end
 
 ------------------------------------------------------------------------ logic
@@ -463,16 +464,17 @@ local function do_solve(player, st)
 		prefs = st.prefs,
 	}
 	st.result = result
+	st.solve_error = nil
 	if detail and err == "target-surface-conditions" then
 		local subject = detail.machine and "[entity=" .. detail.machine .. "]"
 			or "[recipe=" .. detail.recipe .. "]"
-		player.print({ "aether-architect.err-target-surface-conditions", subject,
+		st.solve_error = { "aether-architect.err-target-surface-conditions", subject,
 			{ "surface-property-name." .. detail.property }, detail.value,
-			detail.min or "−∞", detail.max or "+∞" })
+			detail.min or "−∞", detail.max or "+∞" }
 	elseif detail and err == "target-unavailable" then
-		player.print({ "aether-architect.err-target-unavailable", "[" .. detail.type .. "=" .. detail.name .. "]" })
+		st.solve_error = { "aether-architect.err-target-unavailable", "[" .. detail.type .. "=" .. detail.name .. "]" }
 	elseif err == "no-targets" then
-		player.print({ "aether-architect.err-no-targets" })
+		st.solve_error = { "aether-architect.err-no-targets" }
 	end
 	return result, err
 end
@@ -486,9 +488,6 @@ local function scratch_surface()
 	return surface
 end
 
--- `built` (optional): the build the label is for. A Compact & tidy
--- layout says so ("[compact]"); a classic build, or the classic layout a
--- compact search fell back to, keeps the plain label.
 -- Blueprint metadata is exported as plain strings.
 local function russian(player)
 	return player.locale:sub(1, 2) == "ru"
@@ -515,7 +514,7 @@ local function blueprint_label(player, st, built)
 	local suffix = segments > 1
 		and string.format(ru and "  (сегмент 1/%d)" or "  (segment 1/%d)", segments) or ""
 	local c = built and built.compact
-	if c and c.winner == "compact" then suffix = suffix .. (ru and " [компактно]" or " [compact]") end
+	if c and c.winner == "compact" then suffix = suffix .. (ru and " (компактная)" or " (Compact)") end
 	return "Aether Architect: " .. table.concat(parts, "  ") .. suffix
 end
 
@@ -535,6 +534,7 @@ local function build_args(player, st, mode)
 		origin = origin_of(player),
 		keep = false,
 		mode = mode,
+		russian = russian(player),
 	}
 end
 
@@ -573,7 +573,7 @@ local function unpiped_details(entries)
 end
 
 local function deliver(player, st, bp, built, headline)
-	local plan, routes, pipes = built.plan, built.routes, built.pipes
+	local plan, pipes = built.plan, built.pipes
 	local width, height = built.w, built.h
 	-- a fluid the solver expanded MUST reach its consumers — a silent
 	-- routing failure ships a blueprint with disconnected plumbing
@@ -581,7 +581,6 @@ local function deliver(player, st, bp, built, headline)
 		player.print({ "aether-architect.unpiped", unpiped_details(pipes.unpiped) })
 	end
 	pcall(function() bp.label = blueprint_label(player, st, built) end)
-	pcall(function() bp.blueprint_description = supply.blueprint_description(plan, russian(player)) end)
 
 	local delivered = false
 	if player.clear_cursor() and player.cursor_stack then
@@ -597,25 +596,15 @@ local function deliver(player, st, bp, built, headline)
 		return false
 	end
 	local ready = { "aether-architect.blueprint-ready", entity_count, width, height }
-	player.print(headline and { "", ready, " ", headline } or ready)
-	-- a segmented blueprint is useless without its multiplier: the player
-	-- has to place it N times to reach the rate they typed
+	local notice = { "", ready }
+	if headline then notice[#notice + 1] = { "", " ", headline } end
 	local segments = segments_of(st)
-	if segments > 1 then
-		player.print({ "aether-architect.segments-note", segments })
-	end
-	if #routes.unrouted > 0 then
-		player.print({ built.classic_job and "aether-architect.classic-routing-incomplete"
-			or "aether-architect.routed-unrouted", #routes.unrouted })
-	end
-	if routes.total > 0 and routes.unmerged > 0 then
-		player.print({ "aether-architect.routed-unmerged", routes.unmerged })
-	end
-	if plan.skipped_fluids > 0 then
-		player.print({ "aether-architect.fluids-note", plan.skipped_fluids })
-	end
-	if plan.skipped_ingredients > 0 then
-		player.print({ "aether-architect.ingredients-note", plan.skipped_ingredients })
+	if segments > 1 then notice[#notice + 1] = { "", " ", { "aether-architect.segments-note", segments } } end
+	player.print(notice)
+	local belts, fluids, ingredients, capacity, placements = supply.issue_counts(plan)
+	if belts + ingredients + capacity + placements > 0 or built.routes.unmerged > 0
+		or (fluids > 0 and #pipes.unpiped == 0) or plan.skipped_fluids > 0 then
+		player.print({ "aether-architect.partial-blueprint" })
 	end
 	if (plan.rate_outlet_issues or 0) > 0 then
 		player.print({ "aether-architect.rate-outlets-note", plan.rate_outlet_issues })
@@ -664,7 +653,9 @@ local function do_mine_blueprint(player, st, dbg)
 	local width, height, field = built.w, built.h, built.field
 	local step = built.step
 	pcall(function() bp.label = blueprint_label(player, st) end)
-	pcall(function() bp.blueprint_description = supply.blueprint_description({}, russian(player)) end)
+	bp.blueprint_description = russian(player)
+		and "Разместите на месторождении, подайте питание и заберите руду с восточной стороны."
+		or "Place over the deposit, supply power, and collect ore on the east side."
 	local entity_count = bp.is_blueprint_setup() and bp.get_blueprint_entity_count() or 0
 	if dbg then
 		dbg.size = { width = width, height = height }
@@ -695,12 +686,12 @@ end
 
 -- dbg captures failures before a Debug job can be queued, or a mining dump.
 local function do_blueprint(player, st, dbg)
-	-- a new blueprint replaces the player's running compact job
-	if not dbg then jobs.cancel_player(player.index, "restart") end
+	if jobs.of_player(player.index) then return end
 	-- always re-solve: targets/prefs may have changed since the last preview
 	local solved, err = do_solve(player, st)
 	if not solved then
 		if dbg then dbg.stopped = err end
+		refresh(player, true)
 		return
 	end
 	if not (st.result and #st.result.steps > 0) then
@@ -788,10 +779,6 @@ local function write_debug(player, st, dbg, surface)
 end
 
 local function do_debug(player, st)
-	if jobs.of_player(player.index) then
-		player.print({ "aether-architect.compact-busy" })
-		return
-	end
 	local dbg = {}
 	local ok, result = pcall(do_blueprint, player, st, dbg)
 	if not ok then dbg.error = tostring(result) end
@@ -804,6 +791,7 @@ function gui.on_click(event)
 	local el = event.element
 	if not (el and el.valid and el.tags and el.tags.aether_action) then return end
 	local player = game.get_player(event.player_index)
+	if not player then return end
 	local st = state_of(player, true)
 	local action = el.tags.aether_action
 
@@ -811,15 +799,24 @@ function gui.on_click(event)
 		gui.destroy(player)
 	elseif action == "target-add" then
 		st.targets[#st.targets + 1] = { kind = "item", name = nil, rate = "1" }
-		st.result = nil
+		st.result, st.solve_error = nil, nil
 		refresh(player)
 	elseif action == "target-remove" then
 		table.remove(st.targets, el.tags.index)
-		st.result = nil
+		st.result, st.solve_error = nil, nil
 		refresh(player)
+	elseif action == "settings" then
+		local frame = player.gui.screen[FRAME]
+		local options = el.parent
+		local body = options and options.parent
+		if not (frame and body and body.settings) then return end
+		st.settings_open = not st.settings_open
+		el.toggled = st.settings_open
+		body.settings.visible = st.settings_open
+		frame.force_auto_center()
 	elseif action == "solve" then
 		do_solve(player, st)
-		refresh(player)
+		refresh(player, true)
 	elseif action == "blueprint" then
 		do_blueprint(player, st)
 	elseif action == "debug" then
@@ -847,14 +844,14 @@ function gui.on_elem_changed(event)
 	end
 	t.kind = kind
 	t.name = signal and signal.name or nil
-	st.result = nil -- the previewed plan no longer matches the targets
+	st.result, st.solve_error = nil, nil -- the previewed plan no longer matches the targets
 	local unit = el.parent["target-unit-" .. el.tags.index]
 	if not unit then
 		refresh(player) -- a planner left open in an older save
 		return
 	end
-	unit.caption = UNIT_LABELS[unit_index(target_unit(st, t))]
-	el.parent.parent.results.clear()
+	unit.caption = target_unit_caption(st, t)
+	render_result(el.parent.parent.results, st)
 end
 
 function gui.on_selection_changed(event)
@@ -865,24 +862,26 @@ function gui.on_selection_changed(event)
 	if not (st and st.choices) then return end
 	if el.tags.aether_action == "pref-belt" then
 		st.prefs.belt = st.choices.belts[el.selected_index]
-		st.result = nil -- both belt units and machine throughput depend on the tier
+		st.result, st.solve_error = nil, nil -- both belt units and machine throughput depend on the tier
 		refresh(player)
 	elseif el.tags.aether_action == "pref-inserter" then
 		st.prefs.inserter = st.choices.inserters[el.selected_index]
-		st.result = nil -- machine counts depend on inserter throughput
+		st.result, st.solve_error = nil, nil -- machine counts depend on inserter throughput
 		refresh(player)
 	elseif el.tags.aether_action == "pref-surplus" then
 		st.prefs.surplus = (SURPLUS[el.selected_index] or SURPLUS[1]).key
-		st.result = nil -- machine counts include the headroom
+		st.result, st.solve_error = nil, nil -- machine counts include the headroom
 		refresh(player)
 	elseif el.tags.aether_action == "pref-segments" then
 		st.prefs.segments = SEGMENTS[el.selected_index] or 1
-		st.result = nil -- each segment solves for its own share of the rate
+		st.result, st.solve_error = nil, nil -- each segment solves for its own share of the rate
 		refresh(player)
 	elseif el.tags.aether_action == "pref-unit" then
 		st.prefs.unit = UNITS[el.selected_index] or "min"
-		st.result = nil -- rates reinterpret under the new unit
+		st.result, st.solve_error = nil, nil -- rates reinterpret under the new unit
 		refresh(player)
+	elseif el.tags.aether_action == "pref-layout" then
+		st.prefs.layout_mode = el.selected_index == 2 and "compact" or "classic"
 	elseif el.tags.aether_action == "tree-recipe" then
 		-- index 1 = Auto; the candidate list rode along in the tags so the
 		-- selection resolves against exactly the list the dropdown showed
@@ -893,9 +892,9 @@ function gui.on_selection_changed(event)
 			st.prefs.recipe_for[item] = names[el.selected_index - 1]
 			st.prefs.external[item] = nil -- picking a recipe means: build it
 		end
-		st.result = nil
-		do_solve(player, st) -- live re-solve: the tree stays up to date
-		refresh(player)
+		st.result, st.solve_error = nil, nil
+		do_solve(player, st)
+		refresh(player, true)
 	elseif el.tags.aether_action == "tree-machine" then
 		local names = el.tags.names
 		if el.selected_index <= 1 then
@@ -903,9 +902,9 @@ function gui.on_selection_changed(event)
 		else
 			st.prefs.machine_for[el.tags.recipe] = names[el.selected_index - 1]
 		end
-		st.result = nil
+		st.result, st.solve_error = nil, nil
 		do_solve(player, st)
-		refresh(player)
+		refresh(player, true)
 	end
 end
 
@@ -913,17 +912,6 @@ function gui.on_checked_changed(event)
 	local el = event.element
 	if not (el and el.valid and el.tags and el.tags.aether_action) then return end
 	local action = el.tags.aether_action
-	if action == "pref-layout" then
-		-- The preview stays the classic solve. The compact job re-solves
-		-- with its packing flags and may add machines for throughput, so
-		-- its final report can differ from the previewed count.
-		local player = game.get_player(event.player_index)
-		local st = state_of(player)
-		if not st then return end
-		st.prefs.layout_mode = el.state and "compact" or "classic"
-		refresh(player)
-		return
-	end
 	if action ~= "tree-external" then return end
 	local player = game.get_player(event.player_index)
 	local st = state_of(player)
@@ -935,9 +923,9 @@ function gui.on_checked_changed(event)
 	else
 		st.prefs.external[item] = nil
 	end
-	st.result = nil
+	st.result, st.solve_error = nil, nil
 	do_solve(player, st)
-	refresh(player)
+	refresh(player, true)
 end
 
 function gui.on_text_changed(event)
@@ -949,8 +937,8 @@ function gui.on_text_changed(event)
 	local t = st.targets[el.tags.index]
 	if t then
 		t.rate = el.text
-		st.result = nil -- the previewed plan no longer matches the targets
-		el.parent.parent.results.clear()
+		st.result, st.solve_error = nil, nil -- the previewed plan no longer matches the targets
+		render_result(el.parent.parent.results, st)
 	end
 end
 
@@ -997,7 +985,6 @@ jobs.owners.gui = {
 				player.print({ "aether-architect.unpiped", unpiped_details(pipes.unpiped) })
 			end
 			pcall(function() bp.label = blueprint_label(player, st, built) end)
-			pcall(function() bp.blueprint_description = supply.blueprint_description(plan, russian(player)) end)
 			local setup = bp.is_blueprint_setup()
 			write_debug(player, st, {
 				size = { width = built.w, height = built.h },
@@ -1072,11 +1059,7 @@ jobs.owners.gui = {
 	cancelled = function(job, why)
 		local player = job_player(job)
 		if not player then return end
-		-- a new blueprint replacing the job says nothing
-		if why ~= "restart" then
-			player.print({ job.kind == "classic" and "aether-architect.classic-cancelled"
-				or "aether-architect.compact-cancelled" })
-		end
+		if why == "user" then player.print({ "aether-architect.build-cancelled" }) end
 		refresh(player)
 	end,
 }

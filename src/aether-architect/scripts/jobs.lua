@@ -150,6 +150,7 @@ function jobs.start(spec)
 			keep = a.keep and true or false,
 			trace = a.trace and true or false,
 			mode = a.mode or "classic",
+			russian = a.russian,
 		},
 	}
 	job.machines = pipeline.plan_machines(job.args.result)
@@ -291,7 +292,7 @@ local function live_args(job)
 	return { plan_surface = ps, stamp_surface = ss, force = force,
 		result = a.result, targets = a.targets, prefs = a.prefs,
 		origin = a.origin, keep = a.keep, trace = a.trace, mode = a.mode,
-		profile = job.profile }
+		profile = job.profile, russian = a.russian }
 end
 jobs.live_args = live_args
 
