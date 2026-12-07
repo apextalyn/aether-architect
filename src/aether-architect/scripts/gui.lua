@@ -291,14 +291,9 @@ local function render_result(flow, st)
 				external_box(row, k, true)
 			end
 			recipe_picker(row, k, nil)
-		elseif prototypes.entity["ee-infinity-pipe"] then
+		else
 			tree.add{ type = "label", caption = { "", rich(k),
 				" ", { "aether-architect.rate-second", fmt(rate) }, " ", { "aether-architect.auto-pipe" } } }
-		else
-			local miss = tree.add{ type = "label", caption = { "",
-				{ "aether-architect.missing" }, " ", rich(k),
-				" ", { "aether-architect.rate-second", fmt(rate) } } }
-			miss.style.font_color = { r = 1, g = 0.4, b = 0.4 }
 		end
 	end
 end
@@ -546,7 +541,7 @@ end
 -- The delivery half of "Create blueprint": the unpiped warning, the label, the blueprint
 -- into the cursor (or the inventory), the chat notes, the planner closed.
 -- `st` holds the targets and prefs the blueprint was built for; `headline`
--- (optional) is printed right after the "blueprint ready" line. Returns
+-- (optional) adds the layout result to the success message. Returns
 -- false when the blueprint could not be handed over.
 local function log_build_error(reason)
 	log("Aether Architect: " .. tostring(reason))
@@ -601,31 +596,20 @@ local function deliver(player, st, bp, built, headline)
 		player.print({ "aether-architect.err-cursor" })
 		return false
 	end
-	player.print({ "aether-architect.blueprint-ready", entity_count, width, height })
-	if headline then player.print(headline) end
+	local ready = { "aether-architect.blueprint-ready", entity_count, width, height }
+	player.print(headline and { "", ready, " ", headline } or ready)
 	-- a segmented blueprint is useless without its multiplier: the player
 	-- has to place it N times to reach the rate they typed
 	local segments = segments_of(st)
 	if segments > 1 then
 		player.print({ "aether-architect.segments-note", segments })
 	end
-	if routes.total > 0 then
-		player.print({ "aether-architect.routed-report", routes.routed, routes.total })
-		if #routes.unrouted > 0 then
-			player.print({ "aether-architect.routed-unrouted", #routes.unrouted })
-		end
-		if routes.unmerged > 0 then
-			player.print({ "aether-architect.routed-unmerged", routes.unmerged })
-		end
+	if #routes.unrouted > 0 then
+		player.print({ built.classic_job and "aether-architect.classic-routing-incomplete"
+			or "aether-architect.routed-unrouted", #routes.unrouted })
 	end
-	if plan.loaders > 0 then
-		player.print({ "aether-architect.loader-note", plan.loaders })
-	end
-	if plan.pipes > 0 then
-		player.print({ "aether-architect.pipes-note", plan.pipes })
-	end
-	if plan.chest_fed > 0 then
-		player.print({ "aether-architect.chest-note", plan.chest_fed })
+	if routes.total > 0 and routes.unmerged > 0 then
+		player.print({ "aether-architect.routed-unmerged", routes.unmerged })
 	end
 	if plan.skipped_fluids > 0 then
 		player.print({ "aether-architect.fluids-note", plan.skipped_fluids })
@@ -702,9 +686,10 @@ local function do_mine_blueprint(player, st, dbg)
 		player.print({ "aether-architect.err-cursor" })
 		return
 	end
-	player.print({ "aether-architect.blueprint-ready", entity_count, width, height })
-	player.print({ "aether-architect.mine-report", field.drills, "[entity=" .. step.machine .. "]",
-		fmt(field.rate), #field.exits })
+	player.print({ "",
+		{ "aether-architect.blueprint-ready", entity_count, width, height }, " ",
+		{ "aether-architect.mine-report", field.drills, "[entity=" .. step.machine .. "]",
+			fmt(field.rate), #field.exits } })
 	gui.destroy(player)
 end
 
@@ -1027,23 +1012,16 @@ jobs.owners.gui = {
 		end
 		local c = built.compact or {}
 		local headline
-		if built.classic_job then
-			headline = { "aether-architect.classic-done", built.classic_job.slices }
-		elseif c.winner == "compact" then
+		if not built.classic_job and c.winner == "compact" then
 			local pct = (c.A and c.A_classic and c.A_classic > 0)
 				and string.format("%.0f", 100 * c.A / c.A_classic) or "?"
-			headline = { "aether-architect.compact-done", c.real_w or "?", c.real_h or "?",
-				pct, string.format("%.0f", c.T or 0) }
-		else
+			headline = { "aether-architect.compact-done", pct }
+		elseif not built.classic_job then
 			headline = { "aether-architect.compact-fallback" }
 		end
 		if not deliver(player, st, bp, built, headline) then
 			refresh(player)
 			return
-		end
-		if built.classic_job and #(built.routes and built.routes.unrouted or {}) > 0 then
-			player.print({ "aether-architect.classic-routing-incomplete",
-				#built.routes.unrouted })
 		end
 	end,
 	-- the job could not finish: its surface or force went away, or an

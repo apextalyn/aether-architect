@@ -192,6 +192,9 @@ local function build_gui(spec,player)
       assert(#jobs==1 and jobs[1].phase=="gen" and jobs[1].machines>80,"no staged Classic GUI job")
     end
   end
+  if name=="large-classic" and game.tick==gui_started+1 then
+    game.take_screenshot{player=player,show_gui=true,force_render=true,path="planner-progress.png"}
+  end
   local cursor=player.cursor_stack
   if cursor and cursor.valid_for_read and cursor.is_blueprint then
     local inv=game.create_inventory(1);local bp=inv[1];bp.set_stack(cursor);cursor.clear()
@@ -290,6 +293,7 @@ script.on_event(defines.events.on_tick,function()
         report.locale=player.locale
       end
       if player and player.controller_type==defines.controllers.cutscene then player.exit_cutscene() end
+      if player and player.gui.screen.sandbox_window then player.gui.screen.sandbox_window.destroy() end
       force=player and player.force or game.create_force("supply-regression")
       force.research_all_technologies();index=1;write()
     end

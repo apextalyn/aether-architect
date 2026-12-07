@@ -100,7 +100,6 @@ end})
         harness_title="External input geometry", harness_dependency=f"{MOD} = {VERSION}",
         test_source=test.replace("__MOD__", f"__{MOD}__").replace("__LOCALE__", json.dumps(locale) if locale else "nil"),
         report_name=REPORT, ticks=200000, timeout=120 if locale else 600, locale=locale)
-    print(VERSION, report.get("status"), round(seconds, 2), "seconds", flush=True)
     check(report.get("status") == "passed", report.get("error", repr(report)))
     check(unchanged, "disposable save was modified")
     report["wall_seconds"] = round(seconds, 2)
@@ -124,9 +123,9 @@ end})
 def validate_gui_locale(report, locale):
     units, shortcut, fragments = {
         "ru": ({"/с", "/мин", "конвейеры"}, "Планировщик Aether Architect",
-               ("чертёж готов", "шаг 0", "компоновку…", "добавьте хотя бы", "цикл./с")),
+               ("чертёж готов", "шаг 0", "компоновку…", "добавьте хотя бы", "цикл./с", "— вход трубы")),
         "en": ({"/s", "/min", "belts"}, "Aether Architect planner",
-               ("blueprint ready", "step 0", "compact layout…", "add at least", "crafts/s")),
+               ("blueprint ready", "step 0", "compact layout…", "add at least", "crafts/s", "— pipe input")),
     }[locale]
     translated = {row["result"] for row in report.pop("translations")}
     check(units | {"Aether Architect", shortcut} <= translated,
@@ -134,6 +133,12 @@ def validate_gui_locale(report, locale):
     for fragment in fragments:
         check(any(fragment in text for text in translated if isinstance(text, str)),
               f"{locale}: missing translated text: {fragment}")
+    ready = "чертёж готов" if locale == "ru" else "blueprint ready"
+    mining = "Выходов на востоке" if locale == "ru" else "East-side outputs"
+    compact = "Компактная компоновка:" if locale == "ru" else "Compact layout:"
+    for detail in (mining, compact):
+        check(any(ready in text and detail in text and text.count("Aether Architect:") == 1
+                  for text in translated), f"{locale}: missing combined notification: {detail}")
     for row in report["cases"]:
         label, description = row["label"], row["description"]
         check(label.startswith("Aether Architect:") and ("/мин" if locale == "ru" else "/min") in label,
@@ -153,7 +158,11 @@ def main():
     report = run_check(args.factorio, args.package, args.locale)
     EVIDENCE.mkdir(parents=True, exist_ok=True)
     name = f"gui-{args.locale}-acceptance.json" if args.locale else "blueprints-acceptance.json"
-    (EVIDENCE / name).write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf8")
+    output = EVIDENCE / name
+    output.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf8")
+    print(f"Blueprints ({args.locale or 'geometry'}): {report.get('status')} · "
+          f"{len(report['cases'])} cases · {report['wall_seconds']:.2f} s")
+    print(f"Report: {display(output)}")
 
 
 if __name__ == "__main__":
