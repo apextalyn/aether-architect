@@ -1,16 +1,18 @@
 <p align="center">
-  <img src="assets/AA-logo.png" width="88" alt="Aether Architect logo">
+  <img src="assets/AA-logo.png" width="100" alt="Aether Architect logo">
 </p>
 
 <h1 align="center">Aether Architect</h1>
 
-<p align="center">Generate factory blueprints from target production rates in Factorio.</p>
+<p align="center"><em>From production goals to factory blueprints.</em></p>
+
+<p align="center">Choose recipes, machines, and layouts in a planner built into Factorio.</p>
 
 <p align="center">
-  <a href="https://github.com/apextalyn/aether-architect/releases/latest"><img src="https://img.shields.io/github/v/release/apextalyn/aether-architect?label=Release&amp;color=285d91&amp;style=flat-square" alt="Latest release"></a>
   <a href="https://github.com/apextalyn/aether-architect/actions/workflows/offline.yml"><img src="https://img.shields.io/github/actions/workflow/status/apextalyn/aether-architect/offline.yml?branch=main&amp;event=push&amp;label=CI&amp;style=flat-square" alt="Offline CI on main"></a>
-  <a href="#install"><img src="https://img.shields.io/badge/Factorio-2.1-9c4c24?style=flat-square" alt="Factorio 2.1"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-596274?style=flat-square" alt="MIT License"></a>
+  <a href="https://github.com/apextalyn/aether-architect/releases/latest"><img src="https://img.shields.io/github/v/release/apextalyn/aether-architect?label=Release&amp;color=285d91&amp;style=flat-square" alt="Latest release"></a>
+  <a href="#install"><img src="https://img.shields.io/badge/Factorio-2.1-386b62?style=flat-square" alt="Factorio 2.1"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/Code%20license-MIT-596274?style=flat-square" alt="Code license MIT"></a>
 </p>
 
 <p align="center">
@@ -22,7 +24,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/screenshots/planner.png" width="686" alt="The Aether Architect planner showing a production target of 120 electronic circuits per minute, with recipes, machines, and external inputs">
+  <img src="assets/screenshots/planner.png" width="610" alt="The Aether Architect planner showing a production target of 120 electronic circuits per minute, with recipes, machines, and external inputs">
 </p>
 
 The planner works on the current surface and accounts for its recipes and machines. Choose a Classic layout or let Compact search for a smaller one. [See a generated factory](#example-factory).
@@ -52,8 +54,10 @@ Requires **Factorio 2.1**. Space Age is optional.
 
 ## Development
 
-[Contributing and offline tests](docs/CONTRIBUTING.md) · [История разработки](HISTORY_RU.md)
+[Contributing and tests](docs/CONTRIBUTING.md) · [История разработки](HISTORY_RU.md)
 
 ## License
 
-Maintained by [apextalyn](https://github.com/apextalyn). Aether Architect is licensed under the [MIT License](LICENSE) and builds on [AutoPrint](https://mods.factorio.com/mod/autoprint) by edm and [AutoPrint Fixed](https://mods.factorio.com/mod/autoprint-fixed) by AikoKiss. Factorio gameplay images depict game assets by Wube Software.
+Aether Architect is licensed under the [MIT License](LICENSE).
+
+Maintained by [apextalyn](https://github.com/apextalyn). Aether Architect builds on [AutoPrint](https://mods.factorio.com/mod/autoprint) by edm and [AutoPrint Fixed](https://mods.factorio.com/mod/autoprint-fixed) by AikoKiss. Factorio gameplay images depict game assets by Wube Software.
