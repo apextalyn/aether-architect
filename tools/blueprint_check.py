@@ -6,8 +6,15 @@ import zipfile
 
 from common import EVIDENCE, INSTALL, MOD, PACKAGE, ROOT, VERSION, check, display, run, sha
 from factorio import add_factorio_option, fresh_profile, install_mod, run_harness
+from supply_check import timing_stats
 
 REPORT = "blueprints.json"
+
+
+def gui_slice_stats(engine_log, name):
+    samples = re.findall(rf'AETHER-ARCHITECT-TIMING {re.escape(name)}#s\d+-\S+ '
+                         r'(?:Duration|Длительность): ([\d.]+)(?:ms|мс)', engine_log)
+    return timing_stats([float(ms) for ms in samples]) if samples else None
 
 
 def run_check(install, package, locale):
@@ -25,6 +32,9 @@ def run_check(install, package, locale):
         gui_file.write_text('''local function test_print(p, msg)
     log(serpent.line(msg))
     if storage.gui_test_locale then p.request_translation(msg) end
+    if storage.gui_test_messages then
+        storage.gui_test_messages[#storage.gui_test_messages+1] = msg[1] == "" and msg[2][1] or msg[1]
+    end
     p.print(msg)
 end
 ''' + text, encoding="utf8")
@@ -64,8 +74,18 @@ end
 local function shot(player, name)
     game.take_screenshot{player=player,show_gui=true,force_render=true,path=name..".png"}
 end
+local finished = jobs.owners.gui.finished
+jobs.owners.gui.finished = function(job, built, bp, args)
+    if storage.gui_test_messages then built.plan.routing_issues.belts = 1 end
+    finished(job, built, bp, args)
+end
 remote.add_interface("aether-architect-gui-test", {
 translations=function() return storage.gui_test_translations end,
+messages=function()
+    local messages = storage.gui_test_messages
+    storage.gui_test_messages = nil
+    return messages
+end,
 exercise=function(player, stage)
     if stage==1 then
         storage.gui_test_locale = player.locale
@@ -195,7 +215,7 @@ exercise=function(player, stage)
     end
     return true
 end,
-create=function(player, target, rate, prefs, locale)
+create=function(player, name, target, rate, prefs, locale)
     local shortcut = assert(script.get_event_handler(defines.events.on_lua_shortcut))
     assert(prototypes.shortcut["aether-architect-planner"])
     assert(not player.gui.screen["aether-architect-frame"])
@@ -207,7 +227,10 @@ create=function(player, target, rate, prefs, locale)
         fire(player,"solve")
         inspect(player,frame_of(player))
     end
+    if name=="partial" then storage.gui_test_messages = {} end
     fire(player,"blueprint")
+    local job=jobs.of_player(player.index)
+    if job then job.profile="gui-"..name end
     if locale and frame_of(player) then inspect(player,frame_of(player).buttons) end
 end})
 ''')
@@ -227,7 +250,7 @@ end})
         validate_gui_locale(report, locale)
         output = work / "userdata/script-output"
         screens = ("01-empty", "02-plan-and-settings", "03-compact-progress", "04-long-list",
-                   "planner-progress", "05-blueprint")
+                   "planner-progress", "05-blueprint", "07-chemical-classic")
         for screenshot in screens:
             check((output / f"{screenshot}.png").stat().st_size > 1024, f"missing screenshot: {screenshot}")
         check((output / "aether-architect-debug.txt").stat().st_size > 1024, "missing diagnostic output")
@@ -238,6 +261,10 @@ end})
         timing = re.search(rf'AA-GENERATION {row["name"]} Duration: ([\d.]+)ms', engine_log)
         if timing:
             row["generation_ms"] = float(timing[1])
+        if locale and row["name"] != "gui-mining":
+            slices = gui_slice_stats(engine_log, row["name"])
+            check(slices, f"missing GUI generation timings: {row['name']}")
+            row["gui_generation_slices"] = slices
     if package:
         report["package_sha256"] = sha(INSTALL)
     report["mod"] = MOD
@@ -249,11 +276,11 @@ end})
 def validate_gui_locale(report, locale):
     units, shortcut, fragments = {
         "ru": ({"/с", "/мин", "конвейеры"}, "Планировщик Aether Architect",
-               ("чертёж готов", "Размещение машин", "Проверка вариантов…", "Добавьте продукт", "целевой выпуск больше нуля",
+               ("чертёж готов", "частичный чертёж", "Размещение машин", "Проверка вариантов…", "Добавьте продукт", "целевой выпуск больше нуля",
                 "цикл./с", "· труба", "Ресурс и расход", "Число копий для общей цели: 2",
                 "предел для диагностики — 10", "Предупреждений о выходах: 1", "генерация отменена", "диагностика сохранена")),
         "en": ({"/s", "/min", "belts"}, "Aether Architect planner",
-               ("blueprint ready", "Placing machines", "Testing layouts…", "Add a product", "positive target rate",
+               ("blueprint ready", "partial blueprint", "Placing machines", "Testing layouts…", "Add a product", "positive target rate",
                 "crafts/s", "· pipe", "Resource and consumption", "Copies for the total target: 2",
                 "diagnostics are limited to 10", "Outlet warnings: 1", "generation canceled", "diagnostics saved")),
     }[locale]

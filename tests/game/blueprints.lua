@@ -12,7 +12,8 @@ local cases={{"chemical-classic","classic","chemical-science-pack",100},
 local gui_cases={{"mining","classic","iron-ore",60},
   {"chemical-classic","classic","chemical-science-pack",200,2},
   {"items-compact","compact","automation-science-pack",45},
-  {"large-classic","classic","chemical-science-pack",220}}
+  {"large-classic","classic","chemical-science-pack",220},
+  {"partial","classic","automation-science-pack",45}}
 local force,current,index,gui_started,fixture_state
 local exercise_stage=1
 local function lab(name)
@@ -216,7 +217,7 @@ local function build_gui(spec,player)
     gui_started=game.tick
     local options=prefs(mode)
     options.segments=segments
-    remote.call("aether-architect-gui-test","create",player,target,rate,options,locale)
+    remote.call("aether-architect-gui-test","create",player,name,target,rate,options,locale)
     if name~="mining" then
       local queued=remote.call("aether-architect","jobs")
       assert(#queued==1 and queued[1].owner=="gui","no factory GUI job")
@@ -231,6 +232,12 @@ local function build_gui(spec,player)
   end
   local cursor=player.cursor_stack
   if cursor and cursor.valid_for_read and cursor.is_blueprint then
+    local messages
+    if name=="partial" then
+      messages=remote.call("aether-architect-gui-test","messages")
+      assert(messages[1]=="aether-architect.partial-blueprint","partial blueprint was announced as complete")
+      for _,key in ipairs(messages) do assert(key~="aether-architect.blueprint-ready","unexpected success message") end
+    end
     local inv=game.create_inventory(1);local bp=inv[1];bp.set_stack(cursor);cursor.clear()
     if name=="mining" then
       assert(bp.is_blueprint_setup(),"empty drill blueprint")
@@ -251,9 +258,9 @@ local function build_gui(spec,player)
       inv.destroy();gui_started=nil;index=index+1;write()
       return
     end
-    if name=="items-compact" then
+    if name=="items-compact" or name=="chemical-classic" then
       -- Frame the actual placed entities. Blueprint coordinates may be far from their anchor.
-      local view=lab("screenshot-blueprint")
+      local view=lab("screenshot-"..name)
       local center={0,0}
       view.request_to_generate_chunks(center,3);view.force_generate_chunk_requests()
       local ghosts=bp.build_blueprint{surface=view,force=force,position=center,build_mode=defines.build_mode.forced}
@@ -266,11 +273,13 @@ local function build_gui(spec,player)
       end
       game.take_screenshot{player=player,surface=view,position={(left+right)/2,(top+bottom)/2},show_gui=false,
         zoom=math.min(1.3,player.display_resolution.width/(32*(right-left+6)),
-          player.display_resolution.height/(32*(bottom-top+6))),force_render=true,daytime=0,path="05-blueprint.png"}
+          player.display_resolution.height/(32*(bottom-top+6))),force_render=true,daytime=0,
+        path=name=="items-compact" and "05-blueprint.png" or "07-chemical-classic.png"}
     end
     current=inspect("gui-"..name,bp)
     assert(not player.gui.screen["aether-architect-frame"],"GUI did not close after delivery")
     current.row.gui_delivery=true
+    current.row.notification_keys=messages
     current.row.label=bp.label
     current.row.description=bp.blueprint_description
     inv.destroy();gui_started=nil

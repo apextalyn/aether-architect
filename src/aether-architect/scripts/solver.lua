@@ -505,12 +505,16 @@ function solver.solve(params)
 			items[#items + 1] = { name = fuel.name,
 				amount = protos.energy_per_craft(proto, machine) / fuel.fuel_value }
 		end
-		-- ingredient 1: near belt (configured inserter); 2: far belt
-		-- (long-handed); 3: side spur (configured inserter again)
+		local extended = not catalyst and not fuel and protos.extended_feeds(proto, machine, items, function(name)
+			local k = key("item", name)
+			return missing[k] or raw[k] or external[k] or provided[k]
+		end)
 		for i, ing in ipairs(items) do
-			if i > 3 then break end
-			local through = (i == 2) and long_ips or ips
-			cap = math.min(cap, belt_input(through, i, ing.name) / ing.amount)
+			if i > (extended or 3) then break end
+			local long = i == 2 or (extended and i == 3)
+			local through = long and long_ips or ips
+			local belt_slot = (extended and i == 3) and 2 or i
+			cap = math.min(cap, belt_input(through, belt_slot, ing.name) / ing.amount)
 		end
 		local out_items = protos.item_output(proto, protos.prod_bonus(proto, machine, force))
 		if out_items > 0 then cap = math.min(cap, output_ips / out_items) end

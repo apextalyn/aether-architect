@@ -36,7 +36,7 @@ Factorio изолировано по модам. Выпуск 0.4.7 сохран
 
 Одноразовый мир, созданный с установочным ZIP 0.4.6, загружен с ZIP 0.4.7.
 Он прошёл 120 тиков стенда, и SHA-256 исходного файла сохранения совпал.
-[Протокол обновления](protocols/0.4.7/upgrade-046.json).
+[Протокол обновления](https://github.com/apextalyn/aether-architect/blob/cfc98da08a4abb695318b465779dc0cfd331759d/docs/history/protocols/0.4.7/upgrade-046.json).
 
 Стенд стабильности прошёл 31 проверку, включая пошаговый Classic, отмену
 Compact, аварийный fallback и экспорт результата. Стенд геометрии проверил
@@ -44,15 +44,15 @@ Compact, аварийный fallback и экспорт результата. С�
 внешними портами. Оконный стенд добавляет тестовые вызовы в извлечённую копию
 пакета и проверяет выдачу чертежей добычи, Classic, Compact и крупного
 пошагового Classic через GUI.
-[Стабильность](protocols/0.4.7/stability-check.json) ·
-[Геометрия](protocols/0.4.7/supply-geometry.json) ·
-[Оконный стенд](protocols/0.4.7/supply-gui.json).
+[Стабильность](https://github.com/apextalyn/aether-architect/blob/cfc98da08a4abb695318b465779dc0cfd331759d/docs/history/protocols/0.4.7/stability-check.json) ·
+[Геометрия](https://github.com/apextalyn/aether-architect/blob/cfc98da08a4abb695318b465779dc0cfd331759d/docs/history/protocols/0.4.7/supply-geometry.json) ·
+[Оконный стенд](https://github.com/apextalyn/aether-architect/blob/cfc98da08a4abb695318b465779dc0cfd331759d/docs/history/protocols/0.4.7/supply-gui.json).
 
 21 офлайн-тест проверил, в частности, побайтную пересборку обоих архивов из
 распакованного dev-ZIP. LuaLS с определениями API Factorio 2.1.24 выдал
 те же 74 диагностики, что и на 0.4.6.
-[Сравнение LuaLS](protocols/0.4.7/luals.json) ·
-[Манифест и SHA-256](protocols/0.4.7/manifest.json).
+[Сравнение LuaLS](https://github.com/apextalyn/aether-architect/blob/cfc98da08a4abb695318b465779dc0cfd331759d/docs/history/protocols/0.4.7/luals.json) ·
+[Манифест и SHA-256](https://github.com/apextalyn/aether-architect/blob/cfc98da08a4abb695318b465779dc0cfd331759d/docs/history/protocols/0.4.7/manifest.json).
 
 
 ## Химическая наука
@@ -63,8 +63,8 @@ Compact, аварийный fallback и экспорт результата. С�
 
 | Цель, ед./мин | Classic, ед./мин | Compact, ед./мин |
 |---:|---:|---:|
-| 100 | [100](protocols/0.4.7/0.4.7-chemical100-classic-16min-package.json) | [100](protocols/0.4.7/0.4.7-chemical100-compact-16min-package.json) |
-| 220 | [224](protocols/0.4.7/0.4.7-chemical-capacity-classic-staged-package.json) | [224,875](protocols/0.4.7/0.4.7-chemical-capacity-compact-16min-package.json) |
+| 100 | [100](https://github.com/apextalyn/aether-architect/blob/cfc98da08a4abb695318b465779dc0cfd331759d/docs/history/protocols/0.4.7/0.4.7-chemical100-classic-16min-package.json) | [100](https://github.com/apextalyn/aether-architect/blob/cfc98da08a4abb695318b465779dc0cfd331759d/docs/history/protocols/0.4.7/0.4.7-chemical100-compact-16min-package.json) |
+| 220 | [224](https://github.com/apextalyn/aether-architect/blob/cfc98da08a4abb695318b465779dc0cfd331759d/docs/history/protocols/0.4.7/0.4.7-chemical-capacity-classic-staged-package.json) | [224,875](https://github.com/apextalyn/aether-architect/blob/cfc98da08a4abb695318b465779dc0cfd331759d/docs/history/protocols/0.4.7/0.4.7-chemical-capacity-compact-16min-package.json) |
 
 Во всех четырёх случаях площадь компоновки, число объектов,
 выпуск и SHA-256 экспортированного чертежа совпали с тем же сценарием 0.4.6.

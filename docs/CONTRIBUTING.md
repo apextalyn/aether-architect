@@ -15,6 +15,10 @@ python -m unittest discover -s tests
 
 The build writes the install ZIP, development ZIP, and checksum manifest under `dist/aether-architect/<version>/`. The offline suite builds in a temporary copy and runs without Factorio.
 
+The build checks that the mod and repository licenses match. The manifest
+reads the original archive checksum from [UPSTREAM.json](../src/aether-architect/UPSTREAM.json).
+The original AutoPrint Fixed archive is available in Git history.
+
 Run all in-game checks in a separate Factorio profile. Use Sandbox or the
 map editor for visual checks and the supplied harnesses for automated checks.
 Keep the main profile, saves, and installed mods out of test runs. After Lua
@@ -51,6 +55,11 @@ list grammar, and indentation for the same kind of content. Match section
 order in both guides and add sections only when they help the reader. In
 the development history, use **Версия X.Y.Z**, followed by the date, changes,
 and any measurements or links to evidence.
+
+In the Russian development history and lists of changes, describe the result
+in neutral terms. Use forms such as **Добавлено**, **Исправлено**,
+**Улучшено**, **Уточнены**, and **Обновлена**. Keep the facts, dates,
+measurements, and links. Write user guides as natural instructions.
 
 Keep install, use, and example sections easy to scan. Use descriptive link
 text and bold for visible controls. Keep the logo, social preview, and

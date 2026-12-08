@@ -1,4 +1,19 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.6.3
+Date: 2026-12-08
+  Features:
+    - Added more ways to supply recipes with several item ingredients, using extra belts and inserters where the machines have room.
+  Changes:
+    - Updated Compact to weigh shape, equipment, and connections alongside footprint. Compact uses Classic when it finds no practical improvement.
+    - Shortened generation for some plans by cutting unnecessary belt searches and avoiding Compact layouts with too little room for connections.
+    - Marked incomplete factory blueprints as partial in the planner's result message. The blueprint description lists the problems to check.
+  Bugfixes:
+    - Fixed belt connections that could leave some machines without ingredients. Reduced unnecessary turns where space allows.
+    - Fixed pipe connections that could stop short of the fluid network. Improved checks for missing or mixed fluid connections.
+    - Handled invalid segment counts passed by other mods by using one copy.
+  Known limitations:
+    - Kept the existing layout limits for some recipes with multiple fluid connections or heat requirements. These layouts may still need manual work.
+---------------------------------------------------------------------------------------------------
 Version: 0.6.2
 Date: 2026-12-08
   Changes:

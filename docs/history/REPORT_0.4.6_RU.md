@@ -158,8 +158,8 @@ dev-ZIP. LuaLS с определениями API 2.1.24 сохранил тот 
 В JSON-отчётах сохранены параметры решателя, координаты разрывов,
 выпуск и число рабочих циклов каждой машины, контрольные суммы
 чертежей и фактически загруженных пакетов.
-[База 0.4.5 Classic](protocols/0.4.6/0.4.5-chemical-capacity-classic.json) ·
-[Выпуск 0.4.6 Classic](protocols/0.4.6/0.4.6-chemical-capacity-classic-staged-package.json) ·
-[Выпуск 0.4.6 Compact](protocols/0.4.6/0.4.6-chemical-capacity-compact-16min-package.json) ·
-[Исследование геометрии и порядка](protocols/0.4.6/routing-investigation.json) ·
+[База 0.4.5 Classic](https://github.com/apextalyn/aether-architect/blob/cfc98da08a4abb695318b465779dc0cfd331759d/docs/history/protocols/0.4.6/0.4.5-chemical-capacity-classic.json) ·
+[Выпуск 0.4.6 Classic](https://github.com/apextalyn/aether-architect/blob/cfc98da08a4abb695318b465779dc0cfd331759d/docs/history/protocols/0.4.6/0.4.6-chemical-capacity-classic-staged-package.json) ·
+[Выпуск 0.4.6 Compact](https://github.com/apextalyn/aether-architect/blob/cfc98da08a4abb695318b465779dc0cfd331759d/docs/history/protocols/0.4.6/0.4.6-chemical-capacity-compact-16min-package.json) ·
+[Исследование геометрии и порядка](https://github.com/apextalyn/aether-architect/blob/cfc98da08a4abb695318b465779dc0cfd331759d/docs/history/protocols/0.4.6/routing-investigation.json) ·
 [Сборка и команды воспроизведения](../BUILD_RU.md).

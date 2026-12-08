@@ -647,8 +647,11 @@ function piper.route(params)
 				return commit_chain(params, w, net, friendly, res, chain)
 			end
 			local function pipe_sink(sk)
-				if joins_net(w, net, sk.x, sk.y)
-					or net[key(sk.x, sk.y)] then
+				local k = key(sk.x, sk.y)
+				if not w.pipe[k] then
+					res.unpiped[#res.unpiped + 1] = string.format(
+						"%s to %d,%d (missing pipe)", fluid, sk.x, sk.y)
+				elseif joins_net(w, net, sk.x, sk.y) or net[k] then
 					net[key(sk.x, sk.y)] = true -- already touching
 				else
 					local chain, tries = nil, 0
@@ -788,6 +791,9 @@ function piper.route_step(params, ps, budget)
 			local sk = si and plan.pipe_sinks[si]
 			if not sk then
 				ps.f = nil
+			elseif not w.pipe[key(sk.x, sk.y)] then
+				res.unpiped[#res.unpiped + 1] = string.format(
+					"%s to %d,%d (missing pipe)", f.fluid, sk.x, sk.y)
 			elseif joins_net(w, f.net, sk.x, sk.y) or f.net[key(sk.x, sk.y)] then
 				f.net[key(sk.x, sk.y)] = true -- already touching
 			else

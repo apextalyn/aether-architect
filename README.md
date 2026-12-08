@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/AA-logo.png" width="100" alt="Aether Architect logo">
+  <img src="src/aether-architect/thumbnail.png" width="100" alt="Aether Architect logo">
 </p>
 
 <h1 align="center">Aether Architect</h1>
@@ -43,6 +43,9 @@ To install manually, put the ZIP from the
 in your Factorio mods folder without extracting it. Then enable **Aether Architect**
 in the Mods menu.
 
+When updating from 0.6.0 through 0.6.2, restart any unfinished builds. Planner
+targets and settings carry over.
+
 ## Use
 
 1. Open **Aether Architect planner** from the shortcut bar. Add a product and its target
@@ -51,7 +54,10 @@ in the Mods menu.
    **Settings** to choose belts and inserters or split the plan into segments.
 3. Choose **Classic** or **Compact**, then select **Create blueprint**. After placing
    the blueprint, supply power, connect the marked inputs, and keep the marked outputs
-   clear. Check the description for connection warnings and heat requirements.
+   clear. Check the description for heat requirements.
+
+If the planner reports a partial blueprint, check its description for connections
+that need attention before building.
 
 For a segmented blueprint, the title shows the total target and how many identical
 copies to place. The description shows the target per copy and an output estimate when

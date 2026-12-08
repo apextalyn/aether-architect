@@ -5,7 +5,10 @@ the test runs for 20 in-game minutes before measuring 10 minutes of output.
 """
 import argparse
 import json
+import math
+from pathlib import Path
 import re
+import shutil
 import zipfile
 
 from common import EVIDENCE, INSTALL, MOD, PACKAGE, ROOT, SOURCE, VERSION, check, display, run, sha, sha_bytes
@@ -19,7 +22,14 @@ CASES = (
     "sulfuric-export", "electric-engine", "rocket-fuel", "low-density",
     "agricultural", "bioflux", "blocked-recipe", "blocked-machine", "molten-copper-export", "molten-iron-export-reuse", "metallurgic",
     "metallurgic-lava", "casting-lava-reuse", "electromagnetic", "lithium", "lithium-smelting", "ice-platform",
+    "god-module", "four-input-module", "five-input-armor", "five-input-silo",
 )
+
+
+def timing_stats(samples):
+    ordered = sorted(samples)
+    return {"slices": len(ordered), "total_ms": sum(ordered),
+            "p95_ms": ordered[math.ceil(0.95 * len(ordered)) - 1], "maximum_ms": ordered[-1]}
 
 
 def main():
@@ -30,8 +40,13 @@ def main():
     parser.add_argument("--mode", choices=["classic", "compact"])
     parser.add_argument("--planet", choices=["nauvis", "vulcanus", "fulgora", "gleba", "aquilo"],
                         help="run the Space Age cases on the actual planet in a new profile")
-    parser.add_argument("--staged-classic", action="store_true",
-                        help="profile Classic through the same staged build and budgets as the GUI")
+    execution = parser.add_mutually_exclusive_group()
+    execution.add_argument("--staged-classic", action="store_true",
+                           help="profile Classic through the same staged build and budgets as the GUI")
+    execution.add_argument("--queued", action="store_true",
+                           help="profile both modes through the generation queue used by the GUI")
+    parser.add_argument("--base-only", action="store_true", help="disable Space Age and its other bundled mods")
+    parser.add_argument("--god-module", type=Path, help="God Module mod ZIP for --case god-module")
     parser.add_argument("--quick", action="store_true", help="diagnostic: 5+2 simulated minutes")
     parser.add_argument("--warmup-minutes", type=int, default=20,
                         help="simulated minutes before measuring output (default: 20)")
@@ -46,15 +61,29 @@ def main():
         parser.error("--measure-minutes must be 1–60 and cannot be used with --quick")
     if args.staged_classic and args.mode != "classic":
         parser.error("--staged-classic requires --mode classic")
+    if args.base_only and (args.planet or args.god_module):
+        parser.error("--base-only cannot be combined with --planet or --god-module")
+    god_case = "god-module" in (args.case or [])
+    if god_case != bool(args.god_module) or god_case and args.planet:
+        parser.error("--case god-module and --god-module must be used together on the lab surface")
+    if args.god_module and (not args.god_module.is_file() or
+                            not re.fullmatch(r"god-module_\d+\.\d+\.\d+\.zip", args.god_module.name)):
+        parser.error("--god-module needs a God Module install ZIP")
 
     duration = "quick" if args.quick else f"{args.measure_minutes}min"
     if args.warmup_minutes != 20:
         duration = f"warmup{args.warmup_minutes}-{duration}"
     suffix = "-".join(filter(None, [args.planet, *(args.case or ["matrix"]), args.mode,
+                                    "base" if args.base_only else None,
+                                    "queued" if args.queued else None,
                                     "staged" if args.staged_classic else None, duration,
                                     "package" if args.package else None]))
     work, mods = fresh_profile(f"supply-{args.planet or 'lab'}")
     install_mod(mods, args.package)
+    extra_mods = ()
+    if args.god_module:
+        shutil.copy2(args.god_module, mods)
+        extra_mods = ("god-module",)
     warmup, window = (18000, 7200) if args.quick else (args.warmup_minutes * 3600, args.measure_minutes * 3600)
     substitutions = {
         "__MOD__": f"__{MOD}__",
@@ -62,6 +91,7 @@ def main():
         "__MODE__": json.dumps(args.mode) if args.mode else "nil",
         "__CASES__": ",".join(f"[{json.dumps(case)}]=true" for case in args.case or []),
         "__STAGED_CLASSIC__": str(args.staged_classic).lower(),
+        "__QUEUED__": str(args.queued).lower(),
         "__ACCURACY__": str(args.accuracy).lower(),
         "__WARMUP__": str(warmup),
         "__MEASUREMENT__": str(window),
@@ -79,20 +109,28 @@ def main():
         harness_name="supply-tests",
         harness_title="Isolated external supply checks",
         harness_dependency=f"{MOD} = {VERSION}",
-        test_source=test, report_name=REPORT, ticks=ticks)
+        test_source=test, report_name=REPORT, ticks=ticks,
+        extra_mods=extra_mods, space_age=not args.base_only)
     report["wall_seconds"] = round(seconds, 2)
     report["source_save_unchanged"] = save_unchanged
+    report["execution"] = "queued" if args.queued else "staged-classic" if args.staged_classic else "direct"
+    if args.god_module:
+        report["god_module_zip_sha256"] = sha(mods / args.god_module.name)
+    profile_pattern = (r"AETHER-ARCHITECT-TIMING ([\w-]+)#s\d+-([^ ]+) Duration: ([\d.]+)ms"
+                       if args.queued else r"NEXT_SLICE ([\w-]+) ([^ ]+) Duration: ([\d.]+)ms")
+    logged_slices = re.findall(profile_pattern, engine_log)
     for row in report.get("scenarios", []):
         if row.get("blueprint_export_import"):
             row["blueprint_sha256"] = sha(work / "userdata/script-output" / f"{row['name']}.txt")
-        timings = [float(ms) for scenario, ms in re.findall(
-            r"NEXT_SLICE ([\w-]+) [^ ]+ Duration: ([\d.]+)ms", engine_log)
-            if scenario == row["name"]]
-        if timings:
-            row["timing"] = {"slices": len(timings), "total_ms": sum(timings),
-                             "maximum_ms": max(timings)}
+        stages = {}
+        for scenario, stage, ms in logged_slices:
+            if scenario == row["name"]:
+                stages.setdefault(stage, []).append(float(ms))
+        if stages:
+            row["timing"] = timing_stats([ms for samples in stages.values() for ms in samples])
+            row["timing"]["stages"] = {stage: timing_stats(samples) for stage, samples in stages.items()}
         wait = re.search(r"NEXT_WAIT " + re.escape(row["name"]) + r" Duration: ([\d.]+)ms", engine_log)
-        if wait and timings:
+        if wait and stages:
             row["timing"]["wait_ms"] = float(wait[1])
     report["mod"] = MOD
     report["version"] = VERSION

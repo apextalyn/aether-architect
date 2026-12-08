@@ -152,9 +152,10 @@ function metrics.compute(a)
 	local ug_inputs, splitters = {}, {}
 	local plain_pipes, ptgs = {}, {}
 	local crafters, poles, consumers = {}, {}, {}
-	local machine_tiles = 0
+	local machine_tiles, logistics = 0, 0
 	for _, e in ipairs(ents) do
 		local t = e.type
+		if BELT_L[t] or PIPE[t] then logistics = logistics + 1 end
 		local is_routed = (BELT_L[t] or PIPE[t]) and routed(e)
 		if BELT_L[t] and is_routed then
 			n_routed_L = n_routed_L + 1
@@ -435,6 +436,7 @@ function metrics.compute(a)
 		S_pole = round(S_pole), S_sym = round(S_sym), S_edge = round(S_edge),
 		L = round(L),
 		n = { R = R, turns = turns, ugX = ugX, ugG = ugG, splA = splA, splO = splO,
+			equipment = #ents - logistics, logistics = logistics,
 			routed_belts = n_routed_belts, line_belts = in_line,
 			Rp = Rp, pipe_turns = pipe_turns, ptgG = ptgG,
 			poles = P, poles_in_rows = P_row, poles_lb = P_lb,

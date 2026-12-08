@@ -99,6 +99,64 @@ function protos.footprint(proto)
 	return w, h
 end
 
+-- A dedicated rear belt avoids feeding the third ingredient through a gap
+-- at every machine. Further ingredients use the exposed flanks of the row.
+function protos.extended_feeds(recipe, machine, items, external)
+	if #items < 3 then return end
+	local w, h = protos.footprint(machine)
+	if w < 2 or h < 2 then return end
+	local fluids = 0
+	for _, ing in ipairs(recipe.ingredients) do
+		if ing.type == "fluid" then fluids = fluids + 1 end
+	end
+	if fluids > 1 or (fluids == 1 and w < 3) then return end
+	for _, product in ipairs(recipe.products) do
+		if product.type == "fluid" then return end
+	end
+	if #items == 3 then
+		if fluids == 0 then
+			-- With two external belts, the remaining internal flow can reach all
+			-- pickups without crossing either inlet at every machine.
+			if w < 4 then return end
+			local supplied = 0
+			for _, item in ipairs(items) do if external(item.name) then supplied = supplied + 1 end end
+			if supplied ~= 2 then return end
+		else
+			for _, item in ipairs(items) do if external(item.name) then return end end
+		end
+	end
+	if external(items[3].name) then
+		if not external(items[2].name) then
+			items[2], items[3] = items[3], items[2]
+		elseif not external(items[1].name) then
+			items[1], items[3] = items[3], items[1]
+		end
+	end
+	-- Keep perishable inputs on a full belt, where the normal drain can run.
+	local function perishable(item)
+		return protos.spoils_to_trigger(item.name) or protos.spoil_closure(item.name)[1]
+	end
+	for i = 4, #items do
+		if perishable(items[i]) then
+			for _, j in ipairs({1, 2, 3}) do
+				if not perishable(items[j]) then
+					items[i], items[j] = items[j], items[i]
+					break
+				end
+			end
+		end
+	end
+	local supported = 3
+	for i = 4, #items do
+		if supported == 3 + 2 * h then break end
+		if not perishable(items[i]) then
+			supported = supported + 1
+			items[i], items[supported] = items[supported], items[i]
+		end
+	end
+	return supported
+end
+
 -- Buildable belt tiers, slowest -> fastest (names, for the chooser GUI).
 function protos.belt_choices(buildable)
 	local list = {}

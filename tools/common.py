@@ -14,7 +14,6 @@ PACKAGE = f"{MOD}_{VERSION}"
 EVIDENCE = ROOT / "dist" / MOD / VERSION
 INSTALL = EVIDENCE / f"{PACKAGE}.zip"
 DEV = EVIDENCE / f"{PACKAGE}-dev.zip"
-VENDOR = ROOT / "vendor" / "autoprint-fixed_0.2.2.zip"
 
 
 class ToolError(Exception):

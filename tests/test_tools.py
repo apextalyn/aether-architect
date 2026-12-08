@@ -22,7 +22,8 @@ PYTHON = sys.executable
 
 sys.path.insert(0, str(TOOLS))
 import common  # noqa: E402
-from factorio import find_executable, fresh_profile  # noqa: E402
+from blueprint_check import gui_slice_stats  # noqa: E402
+from factorio import find_executable, fresh_profile, run_harness  # noqa: E402
 
 
 def run_tool(*args, cwd=None):
@@ -34,7 +35,7 @@ def run_tool(*args, cwd=None):
 def copy_project(destination):
     for name in ("README.md", "LICENSE", "HISTORY_RU.md", ".gitignore", ".gitattributes"):
         shutil.copy2(ROOT / name, destination / name)
-    for folder in ("src", "tools", "tests", "docs", "vendor", "assets"):
+    for folder in ("src", "tools", "tests", "docs", "assets"):
         shutil.copytree(ROOT / folder, destination / folder,
                         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
 
@@ -54,8 +55,6 @@ class ModIdentity(unittest.TestCase):
                 if path.suffix not in (".lua", ".cfg", ".py"):
                     continue
                 text = path.read_text(encoding="utf8")
-                if path in (TOOLS / "common.py", TOOLS / "build.py"):
-                    text = text.replace("autoprint-fixed", "")
                 with self.subTest(path=path):
                     self.assertIsNone(old.search(text))
 
@@ -96,6 +95,51 @@ class Locales(unittest.TestCase):
 
 
 class CommandLine(unittest.TestCase):
+    def test_graphical_slice_timings_support_both_locales(self):
+        for duration in ("Duration: 12.5ms", "Длительность: 12.5мс"):
+            with self.subTest(duration=duration):
+                line = f"AETHER-ARCHITECT-TIMING gui-case#s01-route {duration}"
+                self.assertEqual(gui_slice_stats(line, "gui-case")["p95_ms"], 12.5)
+                self.assertIsNone(gui_slice_stats(line, "gui-other"))
+
+    def test_only_graphical_factorio_receives_disable_audio(self):
+        for locale in (None, "en"):
+            with self.subTest(locale=locale), tempfile.TemporaryDirectory() as temp:
+                work = Path(temp)
+                mods = work / "mods"
+                mods.mkdir()
+                report = work / "userdata/script-output/result.json"
+                report.parent.mkdir(parents=True)
+                report.write_text('{"status": "passed"}', encoding="utf8")
+                if locale is None:
+                    (work / "fresh.zip").write_bytes(b"disposable save")
+                with (patch("factorio.find_executable", return_value=work / "factorio"),
+                      patch("factorio.subprocess.run") as create,
+                      patch("factorio.subprocess.Popen") as launch):
+                    create.return_value.returncode = 0
+                    launch.return_value.poll.return_value = 0
+                    run_harness(work, work, mods, harness_name="fixture", harness_title="Fixture",
+                                harness_dependency="aether-architect", test_source="",
+                                report_name=report.name, ticks=1, locale=locale,
+                                space_age=locale is not None, extra_mods=("fixture-addon",))
+                dependencies = json.loads((mods / "fixture_0.1.0/info.json").read_bytes())["dependencies"]
+                enabled = {mod["name"] for mod in json.loads((mods / "mod-list.json").read_bytes())["mods"]
+                           if mod["enabled"]}
+                self.assertIn("fixture-addon", enabled)
+                self.assertEqual("space-age" in dependencies, locale is not None)
+                self.assertEqual("space-age" in enabled, locale is not None)
+                command = launch.call_args.args[0]
+                if locale is None:
+                    create.assert_called_once()
+                    self.assertIn("--create", create.call_args.args[0])
+                    self.assertNotIn("--disable-audio", create.call_args.args[0])
+                    self.assertIn("--benchmark", command)
+                    self.assertNotIn("--disable-audio", command)
+                else:
+                    create.assert_not_called()
+                    self.assertIn("--load-scenario", command)
+                    self.assertIn("--disable-audio", command)
+
     def test_find_native_factorio_executable(self):
         with tempfile.TemporaryDirectory() as temp:
             install = Path(temp)
@@ -145,10 +189,10 @@ class CommandLine(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             copy = Path(temp)
             copy_project(copy)
-            (copy / "vendor/autoprint-fixed_0.2.2.zip").unlink()
+            (copy / "LICENSE").unlink()
             result = run_tool(copy / "tools/build.py", cwd=temp)
             self.assertEqual(result.returncode, 1)
-            self.assertIn("error: missing: vendor/autoprint-fixed_0.2.2.zip", result.stderr)
+            self.assertIn("error: missing: LICENSE", result.stderr)
             self.assertNotIn("Traceback", result.stderr)
 
 
@@ -174,11 +218,9 @@ class Build(unittest.TestCase):
         with zipfile.ZipFile(self.copy / common.INSTALL.relative_to(ROOT)) as archive:
             self.assertIsNone(archive.testzip())
             names = archive.namelist()
-            for asset, target in (("AA-logo.png", "thumbnail.png"),
-                                  ("AA-shortcut.png", "graphics/shortcut.png"),
-                                  ("AA-shortcut-small.png", "graphics/shortcut-small.png")):
+            for target in ("thumbnail.png", "graphics/shortcut.png", "graphics/shortcut-small.png"):
                 self.assertEqual(archive.read(common.PACKAGE + "/" + target),
-                                 (ROOT / "assets" / asset).read_bytes())
+                                 (common.SOURCE / target).read_bytes())
         root = common.PACKAGE + "/"
         self.assertTrue(all(name.startswith(root) for name in names))
         self.assertIn(root + "info.json", names)
@@ -191,21 +233,27 @@ class Build(unittest.TestCase):
             self.assertIsNone(archive.testzip())
             names = [n.split("/", 1)[1] for n in archive.namelist()]
         for required in ("README.md", "LICENSE", "docs/CONTRIBUTING.md", "tools/build.py", "tools/common.py",
-                         "tests/test_tools.py", "vendor/autoprint-fixed_0.2.2.zip",
-                         "assets/AA-logo.png", "assets/AA-shortcut.png", "assets/AA-shortcut-small.png",
+                         "tests/test_tools.py", "src/aether-architect/UPSTREAM.json",
+                         "src/aether-architect/LICENSE",
+                         "src/aether-architect/thumbnail.png", "src/aether-architect/graphics/shortcut.png",
+                         "src/aether-architect/graphics/shortcut-small.png",
                          common.INSTALL.relative_to(ROOT).as_posix()):
             self.assertIn(required, names)
         self.assertNotIn("AGENTS.md", names)
         self.assertFalse([n for n in names
-                          if n.startswith((".runtime/", "data/", "archive/", ".git/", "dist/0."))
+                          if n.startswith((".runtime/", "data/", "archive/", ".git/", "dist/0.",
+                                           "vendor/", "docs/history/protocols/"))
                           or "__pycache__" in n])
+        self.assertEqual([name for name in names if name.endswith(".zip")],
+                         [common.INSTALL.relative_to(ROOT).as_posix()])
 
     def test_dev_zip_markdown_links_resolve(self):
         with zipfile.ZipFile(self.copy / common.DEV.relative_to(ROOT)) as archive:
             names = set(archive.namelist())
             for document in sorted(name for name in names if name.endswith(".md")):
                 text = archive.read(document).decode("utf8")
-                for link in re.findall(r"\]\(([^)]+)\)", text):
+                for markdown, html in re.findall(r'\]\(([^)]+)\)|(?:src|href)="([^"]+)"', text):
+                    link = markdown or html
                     if "://" in link or link.startswith("#"):
                         continue
                     target = posixpath.normpath(posixpath.join(posixpath.dirname(document),
@@ -259,6 +307,8 @@ class Build(unittest.TestCase):
                          common.sha(self.copy / common.INSTALL.relative_to(ROOT)))
         self.assertEqual(manifest["dev_zip"]["sha256"],
                          common.sha(self.copy / common.DEV.relative_to(ROOT)))
+        upstream = json.loads((self.copy / common.SOURCE.relative_to(ROOT) / "UPSTREAM.json").read_bytes())
+        self.assertEqual(manifest["upstream_sha256"], upstream["sha256"])
 
     def test_install_payload_matches_working_source(self):
         with zipfile.ZipFile(self.copy / common.INSTALL.relative_to(ROOT)) as archive:
@@ -267,14 +317,23 @@ class Build(unittest.TestCase):
         self.assertEqual(packaged, {path.relative_to(common.SOURCE).as_posix(): path.read_bytes()
                                     for path in common.SOURCE.rglob("*") if path.is_file()})
 
-    def test_artwork_change_is_caught_before_packaging(self):
+    def test_mod_license_must_match_repository(self):
+        with tempfile.TemporaryDirectory() as temp:
+            copy = Path(temp)
+            copy_project(copy)
+            (copy / common.SOURCE.relative_to(ROOT) / "LICENSE").write_text("edited", encoding="utf8")
+            result = run_tool(copy / "tools/build.py", cwd=temp)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("mod LICENSE differs from the repository LICENSE", result.stderr)
+
+    def test_invalid_artwork_is_caught_before_packaging(self):
         with tempfile.TemporaryDirectory() as temp:
             copy = Path(temp)
             copy_project(copy)
             (copy / common.SOURCE.relative_to(ROOT) / "thumbnail.png").write_bytes(b"edited")
             result = run_tool(copy / "tools/build.py", cwd=temp)
             self.assertEqual(result.returncode, 1)
-            self.assertIn("thumbnail.png differs from assets/AA-logo.png", result.stderr)
+            self.assertIn("thumbnail.png must be a 144×144 RGBA PNG", result.stderr)
 
 
 if __name__ == "__main__":

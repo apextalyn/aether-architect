@@ -257,7 +257,8 @@ end
 
 function supply.issue_counts(plan)
   local q = plan.routing_issues or {}
-  return q.belts or 0, q.fluids or 0, q.ingredients or 0, q.lane_deficits or 0, q.placements or 0
+  return q.belts or 0, q.fluids or 0, q.ingredients or 0, q.lane_deficits or 0, q.placements or 0,
+    (q.belt_network or 0) + (q.fluid_network or 0)
 end
 
 local function heat_description(plan, ru)
@@ -299,6 +300,8 @@ function supply.blueprint_description(plan, ru)
   note(ingredients, "Missing ingredient feeds: %d", "Ингредиенты без подачи: %d")
   note(capacity, "Inputs with insufficient belt capacity: %d", "Входы с недостаточной пропускной способностью: %d")
   note(placements, "Placement failures: %d", "Ошибки размещения: %d")
+  note((plan.routing_issues or {}).belt_network or 0, "Belt network issues: %d", "Проблемы в сети конвейеров: %d")
+  note((plan.routing_issues or {}).fluid_network or 0, "Fluid network issues: %d", "Проблемы в сети труб: %d")
   note(plan.unlabelled_products or 0, "Unmarked outputs: %d", "Выходы без меток: %d")
   if #warnings > 0 then
     text = text .. (ru and "\nПроверьте чертёж:" or "\nCheck the blueprint:") .. "\n• " .. table.concat(warnings, "\n• ")
@@ -355,13 +358,14 @@ function supply.blueprint(stack, surface, force, area, plan, keep, belt, created
   local mapping=stack.create_blueprint{surface=surface,force=force,area=area}
   local displays,connectors={},{}
   for number,entity in pairs(mapping)do
-    local k=math.floor(entity.position.x) .. ":" .. math.floor(entity.position.y)
     if entity.name=="display-panel" then
-      displays[k]=number
+      local p=entity.position
+      displays[math.floor(p.x) .. ":" .. math.floor(p.y)]=number
     elseif entity.type=="transport-belt" or entity.type=="underground-belt"
       or entity.type=="pipe" or entity.type=="pipe-to-ground" or entity.type=="loader-1x1"
       or entity.type=="loader" or entity.type=="heat-pipe" then
-      connectors[k]=number
+      local p=entity.position
+      connectors[math.floor(p.x) .. ":" .. math.floor(p.y)]=number
     end
   end
   local ports={}

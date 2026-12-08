@@ -9,7 +9,7 @@ Requires Factorio 2.1. Space Age is optional.
 Place the ZIP in your Factorio mods folder without extracting it, then enable
 **Aether Architect** in the Mods menu.
 
-When updating from 0.6.0 or 0.6.1, restart any unfinished builds. Planner
+When updating from 0.6.0 through 0.6.2, restart any unfinished builds. Planner
 targets and settings carry over.
 
 ## Plan production
@@ -35,6 +35,11 @@ The blueprint goes into your cursor or inventory. For a factory, supply
 power, connect the marked inputs, and keep the outputs clear. Use the
 separate spoilage and surplus outlets when present. On Aquilo, supply heat
 as specified in the blueprint description.
+
+If the planner reports a partial blueprint, check its description for
+connections that need attention before building. Some recipes with several
+fluid connections or heat requirements may need manual work. You can also
+try a different recipe or machine, or supply an intermediate product from outside.
 
 For a segmented blueprint, the title shows the total target and how many
 identical copies to place. The description shows the target and estimated

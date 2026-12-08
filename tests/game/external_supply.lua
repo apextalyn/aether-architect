@@ -2,7 +2,8 @@ local P=require("__MOD__/scripts/pipeline")
 local Compact=require("__MOD__/scripts/compact")
 local Verify=require("__MOD__/scripts/verify")
 local staged_classic=__STAGED_CLASSIC__
-local Jobs=staged_classic and require("__MOD__/scripts/jobs")
+local queued=__QUEUED__
+local Jobs=(staged_classic or queued) and require("__MOD__/scripts/jobs")
 local accuracy=__ACCURACY__
 local Supply=require("__MOD__/scripts/supply")
 local route_work
@@ -74,6 +75,15 @@ local additional_cases={
  {"electric-engine","electric-engine-unit",120},
  {"rocket-fuel","rocket-fuel",45},
  {"low-density","low-density-structure",180},
+ {"god-module","god-module",10,external={"item/advanced-circuit","item/electronic-circuit",
+  "item/processing-unit","item/tungsten-carbide","item/biter-egg","item/spoilage"}},
+ {"four-input-module","speed-module-3",15,extended=4,
+  external={"item/advanced-circuit","item/electronic-circuit","item/processing-unit","item/tungsten-carbide"}},
+ {"five-input-armor","mech-armor",3,extended=5,
+  external={"item/power-armor-mk2","item/holmium-plate","item/processing-unit",
+    "item/supercapacitor","item/copper-plate","item/plastic-bar","fluid/light-oil"}},
+ {"five-input-silo","rocket-silo",2,extended=5,belt="turbo-transport-belt",
+  external={"item/concrete","item/processing-unit"}},
 }
 local requested={__CASES__}
 if next(requested) then
@@ -90,9 +100,22 @@ end
 local selected_mode=__MODE__
 local modes=selected_mode and {selected_mode} or {"classic","compact"}
 local case_count=#specs*#modes
-local report={status="running",engine=script.active_mods.base,scenarios={}}
+local report={status="running",engine=script.active_mods.base,scenarios={},space_age=script.active_mods["space-age"] or false}
 local current,force,index,fixtures,done=nil,nil,1,{},false
 local warmup,window=__WARMUP__,__MEASUREMENT__
+if queued then
+ Jobs.owners.supply_test={
+  finished=function(_,built,bp)
+   if not bp or not bp.valid_for_read or not current.bp.set_stack(bp) then
+    current.error="queued generation did not return a blueprint"
+   else
+    current.built=built
+   end
+   current.wait.stop()
+  end,
+  failed=function(_,error_message) current.error=error_message end,
+ }
+end
 local function write()helpers.write_file("supply-acceptance.json",helpers.table_to_json(report),false)end
 local function surface(name)
  local s=game.create_surface(name,{default_enable_all_autoplace_controls=false});s.request_to_generate_chunks({0,0},10);s.force_generate_chunk_requests()
@@ -246,6 +269,10 @@ local function finish(c,built)
   if e.type=="assembling-machine"or e.type=="furnace"then f.machines[#f.machines+1]=e end
   if raw[number]then f.feeds[#f.feeds+1]={entity=e,name=raw[number]}end
  end
+ local turns=0
+ for _,e in ipairs(f.factory_entities)do
+  if e.type=="transport-belt" and e.belt_shape~="straight" then turns=turns+1 end
+ end
  if c.spec.kind=="fluid" then
   assert(f.export,"missing fluid export")
   if c.spec.multiple_sources then assert(#f.machines>=2,"expected multiple fluid sources") end
@@ -271,7 +298,7 @@ local function finish(c,built)
   local first=entry.ports[1];local v=assert(vector[first.direction]);local upstream=entry.entity
   for distance=1,2 do
    local pos={entry.entity.position.x-v[1]*distance,entry.entity.position.y-v[2]*distance}
-   local name=first.type=="fluid"and"pipe"or"transport-belt"
+   local name=first.type=="fluid"and"pipe"or built.belt_set.belt
    assert(s.can_place_entity{name=name,position=pos,direction=first.direction,force=force},"blocked external approach: "..first.name)
    upstream=assert(s.create_entity{name=name,position=pos,direction=first.direction,force=force})
   end
@@ -299,7 +326,11 @@ local function finish(c,built)
     interval=c.spec.feed_interval and c.spec.feed_interval[names[1]]}
   end
  end
- for name in pairs(c.args.result.missing)do assert(seen[name],"external resource has no connectable input: "..name)end
+ local missing_inputs={}
+ for name in pairs(c.args.result.missing)do
+  if not seen[name] then missing_inputs[#missing_inputs+1]=name end
+ end
+ table.sort(missing_inputs)
  f.ports=ports
  -- One generator per disconnected pole network exposes missing coverage on consumers.
  local powered={};local grids={}
@@ -326,6 +357,10 @@ local function finish(c,built)
  local row={name=c.name,target=c.target,requested=c.rate,mode=c.mode,objects=#entities,machines=#f.machines,area=(xmax-xmin)*(ymax-ymin),width=xmax-xmin,height=ymax-ymin,belts=belts,underground_endpoints=underground,counts=counts,raw=c.args.result.missing,steps=c.args.result.steps,blueprint_export_import=true,supply_points=#f.feeds,fluid_supply_points=#f.fluidpipes,ports=f.ports,compact=built.compact,routes=built.routes,pipes=built.pipes,target_rates=built.plan.target_rates}
  row.waste_supply_points=#f.waste_ports
  row.item_export_points=#(built.plan.item_exports or {})
+ row.belt_turns=turns
+ row.missing_inputs=missing_inputs
+ row.external_connections=row.supply_points+row.fluid_supply_points+
+  row.item_export_points+row.waste_supply_points+(f.export and 1 or 0)+#heat_ports
  if c.spec.segments then
   row.segments,row.total_goal=c.spec.segments,c.spec[3]
   local target=assert(row.target_rates["item/"..c.target])
@@ -384,11 +419,20 @@ local function finish(c,built)
    assert(s.create_entity{name="lightning-collector",position={xmax+7,(ymin+ymax)/2},force=force})
   end
  end
-  row.routing_work=route_work;row.generation_profile=tostring(c.prof);row.prefs=c.args.prefs
+ row.routing_work=route_work;row.generation_profile=c.prof and tostring(c.prof) or nil;row.prefs=c.args.prefs
  row.failed_placements=built.plan.failed
  local check_args={surface=c.args.stamp_surface,plan_surface=c.args.plan_surface,force=force,built=built,result=c.args.result,targets=c.args.targets,real=true,u=Compact.LANE_U,ins_ips=built.ins_ips,long_ips=built.long_ips}
  local verdict=Verify.check(check_args)
  row.verification=Verify.digest(verdict)
+ row.fluid_verification=verdict.groups.fluids
+ row.routing_issues=built.plan.routing_issues
+ if c.spec.extended then
+  assert(not (built.compact and built.compact.bug), built.compact and built.compact.bug)
+  for index, feed in pairs(built.plan.extended_feeds or {}) do
+   if row.steps[index].item=="item/"..row.target then row.extended=feed.supported end
+  end
+  assert(row.extended==c.spec.extended,"multi-ingredient row did not assign every feed")
+ end
  if row.heat then
   assert(verdict.groups.heat.pass,"thermal verifier rejected built network")
   local port=row.heat.ports[1]
@@ -526,6 +570,12 @@ script.on_event(defines.events.on_tick,function(ev)
      args.prefs.external["fluid/light-oil"]=true
      args.prefs.recipe_for={["fluid/holmium-solution"]="holmium-solution"}
     end
+    if spec[1]=="god-module"then
+     local version=assert(script.active_mods["god-module"],"God Module mod is missing")
+     local simplified=settings.startup["god-module-easier-craft"].value
+     assert(not simplified,"God Module uses the simplified recipes")
+     report.god_module={version=version,easier_craft=simplified}
+    end
    local wait=helpers.create_profiler()
    route_work={builds=0,passes=0,reused=0,expansions=0}
    local result,reason=P.solve(args)
@@ -534,24 +584,35 @@ script.on_event(defines.events.on_tick,function(ev)
     assert(not result.missing["item/stone"],"co-product was replaced by imported stone")
    end
    local inv=game.create_inventory(1);inv[1].set_stack("blueprint");args.blueprint=inv[1]
-   current={wait=wait,args=args,inv=inv,bp=inv[1],target=spec[2],rate=spec[3]/(spec.segments or 1),name=spec[1].."-"..mode,mode=mode,prof=helpers.create_profiler(true),spec=spec}
-   if mode=="compact"then current.job=Compact.job_new(args);current.job.sliced=true end
-   if mode=="classic" and staged_classic then
+   current={wait=wait,args=args,inv=inv,bp=inv[1],target=spec[2],rate=spec[3]/(spec.segments or 1),name=spec[1].."-"..mode,mode=mode,prof=not queued and helpers.create_profiler(true) or nil,spec=spec}
+   if queued then
+    current.job_id=assert(Jobs.start{owner="supply_test",args=args,profile=current.name,blueprint_out=true})
+   elseif mode=="compact"then
+    current.job=Compact.job_new(args);current.job.sliced=true
+   elseif staged_classic then
     current.build=P.build_begin(args,nil);args.fast=true;args.deact={}
    end
    log("NEXT_BEGIN "..current.name)
   end
   local c=current;local b
-  local phase=c.job and (c.job.phase.."/"..(c.job.ev and c.job.ev.bs and c.job.ev.bs.stage or ""))
-    or (c.build and c.build.stage or "classic")
-  log("NEXT_SLICE_BEGIN "..c.name.." "..phase)
-  local slice=helpers.create_profiler()
-  if c.job then b=Compact.job_step(c.job,c.args,P)
-  elseif c.build then b=P.build_step(c.args,c.build,Jobs.CLASSIC_BUDGET)
-  else b=P.build(c.args)end
-  slice.stop();c.prof.add(slice);log({"", "NEXT_SLICE ",c.name," ",phase," ",slice})
+  if queued then
+   Jobs.on_tick(ev)
+   assert(not c.error,c.error)
+   b=c.built
+   assert(b or Jobs.get(c.job_id),"generation job exited without a result")
+  else
+   local phase=c.job and (c.job.phase.."/"..(c.job.ev and c.job.ev.bs and c.job.ev.bs.stage or ""))
+     or (c.build and c.build.stage or "classic")
+   log("NEXT_SLICE_BEGIN "..c.name.." "..phase)
+   local slice=helpers.create_profiler()
+   if c.job then b=Compact.job_step(c.job,c.args,P)
+   elseif c.build then b=P.build_step(c.args,c.build,Jobs.CLASSIC_BUDGET)
+   else b=P.build(c.args)end
+   slice.stop();c.prof.add(slice);log({"", "NEXT_SLICE ",c.name," ",phase," ",slice})
+  end
     if b then
-     c.wait.stop();log({"","NEXT_WAIT ",c.name," ",c.wait})
+     if not queued then c.wait.stop() end
+     log({"","NEXT_WAIT ",c.name," ",c.wait})
      for _,e in ipairs(c.args.deact or {}) do if e.valid then e.disabled_by_script=false end end
      if b.routes and b.routes.passive then assert(b.routes.total==b.routes.routed+#b.routes.unrouted,"inconsistent route count") end
      finish(c,b);log("NEXT_END "..c.name);current=nil;index=index+1
@@ -762,10 +823,10 @@ script.on_event(defines.events.on_tick,function(ev)
     row.ok=row.ok and row.coproduct_per_minute>=f.coproduct.rate*(accuracy and 0.95 or 1)
      and (not accuracy or row.coproduct_per_minute<=f.coproduct.rate*1.05)
    end
+   local pass=row.verification.pass
+   row.ok=row.ok and #row.missing_inputs==0 and pass.plan and pass.route and pass.belts and pass.feeds
+    and pass.geometry and pass.power and pass.fluids and row.fluid_mismatch_count==0
    if planet_name then
-    local pass=row.verification.pass
-    row.ok=row.ok and pass.plan and pass.route and pass.belts and pass.feeds and pass.geometry
-     and pass.power and pass.fluids and row.fluid_mismatch_count==0
     local quantum=1
     if accuracy then
      for _,step in ipairs(row.steps)do

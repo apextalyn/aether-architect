@@ -305,7 +305,14 @@ local function step_geometry(step, ctx, si)
 		ings[#ings + 1] = { name = step.fuel.name, amount = step.fuel.per_craft }
 	end
 	local two = #ings >= 2 and mw >= 2 and mh >= 2
-	local spur = two and #ings >= 3
+	local extended
+	if two and not catalyst and not step.fuel and not step.seeder
+		and step.kind ~= "spoil" and not (ctx and ctx.heating) then
+		extended = protos.extended_feeds(recipe, prototypes.entity[step.machine], ings, function(name)
+			return ctx and ctx.externals and ctx.externals["item/" .. name]
+		end)
+	end
+	local spur = two and #ings >= 3 and not extended
 	-- A FLUID PRODUCT leaves through pipes, not belts (thruster fuel):
 	-- the machine faces so its output connections meet a per-machine east
 	-- riser, all risers joined by an export pipe header along the
@@ -559,7 +566,7 @@ local function step_geometry(step, ctx, si)
 	-- A fourth ingredient can use the side feed if it needs no spoilage drain.
 	local four = #ings == 4 and not protos.spoil_closure(ings[4].name)[1]
 		and not protos.spoils_to_trigger(ings[4].name)
-	if cand and cand.lane2 and two and (#ings == 3 or four)
+	if cand and cand.lane2 and two and not extended and (#ings == 3 or four)
 		and not (si and cand.demote and cand.demote[si]
 			and cand.demote[si].lane2) then
 		if not (header or flank or fluid_out or fluid_junk
@@ -665,7 +672,7 @@ local function step_geometry(step, ctx, si)
 	-- paired geometry needs every input box on the WEST edge at some
 	-- facing; rows that fail it (beltless rows, east-edge boxes) stay on
 	-- the old anatomy.
-	local fm = cand and cand.fluid_manifold and true or false
+	local fm = cand and cand.fluid_manifold and not extended and true or false
 	local header_facing
 	local header_manifold = false
 	local header_drop = false
@@ -892,7 +899,7 @@ local function step_geometry(step, ctx, si)
 			pitch = math.max(pitch, mw + (fluid_names[1] and 3 or 2))
 		end
 	end
-	local extra_rows = (header and 2 or 0) + (spur_drain and 1 or 0)
+	local extra_rows = (header and 2 or 0) + (spur_drain and 1 or 0) + (extended and 1 or 0)
 		+ (header2 and 3 or 0)
 		+ (fluid_out and fluid_out.manifold and fluid_out.drop and 1 or 0)
 		+ (header_drop and 2 or 0)
@@ -961,6 +968,23 @@ local function step_geometry(step, ctx, si)
 	elseif flank then
 		local mproto = prototypes.entity[step.machine]
 		fin = protos.fluid_inputs(mproto, "east")
+		if fin then
+			local groups = protos.fluid_box_groups(mproto, fin.facing, fluid_names)
+			local offsets = {}
+			for i, group in ipairs(groups or {}) do
+				for _, box in ipairs(group) do
+					local clear = box.edge == "east"
+					for _, other in ipairs(offsets) do
+						if math.abs(box.dy - other.dy) < 2 then clear = false end
+					end
+					if clear then offsets[i] = box; break end
+				end
+				if not offsets[i] then break end
+			end
+			if #offsets == #fluid_names then
+				fin = { facing = fin.facing, offsets = offsets, paired = true }
+			end
+		end
 		-- A single edge can miss one box when the inputs face opposite sides.
 		if #fluid_names == 2 and mw == mh and (not fin or #fin.offsets < 2) then
 			for _, facing in ipairs({defines.direction.north, defines.direction.south}) do
@@ -978,10 +1002,12 @@ local function step_geometry(step, ctx, si)
 
 	-- Give heat a passage between bodies and access to the inserter rows.
 	if ctx and ctx.heating then pitch = math.max(pitch, mw + 2) end
-	local row_cap = row_cap_for(step, recipe, ings, catalyst, ctx, cand,
-		(spur and lane2) and 4
-			or ((spur or lane2) and 3 or (two and 2 or math.min(#ings, 1))),
-		pitch)
+	local supported = extended or ((spur and lane2) and 4 or ((spur or lane2) and 3
+		or (two and 2 or math.min(#ings, 1))))
+	local row_cap = row_cap_for(step, recipe, ings, catalyst, ctx, cand, supported, pitch)
+	if extended and extended > 3 then
+		row_cap = math.min(row_cap, extended - 3 <= mh and 2 or 1)
+	end
 
 
 	local out_items, out_names = 0, {}
@@ -994,6 +1020,7 @@ local function step_geometry(step, ctx, si)
 	end
 	return { mw = mw, mh = mh, two = two, spur = spur, lane2 = lane2,
 		spur_i = spur_i, header2 = header2, ings_order = ings_order,
+		extended = extended, supported = supported,
 		header = header,
 		flank = flank, fluid_out = fluid_out, fluid_junk = fluid_junk,
 		pitch = pitch, extra_rows = extra_rows, fin = fin,
@@ -1098,8 +1125,7 @@ function layout.mixed_inputs(steps, ctx)
 	for _, step in ipairs(steps) do
 		if step.kind ~= "spoil" and not step.seeder then
 			local geo = step_geometry(step, ctx)
-			local belted = (geo.spur and geo.lane2) and 4 or (geo.spur or geo.lane2) and 3
-				or (geo.two and 2 or math.min(#geo.ings, 1))
+			local belted = geo.supported
 			for i = 1, belted do
 				local name = geo.ings[i].name
 				if ctx.externals and ctx.externals["item/" .. name]
@@ -1496,7 +1522,7 @@ local function flow_reason(geo, step, internal_demanded, tracked)
 	if geo.catalyst then return "catalyst" end
 	if geo.seeder then return "seeder" end
 	if step.kind == "spoil" then return "spoil" end
-	if geo.spur then return "spur" end
+	if geo.spur or geo.extended then return "spur" end
 	-- a lane2-packed block stays east too. Its junction (A/Z/B
 	-- and the near feeder n) fills the west margin bx-4..bx-1 on the
 	-- feed rows, so the feeds for B and n climb from the channel BELOW
@@ -1615,7 +1641,7 @@ local function di_pair(steps, geos, cand, ctx, si_c, si_p, why)
 	-- against the geometry the stamp will lay out)
 	for _, g in ipairs({ gp, gc }) do
 		local spur_ok = (g == gc) and c_reduced
-		if (g.lane2 and not spur_ok) or g.chest_pair or (g.spur and not spur_ok)
+		if g.extended or (g.lane2 and not spur_ok) or g.chest_pair or (g.spur and not spur_ok)
 			or g.spur_drain or g.header
 			or g.flank or g.fluid_out or g.fluid_junk or g.catalyst
 			or g.seeder then
@@ -2098,8 +2124,7 @@ local function all_row_plans(steps, width, ctx, margin, balanced)
 				short[out_key] = true
 			end
 		end
-		local belted = (geo.spur and geo.lane2) and 4 or (geo.spur or geo.lane2) and 3
-			or (geo.two and 2 or math.min(#geo.ings, 1))
+		local belted = geo.supported
 		if dg then belted = #dg.cings end
 		local cpm0 = step.crafts_per_sec / math.max(1, eff_count)
 		for ri, n in ipairs(rows) do
@@ -2110,7 +2135,7 @@ local function all_row_plans(steps, width, ctx, margin, balanced)
 					and ctx.externals["item/" .. ing.name]) then
 					local k = "item/" .. ing.name
 					vsinks[k] = vsinks[k] or {}
-					if geo.spur and i == (geo.spur_i or 3) then
+					if (geo.spur and i == (geo.spur_i or 3)) or (geo.extended and i > 3) then
 						-- the spur registers one sink per machine; a lane2
 						-- step's third ingredient rides the far row's ONE
 						-- west-margin junction sink (row-level rate below)
@@ -2153,8 +2178,7 @@ function layout.needs_drain_spoily(steps, ctx)
 		end
 		if step.kind ~= "spoil" then
 			local geo = step_geometry(step, ctx)
-			local belted = (geo.spur and geo.lane2) and 4 or (geo.spur or geo.lane2) and 3
-				or (geo.two and 2 or math.min(#geo.ings, 1))
+			local belted = geo.supported
 			for i = 1, belted do
 				local ing = geo.ings[i]
 				local ext = ctx and ctx.externals
@@ -2199,7 +2223,7 @@ end
 -- drain is stamped (UG exit + collector are 2 rows) and one row too many
 -- when it is not (seeders; a chest-fed external spur) — defect G2.
 local function exact_block_h(geo, ctx)
-	local h = geo.mh + (geo.two and 5 or 4) + (geo.header and 2 or 0)
+	local h = geo.mh + (geo.two and 5 or 4) + (geo.header and 2 or 0) + (geo.extended and 1 or 0)
 		+ (geo.header2 and 3 or 0)
 	-- A8 chest pair (compact): no far row
 	if geo.chest_pair then h = h - 1 end
@@ -2227,17 +2251,14 @@ local function spur_channel(geo, externals, machines, rows)
 	return 0
 end
 
-local function stamp_extent(steps, width, ctx, margin, mixed)
-	local plans, _, _, di_of = all_row_plans(steps, width, ctx, margin)
+local function stamp_extent(steps, width, ctx, margin, mixed, plans)
+	plans = plans or all_row_plans(steps, width, ctx, margin)
 	local body = CHANNEL
 	local channel = CHANNEL + ((ctx and ctx.heating) and 2 or 0)
 	if mixed then body = body + 5 + CHANNEL end
 	for si, step in ipairs(steps) do
-		-- S11: a fused consumer's block is the group band (dg.h rows);
-		-- the producer's plan is empty (its machines ride the band).
-		local dg = di_of and di_of[si]
 		local geo = step_geometry(step, ctx)
-		local h = (dg and dg.h or exact_block_h(geo, ctx)) + channel
+		local h = exact_block_h(geo, ctx) + channel
 		for _, n in ipairs(plans[si]) do
 			body = body + h + spur_channel(geo, ctx and ctx.externals, n, #plans[si])
 		end
@@ -2267,7 +2288,7 @@ function layout.measure(steps, width, ctx)
 	if spoily then h = h + 2 end
 	-- If the measured Classic height is too short, use exact block heights
 	-- and keep the same routing padding.
-	local extent, body = stamp_extent(steps, width, ctx, margin, mixed)
+	local extent, body = stamp_extent(steps, width, ctx, margin, mixed, plans)
 	if extent > h + 2 then
 		return body + (spoily and 2 or 0) + 2
 	end
@@ -2434,12 +2455,19 @@ function layout.geometry(steps, ctx)
 	local inner = cand.inner or inner_classic
 	local west = cand.west or margin
 	local east = cand.east or margin
+	local will_drain = layout.needs_drain(steps, sctx)
 	-- S10 (DESIGN 4.7): a candidate with a packed far row gets the full
 	-- four-column west margin (A stamps at bx-4 = x0): the enumeration
 	-- pins cand.west from the margin seeds, so the raise belongs on the
 	-- FINAL west, same as the west-flow floor below (s10-smoke2: A at
 	-- x0-1 -> geometry.outside + route.unrouted on every L1 arm)
 	if packed_any and west < 4 then west = 4 end
+	for _, geo in ipairs(geos) do
+		if (geo.extended or 0) > 3 then
+			west, east = math.max(west, 4), math.max(east, will_drain and 7 or 4)
+			break
+		end
+	end
 	-- S7b/S7c: the per-step west-flow decision (flowable with the
 	-- tracked lift, minus the ladder's per-step demotions), computed
 	-- once here: channels() reads it for the west channel-0 rule, the
@@ -2497,7 +2525,6 @@ function layout.geometry(steps, ctx)
 	for k in pairs(short or {}) do cover_short[#cover_short + 1] = k end
 	table.sort(cover_short)
 	local cover_consumers = layout.belt_consumers(geos, cover_short)
-	local will_drain = layout.needs_drain(steps, sctx)
 	local spoily = layout.needs_drain_spoily(steps, sctx)
 	-- the blocks in stamp order (producers first)
 	local list = {}
@@ -3056,9 +3083,7 @@ function layout.belt_consumers(geos, items)
 	for _, k in ipairs(items or {}) do want[k] = true end
 	if not next(want) then return out end
 	for si, geo in ipairs(geos) do
-		local belted = (geo.spur and geo.lane2) and 4 or (geo.spur or geo.lane2) and 3
-			or (geo.two and 2 or math.min(#geo.ings, 1))
-		for i = 1, belted do
+		for i = 1, geo.supported do
 			if want["item/" .. geo.ings[i].name] then
 				out[#out + 1] = si
 				break
@@ -4007,10 +4032,13 @@ function layout.stamp(params)
 		if #geo.fluid_names > fluids_served then
 			plan.skipped_fluids = plan.skipped_fluids + (#geo.fluid_names - fluids_served)
 		end
-		local supported = (spur and lane2) and 4 or (spur or lane2) and 3
-			or (two and 2 or math.min(#ing_items, 1))
+		local supported = geo.supported
 		if #ing_items > supported then
 			plan.skipped_ingredients = plan.skipped_ingredients + (#ing_items - supported)
+		end
+		if geo.extended then
+			plan.extended_feeds = plan.extended_feeds or {}
+			plan.extended_feeds[si] = { order = ing_items, supported = supported }
 		end
 
 		local out_product = step_out_product(step, recipe_proto, params.ctx)
@@ -4363,6 +4391,7 @@ function layout.stamp(params)
 				end
 			end
 			local last_left = bx + (n - 1) * pitch
+			local rear_col
 			if #ing_items >= 1 then
 				-- near belts are priced at FULL capacity: their delivery must
 				-- enter head-on at the tail (side-loading funnels both lanes
@@ -4376,6 +4405,16 @@ function layout.stamp(params)
 			elseif two then
 				far_ext = input_row(ing_items[2], r_far, bx, nil,
 					geo.ings[2].amount, last_left + far_shift, lane2 and true or nil)
+			end
+			if geo.extended then
+				local fluid_col = geo.header and ((geo.fin and geo.fin.offsets[1].dx)
+					or math.floor(mw / 2))
+				local drop_col = geo.header and mw - 1 or math.floor(mw / 2)
+				if drop_col == fluid_col then drop_col = 0 end
+				rear_col = 0
+				while rear_col == drop_col or rear_col == fluid_col do rear_col = rear_col + 1 end
+				input_row(ing_items[3], r_out + 1, bx + rear_col, true,
+					geo.ings[3].amount, last_left + rear_col)
 			end
 			-- S10 (DESIGN 4.7): the west-margin junction of a packed far
 			-- row. A/B are one-cell router SINKS side-loading the north
@@ -4483,6 +4522,45 @@ function layout.stamp(params)
 					put(LONG_INSERTER, far_c + 0.5, r_ins + 0.5, IN_DIR)
 					block(far_c, r_ins)
 					slot("far", LONG_INSERTER, far_c, r_ins)
+				end
+				if rear_col then
+					local rear_x = left + rear_col
+					put(LONG_INSERTER, rear_x + 0.5, r_outins + 0.5, defines.direction.south)
+					block(rear_x, r_outins)
+					slot("rear", LONG_INSERTER, rear_x, r_outins)
+					for k = 4, supported do
+						local offset = k - 4
+						local west = (n > 1 and i == 0) or offset >= mh
+						local arm_x = west and (left - 1) or (left + mw)
+						local pickup_x = west and (arm_x - 1) or (arm_x + 1)
+						local py = r_mach + offset % mh
+						local dir = west and west_dir or east
+						put(inserter, arm_x + 0.5, py + 0.5, dir)
+						block(arm_x, py)
+						slot("flank" .. k, inserter, arm_x, py)
+						put(belt, pickup_x + 0.5, py + 0.5, west and east or west_dir)
+						block(pickup_x, py)
+						local name, demand = ing_items[k], row_cpm() * geo.ings[k].amount
+						if externals["item/" .. name] then
+							local outward = west and -1 or 1
+							block(pickup_x + outward, py)
+							block(pickup_x + 2 * outward, py)
+							plan.supply_ports[#plan.supply_ports + 1] = { type = "item", name = name,
+								x = pickup_x, y = py, direction = west and east or west_dir, rate = demand }
+						else
+							local sink = { item = "item/" .. name, cells = {{ x = pickup_x, y = py }},
+								dir = west and east or west_dir, headon = true, order = sink_order(), rate = demand }
+							plan.sinks[#plan.sinks + 1] = sink
+							tag(sink, "spur")
+						end
+					end
+					if pole and supported > 3 then
+						for _, px in ipairs({ i == 0 and n > 1 and left - 1 or left + mw,
+							(n == 1 and supported - 3 > mh) and left - 1 or nil }) do
+							put(pole, px + 0.5, r_ins + 0.5)
+							block(px, r_ins)
+						end
+					end
 				end
 				-- side spur for the third ingredient: inserter at the
 				-- machine's east flank picks from the spur cell beside it
@@ -4807,7 +4885,7 @@ function layout.stamp(params)
 					local rows_for = { r_mach, r_mach + mh - 1 }
 					if geo.fin then
 						local pairing = false
-						if cand and not paired_flanks then
+						if cand and not paired_flanks and not geo.fin.paired then
 							local fconns = protos.conns_at_facing(
 								prototypes.entity[step.machine],
 								geo.fin.facing, "east", "input")
@@ -4915,8 +4993,9 @@ function layout.stamp(params)
 					else
 						put(PIPE_UG, fx + 0.5, r_outins + 0.5, defines.direction.north)
 						block(fx, r_outins)
-						put(PIPE_UG, fx + 0.5, r_out + 1 + 0.5, defines.direction.south)
-						block(fx, r_out + 1)
+						local pipe_exit = r_out + (geo.extended and 2 or 1)
+						put(PIPE_UG, fx + 0.5, pipe_exit + 0.5, defines.direction.south)
+						block(fx, pipe_exit)
 					end
 				end
 				if geo.header2 then
@@ -5192,8 +5271,14 @@ function layout.stamp(params)
 						and not geo.header2 and not (geo_ctx.heating and geo.header) then
 						opc = left
 					end
-					put(pole, opc + 0.5, r_outins + 0.5)
-					block(opc, r_outins)
+					if rear_col then
+						while opc < left + mw and blocked_set[opc .. ":" .. r_outins] do opc = opc + 1 end
+						if opc == left + mw then opc = left - 1 end
+					end
+					if not rear_col or not blocked_set[opc .. ":" .. r_outins] then
+						put(pole, opc + 0.5, r_outins + 0.5)
+						block(opc, r_outins)
+					end
 				end
 			end
 
@@ -5470,12 +5555,12 @@ function layout.stamp(params)
 			-- horizontal fluid header: a pipe run the width of the block,
 			-- T-ing into each machine's vertical drop, with ONE supply point
 			-- (infinity pipe when available) at the west end
-			local bottom = r_out
+			local bottom = r_out + (geo.extended and 1 or 0)
 			-- the spur-drain collection belt is part of the block (its own
 			-- extra row): the channel's side-load row below stays free
 			if spur_drains[1] then bottom = r_out + 2 end
 			if geo.header and not geo.header_manifold then
-				local hy = r_out + 2
+				local hy = r_out + (geo.extended and 3 or 2)
 				bottom = hy
 				for x = bx, right do
 					put(PIPE, x + 0.5, hy + 0.5)
@@ -6288,7 +6373,7 @@ function layout.stamp(params)
 	-- boundary, where y_used may be the row past it)
 	if pole then
 		for py = y0, y_used, POLE_SPACING do
-			if not (compact and (blocked_set[x0 .. ":" .. py] or py >= y1)) then
+			if not ((compact or plan.extended_feeds) and (blocked_set[x0 .. ":" .. py] or py >= y1)) then
 			put(pole, x0 + 0.5, py + 0.5)
 			block(x0, py)
 			end
@@ -6434,7 +6519,7 @@ end
 -- only for a small gap: a large one is a layout fault this must not paper
 -- over. Returns the number of poles added.
 local compact_fill = { MAX_GAP = 40, MAX_POLES = 16 }
-function layout.fill_power(surface, area, pole_name, force)
+function layout.fill_power(surface, area, pole_name, force, reserved)
 	local proto = prototypes.entity[pole_name]
 	if not proto then return 0 end
 	local ok_s, sup = pcall(function() return proto.get_supply_area_distance() end)
@@ -6482,6 +6567,8 @@ function layout.fill_power(surface, area, pole_name, force)
 	local x0, y0 = math.ceil(area.left_top.x), math.ceil(area.left_top.y)
 	local x1, y1 = math.floor(area.right_bottom.x) - 1, math.floor(area.right_bottom.y) - 1
 	local added = 0
+	local blocked = {}
+	for _, cell in ipairs(reserved or {}) do blocked[cell.x .. ":" .. cell.y] = true end
 	while gap[1] and added < compact_fill.MAX_POLES do
 		local seen, best, best_n = {}, nil, 0
 		for _, tiles in ipairs(gap) do
@@ -6489,7 +6576,7 @@ function layout.fill_power(surface, area, pole_name, force)
 				for x = math.max(x0, t.x - sup), math.min(x1, t.x + sup) do
 					for y = math.max(y0, t.y - sup), math.min(y1, t.y + sup) do
 						local k = x .. ":" .. y
-						if not seen[k] then
+						if not seen[k] and not blocked[k] then
 							seen[k] = true
 							local n = 0
 							for _, g in ipairs(gap) do

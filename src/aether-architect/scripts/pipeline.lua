@@ -27,6 +27,7 @@ local miner = require("scripts.miner")
 local protos = require("scripts.protos")
 local compact = require("scripts.compact")
 local rate = require("scripts.rate")
+local verify = require("scripts.verify")
 
 local pipeline = {}
 
@@ -84,7 +85,10 @@ function pipeline.segments_index(n)
 end
 function pipeline.segments_of(prefs)
 	local n = prefs and prefs.segments
-	return (type(n) == "number" and n >= 1) and n or 1
+	if type(n) == "number" and n >= 1 and n < math.huge and n == math.floor(n) then
+		return n
+	end
+	return 1
 end
 
 -- router target keys for GUI target rows: fluid targets leave through
@@ -231,18 +235,21 @@ local function traced_surface(real, failures, created, pending, deact)
 			if not ok then error(ent, 0) end
 			return ent
 		end
-		local k, x, y = spot(spec)
 		if ok and ent then
 			if created then created[#created + 1] = ent end
 			if deact and DEACT[ent.type] then
 				ent.disabled_by_script = true
 				deact[#deact + 1] = ent
 			end
-			if pending[k] then
-				failures[pending[k]].retried = true
-				pending[k] = nil
+			if next(pending) then
+				local k = spot(spec)
+				if pending[k] then
+					failures[pending[k]].retried = true
+					pending[k] = nil
+				end
 			end
 		else
+			local k, x, y = spot(spec)
 			failures[#failures + 1] = {
 				name = spec.name, inner_name = spec.inner_name,
 				x = x, y = y, direction = spec.direction, type = spec.type,
@@ -271,13 +278,26 @@ pipeline.clear_area = clear_area
 local function finish(built, args, surface, force, area)
 	if built.plan and not built.mine then
 		local plan, routes, pipes = built.plan, built.routes, built.pipes
-		plan.routing_issues = {
+		plan.routing_issues = plan.routing_issues or {
 			belts = #(routes.unrouted or {}), fluids = #(pipes.unpiped or {}),
 			ingredients = plan.skipped_ingredients or 0,
 			unmerged = routes.unmerged or 0,
 			placements = (routes.build_failed or 0) + (pipes.failed or 0),
 			lane_deficits = 0,
 		}
+		local issues = plan.routing_issues
+		if built.verified_feeds then
+			local belts, feeds, fluids = built.verified_feeds.belts,
+				built.verified_feeds.feeds, built.verified_feeds.fluids
+			issues.belts = math.max(issues.belts, belts.sinks_unfed)
+			issues.ingredients = math.max(issues.ingredients, feeds.unfed_ingredients)
+			issues.belt_network = belts.joined_flows + belts.stray_dead_ends + belts.orphans
+				+ belts.stranded_sources + belts.row_overruns + #belts.targets_without_exit
+				+ feeds.foreign_drops + feeds.no_output + feeds.bad_supplies + feeds.unliftable_ends + feeds.tap_steals
+			issues.fluid_network = fluids.unconnected + fluids.mixed + fluids.unsupplied
+				+ fluids.undrained + fluids.product_supplied + fluids.bad_ports
+			built.verified_feeds = nil
+		end
 		for _, sk in ipairs(plan.sinks) do
 			if not sk.passive and sk.item:match("^item/") then
 				local cap = built.belt_set.items_per_sec * (sk.headon and 1 or 0.5)
@@ -719,7 +739,7 @@ function STAGE.prune(args, bs, budget)
 		end
 		if cand and bs.pole and not result.global_power and bs.poles_filled == nil then
 			bs.poles_filled = layout.fill_power(build_surface(args, bs), area,
-				bs.pole, args.force)
+				bs.pole, args.force, bs.plan.extended_feeds and bs.plan.blocked or nil)
 			if budget then return end
 		end
 		if exact then
@@ -751,14 +771,12 @@ function STAGE.heat(args, bs)
 	if heat.required(args.plan_surface) then
 		heat.build(args.stamp_surface, args.plan_surface, bs.area, args.force, bs.plan, args.created)
 	end
-	bs.stage = "finish"
+	bs.stage = (not bs.cand and not args.created) and "verify_belts" or "finish"
 end
 
-function STAGE.finish(args, bs)
-	local result = args.result
-	local area, cand, geo_ctx = bs.area, bs.cand, bs.geo_ctx
-
-	local built = { area = area, w = bs.width, h = bs.height, plan = bs.plan,
+local function built_state(bs, result)
+	local cand, geo_ctx = bs.cand, bs.geo_ctx
+	local built = { area = bs.area, w = bs.width, h = bs.height, plan = bs.plan,
 		routes = bs.routes, pipes = bs.pipes, gp = result.global_power,
 		belt_set = bs.belt_set, pole = bs.pole,
 		loader = bs.loader, pipe = bs.has_pipe and "pipe" or nil,
@@ -777,8 +795,38 @@ function STAGE.finish(args, bs)
 		-- exact poles: the stamp's pole plan, the redundant prune's count
 		built.redundant = bs.redundant
 	end
+	return built
+end
+
+local function verify_args(args, bs)
+	return { surface = args.stamp_surface, plan_surface = args.plan_surface,
+		result = args.result, targets = args.targets, built = bs.built }
+end
+
+function STAGE.verify_belts(args, bs)
+	bs.built = built_state(bs, args.result)
+	bs.vs = verify.check_a(verify_args(args, bs))
+	bs.stage = "verify_feeds"
+end
+
+function STAGE.verify_feeds(args, bs)
+	verify.check_f(verify_args(args, bs), bs.vs)
+	bs.stage = "verify_fluids"
+end
+
+function STAGE.verify_fluids(args, bs)
+	local groups = bs.vs.groups
+	groups.fluids = verify.check_fluids(verify_args(args, bs), bs.vs.ents)
+	bs.built.verified_feeds = groups
+	bs.vs = nil
+	bs.stage = "finish"
+end
+
+function STAGE.finish(args, bs)
+	local built = bs.built or built_state(bs, args.result)
+	bs.built = nil
 	bs.stage = "done"
-	return finish(built, args, args.stamp_surface, args.force, area)
+	return finish(built, args, args.stamp_surface, args.force, bs.area)
 end
 
 -- the build's next stage; the built table once the last one ran.
@@ -830,6 +878,7 @@ function pipeline.summary(built)
 	p.blocked = plan.blocked
 	-- Keep Compact's inserter slot records for the verifier. Classic has no slot records.
 	p.slots = plan.slots
+	p.extended_feeds = plan.extended_feeds
 	-- The verifier uses the shared far rows' junction records.
 	p.junctions = plan.junctions
 	-- Keep the producer and consumer indices and inserter cells for each direct-insertion group.

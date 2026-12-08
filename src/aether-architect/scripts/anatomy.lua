@@ -205,7 +205,7 @@ function anatomy.slots(step, ctx)
 		items = { { name = ctx.di_p_ing.name,
 			amount = ctx.di_p_ing.amount or 1 } }
 	end
-	return {
+	local model = {
 		near = items[1] and { items = { items[1] },
 			inserter = inserter, ips = ips } or nil,
 		far = two and items[2] and {
@@ -223,6 +223,14 @@ function anatomy.slots(step, ctx)
 			amount = catalyst.repick } }, inserter = inserter,
 			ips = ips } or nil,
 	}
+	if ctx.extended then
+		model.spur = nil
+		model.rear = { items = { items[3] }, inserter = LONG_INSERTER, ips = long_ips }
+		for i = 4, ctx.extended.supported do
+			model["flank" .. i] = { items = { items[i] }, inserter = inserter, ips = ips }
+		end
+	end
+	return model
 end
 
 -- Keep the live external-input lookup. The solver can discover new inputs
@@ -262,14 +270,18 @@ function anatomy.eff_crafts(proto, machine, anat)
 	local items = belt_items(proto, catalyst, ext)
 	local fuel = fuel_item(nil, proto, machine, anat.fuel_of)
 	if fuel then items[#items + 1] = fuel end
+	local extended = not catalyst and not fuel and protos.extended_feeds(proto, machine, items, function(name)
+		return ext and ext(name)
+	end)
 	-- Use per-ingredient caps in the solver. The layout and verifier check the
 	-- combined demand separately if they put both ingredients on the far belt.
 	-- ingredient 1: near belt (configured inserter); 2: far belt
 	-- (long-handed); 3: side spur (configured inserter again)
 	for i, ing in ipairs(items) do
-		if i > 3 then break end
-		local through = (i == 2) and long_ips or ips
-		through = anat.belt_input(through, i, ing.name)
+		if i > (extended or 3) then break end
+		local long = i == 2 or (extended and i == 3)
+		local through = long and long_ips or ips
+		through = anat.belt_input(through, (extended and i == 3) and 2 or i, ing.name)
 		cap = math.min(cap, through / ing.amount)
 	end
 	local out_items = protos.item_output(proto, protos.prod_bonus(proto, machine, anat.force))
@@ -280,7 +292,7 @@ end
 -- Check the recorded inserter's name and throughput. Without an entity map,
 -- check the record alone.
 local function audit_record(sl, ctx, ents_by_tile)
-	local price = (sl.kind == "far") and ctx.long_ips or ctx.ins_ips
+	local price = (sl.kind == "far" or sl.kind == "rear") and ctx.long_ips or ctx.ins_ips
 	if sl.bulk then
 		-- Use the bulk inserter's own recorded demand and calibrated throughput.
 		-- Only near and direct-insertion slots can use bulk inserters.
@@ -350,10 +362,12 @@ function anatomy.audit(step, ctx)
 		if j.si == si then junction = j break end
 	end
 	local co_step = plan.co_steps and plan.co_steps[si] or nil
-	local mctx = (junction or co_step) and { lane2 = junction and true or nil } or nil
+	local extended = plan.extended_feeds and plan.extended_feeds[si]
+	local mctx = (junction or co_step or extended) and { lane2 = junction and true or nil } or nil
 	if mctx then
 		for k, v in pairs(ctx) do mctx[k] = v end
 		if junction then mctx.ings_order = junction.ings_order end
+		if extended then mctx.extended, mctx.ings_order = extended, extended.order end
 		mctx.co_step = co_step
 	end
 	local model = anatomy.slots(step, mctx or ctx) or {}

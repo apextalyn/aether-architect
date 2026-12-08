@@ -3,9 +3,12 @@
 ## Сборка
 
 Из корня проекта запустите `python tools/build.py` с Python 3.11+.
-Инструмент проверяет лицензию, исходный архив AutoPrint Fixed, утверждённые
-PNG и локализацию. Сборка берёт версию из `src/aether-architect/info.json`
-и создаёт воспроизводимые архивы.
+Инструмент сверяет лицензию мода с лицензией проекта, проверяет размеры и
+формат PNG в `src/aether-architect/` и проверяет локализацию. Сборка берёт
+версию из `src/aether-architect/info.json`
+и создаёт воспроизводимые архивы. Поле `upstream_sha256` в манифесте
+берётся из [UPSTREAM.json](../src/aether-architect/UPSTREAM.json).
+Исторический архив AutoPrint Fixed доступен в Git.
 
 Установочный ZIP, архив разработки, манифест SHA-256 и протоколы испытаний
 сохраняются в `dist/aether-architect/<версия>/`. Git игнорирует этот каталог.
@@ -84,7 +87,8 @@ LuaLS пишет `check.json` в `dev-tools/luals-log/` и возвращает 
 
 ```powershell
 python tools/supply_check.py --package --case battery-chain --measure-minutes 16 --accuracy --require-target
-python tools/supply_check.py --package --case chemical100 --mode classic --staged-classic --measure-minutes 16 --accuracy --require-target
+python tools/supply_check.py --package --case chemical100 --mode classic --queued --measure-minutes 16 --accuracy --require-target
+python tools/supply_check.py --package --case chemical100 --mode compact --queued --measure-minutes 16 --accuracy --require-target
 python tools/supply_check.py --package --planet vulcanus --case molten-copper-export --case molten-iron-export-reuse --measure-minutes 16 --accuracy --require-target
 ```
 
@@ -93,6 +97,16 @@ Classic и Compact. `--planet` запускает сценарии на выбр
 Сценарии есть для Наувиса, Вулкана, Фульгоры, Глебы и Аквило. Для замера
 сопутствующего выпуска каменного кирпича на Вулкане используйте
 `--measure-minutes 60`.
+
+С `--queued` оба режима проходят через очередь генерации планировщика.
+Протокол указывает время ожидания и длительность вычислительных срезов,
+включая P95 и максимум по этапам. Это замер без графики. Оконный стенд
+пишет длительность срезов отдельно. `--base-only --case circuits` проверяет
+работу без Space Age. `--case god-module --god-module <ZIP>` проверяет
+оригинальные рецепты God Module в новом профиле. Для этой цепочки используйте
+`--warmup-minutes 50 --measure-minutes 16`. Сценарии `four-input-module`,
+`five-input-armor` и `five-input-silo` проверяют все предметные входы на штатных
+рецептах.
 
 Сырьё поступает через отмеченные входы, выпуск измеряется по штатным
 выходам. После прогрева отчёт показывает выпуск за пять равных интервалов.

@@ -1197,7 +1197,22 @@ local function fluids_analyse(ents, ctx)
 	end
 
 	local decl = {}
-	local n_boxes = 0
+	local ports_at, ports = {}, {}
+	local function mark_port(port, fluid, role)
+		local k = key(port.x, port.y)
+		local entry = { fluid = fluid, role = role, port = port }
+		local list = ports_at[k] or {}
+		ports_at[k] = list
+		list[#list + 1] = entry
+		ports[#ports + 1] = entry
+	end
+	for _, port in ipairs(ctx.supply_ports or {}) do
+		if port.type == "fluid" then mark_port(port, port.name, "external") end
+	end
+	for _, port in ipairs(ctx.fluid_exports or {}) do
+		mark_port(port, port.fluid, "export")
+	end
+	local n_boxes, n_unconnected, n_player, unconnected_at = 0, 0, 0, {}
 	for _, e in ipairs(ents) do
 		local okn, n = pcall(function() return e.fluids_count end)
 		n = okn and n or 0
@@ -1213,12 +1228,13 @@ local function fluids_analyse(ents, ctx)
 				end
 			end
 			for i = 1, n do
-				n_boxes = n_boxes + 1
 				local k = box_key(e, i)
 				find(k)
 				local okc, conns = pcall(e.get_fluid_box_pipe_connections, i)
+				local connected = false
 				for _, c in ipairs(okc and conns or {}) do
 					if c.target and c.target.valid then
+						connected = true
 						union(k, box_key(c.target, c.target_fluidbox_index or 1))
 					end
 				end
@@ -1234,8 +1250,33 @@ local function fluids_analyse(ents, ctx)
 					local okf, f = pcall(e.get_fluid_filter, i)
 					local name = okf and fname(f) or nil
 					if name and role_of[name] then
-						decl[#decl + 1] = { key = k, fluid = name, role = role_of[name], e = e, i = i }
+						n_boxes = n_boxes + 1
+						local role = role_of[name]
+						if role == "both" then
+							local fb = e.get_fluid_box_prototype(i)
+							local ty = fb and fb.production_type
+							if ty == "input" then role = "in" end
+							if ty == "output" then role = "out" end
+						end
+						decl[#decl + 1] = { key = k, fluid = name, role = role, e = e, i = i }
+						if not connected then
+							local manual = ctx.real and ((role == "in" and not ctx.supply_ports
+								and ctx.external[name]) or (role == "out" and ctx.junk[name]))
+							if manual then
+								n_player = n_player + 1
+							else
+								n_unconnected = n_unconnected + 1
+								push(unconnected_at, { machine = e.name, x = e.position.x, y = e.position.y,
+									fluid = name, box = i, role = role }, 10)
+							end
+						end
 					end
+				end
+			end
+			if e.type == "pipe" or e.type == "pipe-to-ground" then
+				for _, d in ipairs(ports_at[tile_key(e.position)] or {}) do
+					d.key, d.e, d.i = box_key(e, 1), e, 1
+					decl[#decl + 1] = d
 				end
 			end
 		end
@@ -1254,9 +1295,11 @@ local function fluids_analyse(ents, ctx)
 		d.net = r
 	end
 
-	local g = { boxes = n_boxes, networks = count(nets),
+	local g = { boxes = n_boxes, networks = count(nets), player_plumbed = n_player,
+		unconnected = n_unconnected, unconnected_at = unconnected_at,
 		mixed = 0, mixed_at = {}, unsupplied = 0, unsupplied_at = {},
-		undrained = 0, undrained_at = {}, product_supplied = 0, product_supplied_at = {} }
+		undrained = 0, undrained_at = {}, product_supplied = 0, product_supplied_at = {},
+		bad_ports = 0, bad_ports_at = {} }
 	for _, nt in pairs(nets) do
 		if count(nt.fluids) > 1 then
 			g.mixed = g.mixed + 1
@@ -1269,16 +1312,16 @@ local function fluids_analyse(ents, ctx)
 		local where = { machine = d.e.name, x = d.e.position.x, y = d.e.position.y,
 			fluid = d.fluid, box = d.i }
 		if d.role == "in" or d.role == "both" then
-			local supplied = (f.supply or 0) > 0 or (f.out or 0) > ((d.role == "both") and 1 or 0)
-			if not supplied and not (ctx.real and ctx.external[d.fluid]) then
+			local supplied = f.supply or f.external or (f.out or 0) > ((d.role == "both") and 1 or 0)
+			if not supplied and not (ctx.real and not ctx.supply_ports and ctx.external[d.fluid]) then
 				g.unsupplied = g.unsupplied + 1
 				push(g.unsupplied_at, where, 10)
 			end
 		end
 		if d.role == "out" or d.role == "both" then
 			local drained = (f.void or 0) > 0 or (f["in"] or 0) > ((d.role == "both") and 1 or 0)
-			local player = ctx.real and (ctx.junk[d.fluid] or ctx.target[d.fluid])
-			if not drained and not player then
+			local player = ctx.real and (ctx.junk[d.fluid] or (ctx.target[d.fluid] and not ctx.exported[d.fluid]))
+			if not drained and not player and not f.export then
 				g.undrained = g.undrained + 1
 				push(g.undrained_at, where, 10)
 			end
@@ -1287,6 +1330,13 @@ local function fluids_analyse(ents, ctx)
 			seen_ps[d.net .. d.fluid] = true
 			g.product_supplied = g.product_supplied + 1
 			push(g.product_supplied_at, { x = d.e.position.x, y = d.e.position.y, fluid = d.fluid }, 10)
+		end
+	end
+	for _, d in ipairs(ports) do
+		local f = d.net and nets[d.net].fluids[d.fluid]
+		if not f or not f[d.role == "external" and "in" or "out"] then
+			g.bad_ports = g.bad_ports + 1
+			push(g.bad_ports_at, { x = d.port.x, y = d.port.y, fluid = d.fluid, role = d.role }, 10)
 		end
 	end
 	return g
@@ -1386,9 +1436,8 @@ end
 -- compact.lua) runs them in three slices: check_a (plan,
 -- route, belts) returns vs (its groups, the belt network), check_f (feeds)
 -- adds its group, check_b (geometry, power, fluids, compact, the verdict)
--- returns the report. Each part scans the build again, which stands
--- unchanged on the lab in between; vs is plain data and LuaEntity
--- references (the job keeps it in storage).
+-- returns the report. The build stands unchanged between checks; vs keeps
+-- plain data and LuaEntity references in storage.
 function verify.check(a)
 	local vs = verify.check_a(a)
 	verify.check_f(a, vs)
@@ -1422,6 +1471,12 @@ local function scan_ents(s, area)
 	return ents
 end
 
+local function real_build(a)
+	if a.real ~= nil then return a.real end
+	return (a.built.plan and a.built.plan.supply_ports ~= nil)
+		or prototypes.entity["ee-infinity-loader"] == nil
+end
+
 function verify.check_a(a)
 	local s, psurf, built = a.surface, a.plan_surface, a.built
 	local area = built.area
@@ -1429,10 +1484,7 @@ function verify.check_a(a)
 	-- the config the build ran in: no EE loader prototype = the real game
 	-- (the harness: no EditorExtensions). Not built.loader: drill fields
 	-- never set it, which made every sandbox mining plan "real"
-	local real = a.real
-	if real == nil then
-		real = (built.plan and built.plan.supply_ports ~= nil) or prototypes.entity["ee-infinity-loader"] == nil
-	end
+	local real = real_build(a)
 	local result = a.result or {}
 	local plan = built.plan or {}
 	local mixed = name_set(built.mixed)
@@ -1440,7 +1492,10 @@ function verify.check_a(a)
 	local ents = scan_ents(s, area)
 	local groups = {}
 
-	local belts = classify(ents)
+	local belts = {}
+	for _, e in ipairs(ents) do
+		if BELTISH[e.type] then belts[#belts + 1] = e end
+	end
 
 	-- the real-game sushi loop's top row (harness static.lua): east-facing
 	-- stamped belts on the first row below the top channel
@@ -1577,7 +1632,7 @@ function verify.check_a(a)
 		and extra == 0 and #no_exit == 0 and g_belts.rate_outlet_issues == 0
 	groups.belts = g_belts
 
-	return { groups = groups, real = real, net = net, sushi_row = sushi_row }
+	return { groups = groups, real = real, net = net, sushi_row = sushi_row, ents = ents }
 end
 
 -- feeds (check_a's belt network)
@@ -1585,7 +1640,7 @@ function verify.check_f(a, vs)
 	local built = a.built
 	local result = a.result or {}
 	local mixed = name_set(built.mixed)
-	local ents = scan_ents(a.surface, built.area)
+	local ents = vs.ents or scan_ents(a.surface, built.area)
 	local allowed = allowed_sets(result, mixed)
 	vs.groups.feeds = feeds_check({ result = result, mixed = mixed,
 		sushi_row = vs.sushi_row, supply_ports = built.plan.supply_ports }, ents, vs.net, allowed)
@@ -1778,7 +1833,8 @@ end
 local B = {}
 
 function B.scan(a, vs)
-	local ents = scan_ents(a.surface, a.built.area)
+	local ents = vs.ents or scan_ents(a.surface, a.built.area)
+	vs.ents = nil
 	local belts, poles, consumers, crafters = classify(ents)
 	vs.b = {ents = ents, belts = belts, poles = poles, consumers = consumers, crafters = crafters}
 	return "geometry"
@@ -1904,11 +1960,9 @@ function B.power(a, vs)
 	return "fluids"
 end
 
-function B.fluids(a, vs)
-	local result = a.result or {}
-	local ents, crafters = vs.b.ents, vs.b.crafters
-	local real, groups = vs.real, vs.groups
-	local pipes_r = a.built.pipes or {unpiped = {}}
+function verify.check_fluids(a, ents)
+	local result, built = a.result or {}, a.built
+	local plan = built.plan or {}
 	-- fluids (V8 piper, V9) -------------------------------------------------
 	local external_fluid = {}
 	for k in pairs(result.missing or {}) do
@@ -1939,59 +1993,21 @@ function B.fluids(a, vs)
 			end
 		end
 	end
-	local f_bad, f_bad_at, f_expected, f_boxes = 0, {}, 0, 0
-	for _, e in ipairs(crafters) do
-		local okr, rp = pcall(e.get_recipe)
-		local recipe = okr and rp and (rp.prototype or rp) or nil
-		local used = {}
-		if recipe then
-			for _, ing in pairs(recipe.ingredients) do
-				if ing.type == "fluid" then used[ing.name] = "in" end
-			end
-			for _, p in pairs(recipe.products) do
-				if p.type == "fluid" then used[p.name] = "out" end
-			end
-		end
-		local okn, n = pcall(function() return e.fluids_count end)
-		for i = 1, (okn and n or 0) do
-			local okf, filt = pcall(e.get_fluid_filter, i)
-			local fluid = okf and filt and (type(filt) == "string" and filt or filt.name) or nil
-			if fluid and used[fluid] then
-				f_boxes = f_boxes + 1
-				local okc, conns = pcall(e.get_fluid_box_pipe_connections, i)
-				local connected = false
-				for _, c in ipairs(okc and conns or {}) do
-					if c.target then connected = true end
-				end
-				if not connected then
-					local plumbed_by_player = real and (
-						(used[fluid] == "in" and external_fluid[fluid])
-						or (used[fluid] == "out" and not consumed_fluid[fluid]
-							and not target_fluid[fluid]))
-					if plumbed_by_player then
-						f_expected = f_expected + 1
-					else
-						f_bad = f_bad + 1
-						push(f_bad_at, { machine = e.name, x = e.position.x, y = e.position.y,
-							fluid = fluid, box = i, role = used[fluid] }, 10)
-					end
-				end
-			end
-		end
-	end
-	local fnet = fluids_analyse(ents, { real = real, external = external_fluid,
-		junk = junk_fluid, target = target_fluid })
-	local g_fl = { boxes = f_boxes, unconnected = f_bad, unconnected_at = f_bad_at,
-		player_plumbed = f_expected, unpiped = #(pipes_r.unpiped or {}),
-		networks = fnet.networks,
-		mixed = fnet.mixed, mixed_at = fnet.mixed_at,
-		unsupplied = fnet.unsupplied, unsupplied_at = fnet.unsupplied_at,
-		undrained = fnet.undrained, undrained_at = fnet.undrained_at,
-		product_supplied = fnet.product_supplied, product_supplied_at = fnet.product_supplied_at }
-	g_fl.pass = f_bad == 0 and g_fl.unpiped == 0 and fnet.mixed == 0
-		and fnet.unsupplied == 0 and fnet.undrained == 0 and fnet.product_supplied == 0
-	groups.fluids = g_fl
+	local exported = {}
+	for _, port in ipairs(plan.fluid_exports or {}) do exported[port.fluid] = true end
+	local g = fluids_analyse(ents or scan_ents(a.surface, built.area), {
+		real = real_build(a), external = external_fluid, junk = junk_fluid,
+		target = target_fluid, exported = exported,
+		supply_ports = plan.supply_ports, fluid_exports = plan.fluid_exports,
+	})
+	g.unpiped = #((built.pipes or {}).unpiped or {})
+	g.pass = g.unconnected == 0 and g.unpiped == 0 and g.mixed == 0
+		and g.unsupplied == 0 and g.undrained == 0 and g.product_supplied == 0 and g.bad_ports == 0
+	return g
+end
 
+function B.fluids(a, vs)
+	vs.groups.fluids = verify.check_fluids(a, vs.b.ents)
 	return "compact"
 end
 
@@ -2170,7 +2186,7 @@ function B.verdict(a, vs)
 		feeds = { "unfed_ingredients", "foreign_drops", "no_output", "bad_supplies",
 			"unliftable_ends", "tap_steals" },
 		fluids = { "unconnected", "unpiped", "mixed", "unsupplied", "undrained",
-			"product_supplied" },
+			"product_supplied", "bad_ports" },
 		geometry = { "overlaps", "outside", "unplaceable" },
 		power = { "unconnected" },
 		compact = { "geometry_mismatch", "lane_slack", "tails", "slots",

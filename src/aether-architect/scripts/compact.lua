@@ -500,12 +500,22 @@ function compact.seeds(args, P, F, u)
 	return compact.seeds_finish(args, p1)
 end
 
+local function seed_rank(s)
+	return s.pred * (math.max(s.W, s.H) / math.max(1, math.min(s.W, s.H))) ^ 0.20
+end
+
 function compact.seeds_finish(args, p1)
 	local F, u = p1.F, p1.u
 	local all = p1.all
+	if args.mode == "compact" then
+		for _, seed in ipairs(all) do
+			seed.rank = seed_rank(seed)
+		end
+	end
 	-- seeds V14's forecast still finds short go last: they would only fail
 	table.sort(all, function(a, b)
 		if (a.short or false) ~= (b.short or false) then return not a.short end
+		if a.rank and b.rank and a.rank ~= b.rank then return a.rank < b.rank end
 		if a.pred ~= b.pred then return a.pred < b.pred end
 		if a.cand.inner ~= b.cand.inner then return a.cand.inner < b.cand.inner end
 		return a.cand.key < b.cand.key
@@ -620,8 +630,10 @@ function compact.seeds_finish(args, p1)
 		end
 		if not dup then
 			local G = p1_covered(args, p1, c)
-			seeds[#seeds + 1] = { cand = c, pred = G.pred_area, W = G.W, H = G.H,
+			local seed = { cand = c, pred = G.pred_area, W = G.W, H = G.H,
 				safe = true, short = G.cover_short[1] and true or nil }
+			if args.mode == "compact" then seed.rank = seed_rank(seed) end
+			seeds[#seeds + 1] = seed
 		end
 	end
 	-- Evaluate ordinary and mirrored layouts in predicted area order so promising
@@ -953,8 +965,10 @@ function EV.metrics(job, args, P, ev)
 		rec.A, rec.T = m.A, m.T
 		rec.real_w, rec.real_h = m.real_w, m.real_h
 		rec.supply_ports = #(built.plan.supply_ports or {})
-		rec.logistics = m.n.routed_belts + m.n.Rp + m.n.ugG + m.n.ptgG
-		rec.equipment = #ev.created
+		rec.connections = rec.supply_ports + #(built.plan.item_exports or {})
+			+ #(built.plan.fluid_exports or {}) + #(built.plan.waste_ports or {})
+			+ #(built.plan.heat and built.plan.heat.ports or {})
+		rec.logistics, rec.equipment = m.n.logistics, m.n.equipment
 	end
 	rec.rate_error = 0
 	for _, target in pairs(built.plan.target_rates or {}) do
@@ -1562,11 +1576,15 @@ local function practical_cost(rec, ref)
 	local function ratio(value, baseline)
 		return math.log((1 + (value or 0)) / (1 + (baseline or 0)))
 	end
+	local function aspect(r)
+		return math.max(r.real_w, r.real_h) / math.max(1, math.min(r.real_w, r.real_h))
+	end
 	return ratio(rec.A, ref.A)
-		+ 0.30 * ratio(math.max(rec.real_w, rec.real_h), math.max(ref.real_w, ref.real_h))
-		+ 0.25 * ratio(rec.supply_ports, ref.supply_ports)
-		+ 0.18 * ratio(rec.logistics, ref.logistics)
-		+ 0.12 * ratio(rec.equipment, ref.equipment)
+		+ 0.22 * ratio(math.max(rec.real_w, rec.real_h), math.max(ref.real_w, ref.real_h))
+		+ 0.16 * ratio(aspect(rec), aspect(ref))
+		+ 0.50 * ratio(rec.connections or rec.supply_ports, ref.connections or ref.supply_ports)
+		+ 0.40 * ratio(rec.logistics, ref.logistics)
+		+ 0.20 * ratio(rec.equipment, ref.equipment)
 		+ 2 * math.max(0, (rec.rate_error or 0) - 0.05)
 end
 
@@ -1651,7 +1669,7 @@ local function digest(rec)
 	return { key = rec.key, ok = rec.ok, A = rec.A, T = rec.T, W = rec.W,
 		H = rec.H, real_w = rec.real_w, real_h = rec.real_h,
 		lane_worst = rec.lane_worst, expansions = rec.expansions,
-		supply_ports = rec.supply_ports, logistics = rec.logistics,
+		supply_ports = rec.supply_ports, connections = rec.connections, logistics = rec.logistics,
 		equipment = rec.equipment, rate_error = rec.rate_error,
 		failures = rec.verify and rec.verify.failures or nil,
 		unmerged = rec.unmerged,
@@ -2184,10 +2202,13 @@ function PHASE.P0(job, args, P)
 	job.recs = { strip(ref) }
 	local max_evals = job.max_evals
 	local X0 = ref.expansions or 0
-	job.expensive_routes = job.machines >= 32 and X0 >= 100000
+	-- The Classic router reaches its sinks with fewer expansions than tidy
+	-- costs. Switch the initial candidates sooner on routing-heavy plans.
+	job.expensive_routes = job.machines >= 32 and X0 >= 300 * job.machines
 	job.max_exp = math.max(compact.EXP_PER_EVAL * max_evals * X0,
 		compact.EXP_FLOOR)
 	job.per_eval = math.max(compact.EVAL_FACTOR * X0, compact.EVAL_FLOOR)
+	if job.expensive_routes then job.per_eval = math.max(job.per_eval, 150000) end
 	-- A complete reference can serve as fallback. Failed passes in that
 	-- reference should not give every large candidate millions of extra steps.
 	if job.large and ref.routes_complete and ref.route_pass_expansions then
@@ -2418,6 +2439,8 @@ local function p1_done(job, seeds, facts, m, pred_ref, n_all)
 		-- the smallest forecast first to establish a physical area limit.
 		table.sort(seeds, function(a, b)
 			if (a.short or false) ~= (b.short or false) then return not a.short end
+			if a.wide ~= b.wide then return a.wide == true end
+			if a.rank and b.rank and a.rank ~= b.rank then return a.rank < b.rank end
 			if a.pred ~= b.pred then return a.pred < b.pred end
 			return a.cand.key < b.cand.key
 		end)
@@ -2558,6 +2581,26 @@ function PHASE.P1(job, args, P)
 			return
 		end
 		local seeds, facts, m, pred_ref, n_all = compact.seeds_finish(args, job.p1)
+		if job.resolve and job.expensive_routes then
+			-- Try a wider corridor in each family before spending several full
+			-- routes on one-tile repairs.
+			local first = {}
+			for _, seed in ipairs(seeds) do
+				local c = seed.cand
+				local family = c.di and "di" or c.bulk and "bulk" or c.lane2 and "lanes"
+					or c.spur_pair and "paired" or "ordinary"
+				if not seed.safe and not seed.short and not first[family] then
+					first[family] = true
+					c.west = math.max(c.west, facts.margin)
+					c.east = math.min(m.ecap, math.max(c.east, m.east + 1))
+					c.key = compact.key(c)
+					local G = p1_geometry(args, job.p1, c)
+					seed.pred, seed.W, seed.H = G.pred_area, G.W, G.H
+					seed.rank, seed.wide = seed_rank(seed), true
+					seed.short = G.cover_short[1] and true or nil
+				end
+			end
+		end
 		res = { seeds = seeds, facts = facts, m = m, pred_ref = pred_ref,
 			n_all = n_all }
 	end)
@@ -2657,7 +2700,8 @@ function PHASE.P2(job, args, P)
 	if job.resolve and job.expensive_routes and ref.comparable_classic
 		and rec.ok and rec.A <= ref.A * 0.70
 		and (not c.bulk or rec.bulk_fused) and (not c.di or rec.di_fused)
-		and practical_cost(rec, ref) < -0.08 then
+		and (rec.rate_error or 0) <= 0.05
+		and practical_cost(rec, ref) < (ref.usable_classic and -0.08 or 0.15) then
 		report.search_stop = "verified practical improvement"
 		job.phase = "P4"
 		return

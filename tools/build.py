@@ -3,13 +3,13 @@ import json
 import struct
 import zipfile
 
-from common import (DEV, EVIDENCE, INSTALL, MOD, PACKAGE, ROOT, SOURCE, VERSION, VENDOR,
+from common import (DEV, EVIDENCE, INSTALL, MOD, PACKAGE, ROOT, SOURCE, VERSION,
                     check, check_locales, require, run, sha, sha_bytes)
 
 ARTWORK = (
-    ("AA-logo.png", "thumbnail.png", 144),
-    ("AA-shortcut.png", "graphics/shortcut.png", 64),
-    ("AA-shortcut-small.png", "graphics/shortcut-small.png", 32),
+    ("thumbnail.png", 144),
+    ("graphics/shortcut.png", 64),
+    ("graphics/shortcut-small.png", 32),
 )
 DEVELOPMENT_DOCS = ("README.md", "LICENSE", "HISTORY_RU.md", ".gitignore", ".gitattributes")
 
@@ -37,23 +37,18 @@ def main():
     check({"info.json", "data.lua", "control.lua", "LICENSE", "UPSTREAM.json"} <= files.keys(),
           "mod source is missing required files")
     check(json.loads(files["info.json"])["name"] == MOD, "unexpected mod ID")
-    for asset, name, size in ARTWORK:
+    for name, size in ARTWORK:
         header = struct.pack(">8sI4sII", b"\x89PNG\r\n\x1a\n", 13, b"IHDR", size, size)
-        approved = require(ROOT / "assets" / asset).read_bytes()
-        check(approved.startswith(header + b"\x08\x06"), f"{asset} must be a {size}×{size} RGBA PNG")
-        check(files.get(name) == approved, f"{name} differs from assets/{asset}")
+        check(files.get(name, b"").startswith(header + b"\x08\x06"),
+              f"{name} must be a {size}×{size} RGBA PNG")
     upstream = json.loads(files["UPSTREAM.json"])
-    upstream_hash = sha(VENDOR)
-    check(upstream_hash == upstream["sha256"], "vendored AutoPrint ZIP hash changed")
-    with zipfile.ZipFile(VENDOR) as archive:
-        licence = archive.read(VENDOR.stem + "/LICENSE")
-    check(licence == files["LICENSE"] ==
-          require(ROOT / "vendor/LICENSE-autoprint-fixed-0.2.2.txt").read_bytes(), "LICENSE changed")
+    check(files["LICENSE"] == require(ROOT / "LICENSE").read_bytes(),
+          "mod LICENSE differs from the repository LICENSE")
     locales = check_locales()
 
     write_zip(INSTALL, files, PACKAGE + "/")
     dev_files = dict(source_files)
-    for folder in ("assets", "docs", "tools", "tests", "vendor"):
+    for folder in ("assets", "docs", "tools", "tests"):
         dev_files.update(read_tree(ROOT / folder))
     dev_files.update({name: require(ROOT / name).read_bytes() for name in DEVELOPMENT_DOCS})
     dev_files[INSTALL.relative_to(ROOT).as_posix()] = INSTALL.read_bytes()
@@ -64,7 +59,7 @@ def main():
         "install_zip": {"name": INSTALL.name, "sha256": sha(INSTALL),
                         "files": {name: sha_bytes(data) for name, data in sorted(files.items())}},
         "dev_zip": {"name": DEV.name, "sha256": sha(DEV), "files": len(dev_files)},
-        "upstream_sha256": upstream_hash,
+        "upstream_sha256": upstream["sha256"],
         "locales": locales,
     }
     (EVIDENCE / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n",

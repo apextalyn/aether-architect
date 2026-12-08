@@ -294,7 +294,7 @@ end
 
 local CLASSIC_PHASES = {
 	gen = 1, stamp = 1, route = 2, emit = 2, pipe = 2,
-	prune = 3, rate = 3, heat = 3, finish = 4,
+	prune = 3, rate = 3, heat = 3, verify_belts = 3, verify_feeds = 3, verify_fluids = 3, finish = 4,
 }
 local CLASSIC_PHASE_NAMES = {
 	"aether-architect.classic-phase-1", "aether-architect.classic-phase-2",
@@ -606,10 +606,6 @@ end
 local function deliver(player, st, bp, built, headline)
 	local plan, pipes = built.plan, built.pipes
 	local width, height = built.w, built.h
-	-- Warn the player if an internally produced fluid still needs a connection.
-	if #pipes.unpiped > 0 then
-		player.print({ "aether-architect.unpiped", unpiped_details(pipes.unpiped) })
-	end
 	set_blueprint_text(player, st, bp, built)
 
 	local delivered = false
@@ -625,16 +621,19 @@ local function deliver(player, st, bp, built, headline)
 		player.print({ "aether-architect.err-cursor" })
 		return false
 	end
-	local ready = { "aether-architect.blueprint-ready", entity_count, width, height }
+	local belts, fluids, ingredients, capacity, placements, networks = supply.issue_counts(plan)
+	local partial = belts + fluids + ingredients + capacity + placements + networks > 0
+		or (built.routes.unmerged or 0) > 0 or (plan.skipped_fluids or 0) > 0
+		or (plan.unlabelled_products or 0) > 0 or (plan.rate_outlet_issues or 0) > 0
+	local ready = { partial and "aether-architect.partial-blueprint" or "aether-architect.blueprint-ready",
+		entity_count, width, height }
 	local notice = { "", ready }
-	if headline then notice[#notice + 1] = { "", " ", headline } end
+	if headline and not partial then notice[#notice + 1] = { "", " ", headline } end
 	local segments = segments_of(st)
 	if segments > 1 then notice[#notice + 1] = { "", " ", { "aether-architect.segments-note", segments } } end
 	player.print(notice)
-	local belts, fluids, ingredients, capacity, placements = supply.issue_counts(plan)
-	if belts + ingredients + capacity + placements > 0 or built.routes.unmerged > 0
-		or (fluids > 0 and #pipes.unpiped == 0) or plan.skipped_fluids > 0 then
-		player.print({ "aether-architect.partial-blueprint" })
+	if #pipes.unpiped > 0 then
+		player.print({ "aether-architect.unpiped", unpiped_details(pipes.unpiped) })
 	end
 	if (plan.rate_outlet_issues or 0) > 0 then
 		player.print({ "aether-architect.rate-outlets-note", plan.rate_outlet_issues })

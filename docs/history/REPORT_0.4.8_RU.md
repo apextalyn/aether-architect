@@ -57,22 +57,22 @@ ID быстрого действия `aether-autoprint-planner`, раздел с
   сборки также прошла в копии будущего снимка Git без готовых ZIP 0.4.8.
 - LuaLS с API Factorio 2.1.24 выдал 72 диагностики против 74 в 0.4.7.
   Все 72 встречались в 0.4.7.
-  [Протокол LuaLS](protocols/0.4.8/luals-acceptance.json).
+  [Протокол LuaLS](https://github.com/apextalyn/aether-architect/blob/cfc98da08a4abb695318b465779dc0cfd331759d/docs/history/protocols/0.4.8/luals-acceptance.json).
 - Factorio 2.1.24 с Space Age прошла 31 проверку стабильности. Стенд
   проверяет пошаговую сборку, отмену, очистку площадки и откат на обычную
   компоновку.
-  [Протокол стабильности](protocols/0.4.8/stability-acceptance.json).
+  [Протокол стабильности](https://github.com/apextalyn/aether-architect/blob/cfc98da08a4abb695318b465779dc0cfd331759d/docs/history/protocols/0.4.8/stability-acceptance.json).
 - В оконной песочнице на русском и английском проверены имя мода и быстрого
   действия, три единицы, дерево, подсказки, сообщения и выдача четырёх
   чертежей через штатный обработчик. Сценарии покрывают добычу, обычную,
   компактную и большую пошаговую компоновку. Данные всех четырёх чертежей
   совпали между языками без учёта локализованных меток и описаний.
-  [Русский протокол](protocols/0.4.8/gui-ru-acceptance.json) ·
-  [Английский протокол](protocols/0.4.8/gui-en-acceptance.json).
+  [Русский протокол](https://github.com/apextalyn/aether-architect/blob/cfc98da08a4abb695318b465779dc0cfd331759d/docs/history/protocols/0.4.8/gui-ru-acceptance.json) ·
+  [Английский протокол](https://github.com/apextalyn/aether-architect/blob/cfc98da08a4abb695318b465779dc0cfd331759d/docs/history/protocols/0.4.8/gui-en-acceptance.json).
 - Четыре контрольные строки экспорта, включая химическую науку в обеих
   компоновках, побайтно совпали с 0.4.7. Сравнение включает геометрию,
   соединения, дисплеи и теги. Тяжёлые замеры выпуска 0.4.7 не повторялись.
-  [Протокол сравнения](protocols/0.4.8/blueprints-acceptance.json).
+  [Протокол сравнения](https://github.com/apextalyn/aether-architect/blob/cfc98da08a4abb695318b465779dc0cfd331759d/docs/history/protocols/0.4.8/blueprints-acceptance.json).
 
 Манифест SHA-256 `dist/0.4.8/manifest.json` создаётся после упаковки dev-ZIP.
 

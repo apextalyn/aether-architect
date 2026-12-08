@@ -51,6 +51,48 @@ local function clean_area()
 		right_bottom = { x = 2048, y = 2048 } } }
 end
 
+local function check_external_fluid_network()
+	local machine = assert(lab.create_entity{
+		name="chemical-plant", position={15.5,20.5}, force=force, recipe="sulfuric-acid"})
+	local function port(name)
+		for i = 1, machine.fluids_count do
+			local filter = machine.get_fluid_filter(i)
+			if filter and filter.name == name then
+				local connection = machine.get_fluid_box_pipe_connections(i)[1]
+				local pos = connection.target_position
+				local stub = assert(lab.create_entity{name="pipe", position=pos, force=force})
+				local dx = pos.x < 14.5 and -1 or pos.x > 16.5 and 1 or 0
+				local dy = pos.y < 19.5 and -1 or pos.y > 21.5 and 1 or 0
+				local mouth = assert(lab.create_entity{name="pipe", force=force,
+					position={pos.x+2*dx,pos.y+2*dy}})
+				return {x=math.floor(mouth.position.x),y=math.floor(mouth.position.y)},
+					{pos.x+dx,pos.y+dy}, stub, mouth
+			end
+		end
+		error("missing fluid box for " .. name)
+	end
+	local input, input_gap, input_stub, input_mouth = port("water")
+	input.name, input.type = "water", "fluid"
+	local output, output_gap, output_stub, output_mouth = port("sulfuric-acid")
+	output.fluid = "sulfuric-acid"
+	local target = {kind="fluid", name="sulfuric-acid", rate=60}
+	local check_args = {surface=lab, plan_surface=game.surfaces.nauvis, force=force,
+		created={machine,input_stub,input_mouth,output_stub,output_mouth},
+		built={area={left_top={x=6,y=11},right_bottom={x=25,y=30}},
+			plan={supply_ports={input}, fluid_exports={output}}},
+		result={missing={["fluid/water"]=60}}, targets={target}}
+	local detached = Verify.check(check_args).groups.fluids
+	check("fluid-verifier-rejects-disconnected-marked-input", detached.unsupplied > 0)
+	check("fluid-verifier-rejects-disconnected-marked-output", detached.undrained > 0)
+	local input_link = assert(lab.create_entity{name="pipe", position=input_gap, force=force})
+	local output_link = assert(lab.create_entity{name="pipe", position=output_gap, force=force})
+	local attached = Verify.check(check_args).groups.fluids
+	check("fluid-verifier-accepts-connected-marked-ports", attached.pass)
+	input_link.destroy()
+	output_link.destroy()
+	for _, entity in ipairs(check_args.created) do entity.destroy() end
+end
+
 local function check_supply_belts()
 	-- The release ZIP can still be tested with this harness.
 	if not has_supply_belts then return end
@@ -188,6 +230,16 @@ local function setup()
 	local reserve = assert(P.solve(segment_args))
 	check("rate-headroom", reserve.steps[1].count == 15
 		and math.abs(reserve.steps[1].crafts_per_sec / segment.steps[1].crafts_per_sec - 1.05) < 1e-9)
+	for _, invalid_segments in ipairs{2.5, 0, -1, "2", true, math.huge, -math.huge, 0/0} do
+		segment_args.prefs.segments = invalid_segments
+		local solved = remote.call("aether-architect", "solve", segment_args)
+		check("invalid-segment-count-defaults-to-one", solved.requested
+			and math.abs(solved.requested["item/accumulator"] * 60 - 500) < 1e-9, invalid_segments)
+	end
+	segment_args.prefs.segments = 5
+	local custom_segments = remote.call("aether-architect", "solve", segment_args)
+	check("remote-segment-count-outside-gui-presets", custom_segments.requested
+		and math.abs(custom_segments.requested["item/accumulator"] * 60 - 100) < 1e-9)
 
 	local fake = { plan_surface = args.plan_surface, stamp_surface = lab,
 		force = force, origin = { x = 0, y = 0 },
@@ -255,6 +307,14 @@ local function setup()
 	fluid_fixture = { pipe(2,4), pipe(22,4), pipe(3,7) }
 	local params = {surface=lab,force=force,build="real",plan={},
 		area={left_top={x=0,y=0},right_bottom={x=28,y=15}}}
+	params.plan.pipe_sources = {{x=2,y=4,fluid="water"}}
+	params.plan.pipe_sinks = {{x=2,y=5,fluid="water"}}
+	local missing = Piper.route(params)
+	check("piper-reports-missing-sink-stub", #missing.unpiped == 1 and missing.piped == 0)
+	local sliced_pipe = Piper.route_begin(params)
+	while not Piper.route_step(params, sliced_pipe, 7) do end
+	check("sliced-piper-reports-missing-sink-stub", #sliced_pipe.res.unpiped == 1
+		and sliced_pipe.res.piped == 0)
 	params.plan.pipe_sources = {{x=2,y=4,fluid="water"},{x=22,y=4,fluid="water"}}
 	params.plan.pipe_sinks = {{x=3,y=7,fluid="water"}}
 	local routed = Piper.route(params)
@@ -268,6 +328,7 @@ local function start_classic()
 		and a.get_fluid_segment_id(1) == b.get_fluid_segment_id(1)
 		and c.get_fluid_segment_fluid(1) and c.get_fluid_segment_fluid(1).name == "water")
 	for _, e in pairs(lab.find_entities_filtered{force=force}) do e.destroy() end
+	check_external_fluid_network()
 
 	stage = "classic"
 	callbacks.classic = function(id, out)

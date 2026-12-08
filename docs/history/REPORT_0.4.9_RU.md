@@ -19,7 +19,7 @@
 читаются при 100%. Эксперимент с `small_icons` и `scale = 0.5` при 75%
 дал те же пиксели в области значка (0 отличий из 380). В выпуске
 сохранены утверждённая композиция и PNG 32×32.
-[Протокол графики](protocols/0.4.9/artwork-acceptance.json).
+[Протокол графики](https://github.com/apextalyn/aether-architect/blob/cfc98da08a4abb695318b465779dc0cfd331759d/docs/history/protocols/0.4.9/artwork-acceptance.json).
 
 ## Сборка и проверки
 
@@ -33,21 +33,21 @@
   Записи ZIP хранятся без сжатия, поэтому zlib не влияет на результат.
 - LuaLS с API 2.1.24 выдал те же 72 диагностики, что и для 0.4.8.
   Сверены сообщения, коды, файлы и позиции.
-  [Протокол LuaLS](protocols/0.4.9/luals-acceptance.json).
+  [Протокол LuaLS](https://github.com/apextalyn/aether-architect/blob/cfc98da08a4abb695318b465779dc0cfd331759d/docs/history/protocols/0.4.9/luals-acceptance.json).
 - Factorio 2.1.24 с Space Age загрузила установочный ZIP. Прошла
   31 целевая проверка стабильности. В Sandbox стенд использовал временную
   распаковку того же ZIP с диагностической обвязкой. Проверены русские и
   английские подписи, единицы, подсказки, сообщения и выдача четырёх
   чертежей через штатный обработчик GUI. После декодирования строк между
   языками различались только `label` и `description`.
-  [Стабильность](protocols/0.4.9/stability-acceptance.json) ·
-  [Русский GUI](protocols/0.4.9/gui-ru-acceptance.json) ·
-  [Английский GUI](protocols/0.4.9/gui-en-acceptance.json).
+  [Стабильность](https://github.com/apextalyn/aether-architect/blob/cfc98da08a4abb695318b465779dc0cfd331759d/docs/history/protocols/0.4.9/stability-acceptance.json) ·
+  [Русский GUI](https://github.com/apextalyn/aether-architect/blob/cfc98da08a4abb695318b465779dc0cfd331759d/docs/history/protocols/0.4.9/gui-ru-acceptance.json) ·
+  [Английский GUI](https://github.com/apextalyn/aether-architect/blob/cfc98da08a4abb695318b465779dc0cfd331759d/docs/history/protocols/0.4.9/gui-en-acceptance.json).
 - Четыре контрольных чертежа созданы, экспортированы и повторно
   импортированы из итогового ZIP. Строки экспорта для `chemical-classic`,
   `chemical-compact`, `items-classic` и `fixture` побайтно совпали с эталонами
   0.4.8, включая метаданные, сущности, связи и теги.
-  [Протокол чертежей](protocols/0.4.9/blueprints-acceptance.json).
+  [Протокол чертежей](https://github.com/apextalyn/aether-architect/blob/cfc98da08a4abb695318b465779dc0cfd331759d/docs/history/protocols/0.4.9/blueprints-acceptance.json).
 
 ## Изменённые файлы
 

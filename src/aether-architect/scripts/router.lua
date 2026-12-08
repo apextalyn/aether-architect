@@ -73,12 +73,10 @@ local SPARSE_FLOW_IPS = 1
 --   splitter     splitter-branch seed cost
 --   passes, expansions   rip-up passes / A* expansions per search
 --   overload_weight      pass score += weight * lane_overloads
--- tidy/tidy2 (stage S5) additionally set the heap tie-break (f, h, seq),
--- the memoised heuristic, the aligned-splitter seed cost (B4, only for a
--- candidate with branch = "aligned") and the west-margin track cost.
+-- Compact's tidy profiles also configure aligned splitters and west tracks.
 local COSTS = {
-	classic = { name = "classic", turn = 0, ug_cross = UG_EXTRA_COST,
-		ug_free = UG_EXTRA_COST, splitter = SPLITTER_COST,
+	classic = { name = "classic", turn = 0.25, ug_cross = UG_EXTRA_COST,
+		ug_free = 4, splitter = SPLITTER_COST, tie = true, memo_h = true,
 		passes = MAX_PASSES, expansions = MAX_EXPANSIONS, overload_weight = 0 },
 	tidy = { name = "tidy", turn = 0.5, ug_cross = 2, ug_free = 3,
 		splitter = 6, splitter_aligned = 4, passes = 8,
@@ -90,6 +88,10 @@ local COSTS = {
 		tie = true, memo_h = true, track = 2 },
 }
 router.COSTS = COSTS
+
+local CLASSIC_RETRY = { name = "classic-retry", turn = 0, ug_cross = UG_EXTRA_COST,
+	ug_free = UG_EXTRA_COST, splitter = SPLITTER_COST, passes = MAX_PASSES,
+	expansions = MAX_EXPANSIONS, overload_weight = 0 }
 
 ------------------------------------------------------------------------ grid
 
@@ -127,12 +129,7 @@ end
 
 ------------------------------------------------------------------------ heap
 
--- (f) is the classic order. cfg.tie adds the (h, insertion sequence)
--- tie-break: equal-f nodes expand in ascending h first
--- (goal-ward), then in the order they were pushed, so a tidy search
--- resolves its ties deterministically toward the sink instead of by
--- heap geometry. Classic nodes carry no h/seq; the comparison never
--- looks at them without the flag.
+-- Equal-cost nodes nearer the sink expand first, then in insertion order.
 local function hless(a, b, tie)
 	if a.f ~= b.f then return a.f < b.f end
 	if tie then
@@ -213,8 +210,6 @@ local function astar(g, item, seeds, sinkset, sink_list, max_span, banned, opts)
 	local best = search and search.best or {}
 	local rec = search and search.rec or {}
 	local open = search and search.open or {}
-	-- cost profile (classic: turn 0, ug_cross = ug_free = UG_EXTRA_COST,
-	-- MAX_EXPANSIONS)
 	local cfg = g.cfg or COSTS.classic
 	local turn_cost = cfg.turn
 	local ug_cross, ug_free = cfg.ug_cross, cfg.ug_free
@@ -939,7 +934,8 @@ function router.route_pass(params, rs, budget)
 	-- compare against cap*1.02), so rows and bins can never disagree
 	-- (invariant 5). Classic plans carry no bin_cap: the belt, as always.
 	local cand = params.cand
-	local cfg = COSTS[(cand and cand.costs) or "classic"] or COSTS.classic
+	local cfg = rs.classic_retry and CLASSIC_RETRY
+		or COSTS[(cand and cand.costs) or "classic"] or COSTS.classic
 	local lane_u = cand and cand.u
 	local bin_cap = plan.bin_cap
 	local lane_tol = lane_u or 1.02
@@ -955,7 +951,7 @@ function router.route_pass(params, rs, budget)
 	local function prepare()
 		local g = new_grid(params.area)
 		g.cfg = cfg
-		g.check_reachability = cand ~= nil
+		g.check_reachability = not rs.classic_retry
 		g.cand_branch = cand and cand.branch
 		if cfg.memo_h then g.memo_h = true end
 		-- the west margin's first column (the track knob):
@@ -1082,6 +1078,19 @@ function router.route_pass(params, rs, budget)
 
 	local order = rs.order
 	local pass = rs.pass + 1
+	local last_pass = pass - (rs.classic_retry or 0) >= cfg.passes
+	local function end_passes()
+		if not cand and not rs.classic_retry and rs.best.score > 0
+			and (plan.skipped_ingredients or 0) == 0 then
+			-- A complete route takes priority over tidier paths. Both attempts
+			-- see the same unstamped route grid and keep the best valid pass.
+			rs.classic_retry, rs.history, rs.order = rs.pass, nil, {}
+			for i = 1, #plan.sinks do rs.order[i] = i end
+		else
+			rs.done = true
+		end
+		return true
+	end
 
 	-- Rip-up priorities may cycle. A repeated order sees the same stamped
 	-- grid; reuse its outcome only when the remaining budget can finish it.
@@ -1093,7 +1102,8 @@ function router.route_pass(params, rs, budget)
 		if old and (not exp_cap or exp_cap - total_expansions > old.exp) then
 			rs.reused_passes = (rs.reused_passes or 0) + 1
 			rs.total_expansions = total_expansions + old.exp
-			rs.order, rs.pass, rs.done = old.order, pass, pass >= cfg.passes
+			rs.order, rs.pass = old.order, pass
+			if last_pass then return end_passes() end
 			return true
 		end
 	end
@@ -2000,14 +2010,13 @@ function router.route_pass(params, rs, budget)
 		end
 	end
 	if same then -- an identical pass would repeat exactly
-		rs.done = true
-		return true
+		return end_passes()
 	end
 	if order_key and (not exp_cap or total_expansions < exp_cap) then
 		rs.history[order_key] = {exp = result.pass_expansions, order = next_order}
 	end
 	rs.order = next_order
-	if pass >= cfg.passes then rs.done = true end
+	if last_pass then return end_passes() end
 	return true
 end
 

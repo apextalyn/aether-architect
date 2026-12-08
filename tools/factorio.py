@@ -49,7 +49,8 @@ def install_mod(mods, package):
 
 
 def run_harness(install, work, mods, *, harness_name, harness_title,
-                harness_dependency, test_source, report_name, ticks, timeout=None, locale=None):
+                harness_dependency, test_source, report_name, ticks, timeout=None, locale=None,
+                space_age=True, extra_mods=()):
     """Create a save, run the harness in benchmark mode and return its JSON report.
 
     Returns (report, engine_log, wall_seconds, save_unchanged).
@@ -57,15 +58,19 @@ def run_harness(install, work, mods, *, harness_name, harness_title,
     executable = find_executable(install)
     harness = mods / f"{harness_name}_0.1.0"
     harness.mkdir()
+    dependencies = [harness_dependency]
+    if space_age:
+        dependencies.append("space-age")
     (harness / "info.json").write_text(json.dumps({
         "name": harness_name, "version": "0.1.0", "title": harness_title,
         "author": "Aether", "factorio_version": "2.1",
-        "dependencies": [harness_dependency, "space-age"],
+        "dependencies": dependencies,
     }))
     (harness / "control.lua").write_text(test_source, encoding="utf8")
+    bundled_mods = BASE_MODS if space_age else ("base",)
     (mods / "mod-list.json").write_text(json.dumps({"mods": [
         {"name": name, "enabled": True}
-        for name in (*BASE_MODS, MOD, harness_name)]}))
+        for name in (*bundled_mods, MOD, harness_name, *extra_mods)]}))
     window_size, ui_scale = ("1024x768", 1.25) if locale == "ru" else ("1280x900", 1)
     config = work / "config.ini"
     config.write_text(
@@ -74,8 +79,9 @@ def run_harness(install, work, mods, *, harness_name, harness_title,
         + (f"[general]\nlocale={locale}\n" if locale else "")
         + (f"[graphics]\nfull-screen=false\n[interface]\nui-scale-mode=manual-pixels\n"
            f"custom-ui-scale={ui_scale}\n" if locale else ""), encoding="utf8")
-    command = [str(executable), "--config", str(config),
-               "--mod-directory", str(mods), "--disable-audio"]
+    command = [str(executable), "--config", str(config), "--mod-directory", str(mods)]
+    if locale:
+        command.append("--disable-audio")
     env = {**os.environ, "SteamAppId": "427520", "SteamGameId": "427520"}
 
     save = work / "fresh.zip"
