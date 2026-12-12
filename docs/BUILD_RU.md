@@ -12,7 +12,9 @@
 
 Установочный ZIP, архив разработки, манифест SHA-256 и протоколы испытаний
 сохраняются в `dist/aether-architect/<версия>/`. Git игнорирует этот каталог.
-Отчёты старых выпусков перечислены в [истории проекта](../HISTORY_RU.md).
+Единый журнал изменений для репозитория, игры и Mod Portal —
+[changelog.txt](../src/aether-architect/changelog.txt). По записи каждой версии
+готовьте отдельные заметки для GitHub Releases.
 
 ```powershell
 python -m unittest discover -s tests
@@ -107,6 +109,23 @@ Classic и Compact. `--planet` запускает сценарии на выбр
 `--warmup-minutes 50 --measure-minutes 16`. Сценарии `four-input-module`,
 `five-input-armor` и `five-input-silo` проверяют все предметные входы на штатных
 рецептах.
+
+Для проверки установочного ZIP без дополнений и с God Module запустите
+оба режима через очередь. Замените путь к God Module на путь к локальному
+архиву мода.
+
+```powershell
+python tools/supply_check.py --package --queued --base-only --case circuits --case chemical100 --accuracy --require-target
+python tools/supply_check.py --package --queued --case god-module --god-module "D:\Factorio-dev\god-module_0.2.18.zip" --warmup-minutes 50 --measure-minutes 16 --accuracy --require-target
+```
+
+В режиме `--base-only` стенд явно отключает дополнения и сверяет
+`active_mods` с ожидаемым составом. В протоколе должно быть `"space_age": false`.
+
+При проверке обновления используйте отдельное сохранение с незавершённой
+генерацией. После смены версии проверьте отмену старых заданий и очистку
+временных объектов. Сверьте цели и настройки открытого планировщика,
+затем запустите генерацию заново и проверьте полученный чертёж.
 
 Сырьё поступает через отмеченные входы, выпуск измеряется по штатным
 выходам. После прогрева отчёт показывает выпуск за пять равных интервалов.

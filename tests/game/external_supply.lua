@@ -66,6 +66,11 @@ local planet_cases={
 }
 if planet_name then specs=assert(planet_cases[planet_name]) end
 local additional_cases={
+ {"long500","long-handed-inserter",500,belt="turbo-transport-belt",adjacent=true,
+  inputs={"item/iron-plate","item/copper-plate","item/steel-plate","item/electronic-circuit"}},
+ {"silo1","rocket-silo",1,belt="turbo-transport-belt",extended=5,adjacent=true,
+  inputs={"item/iron-plate","item/copper-plate","item/steel-plate","item/electronic-circuit",
+    "item/plastic-bar","fluid/sulfuric-acid","fluid/lubricant"}},
  {"superconductor","superconductor",60},
  {"casting","iron-plate",1800},
  {"shared-battery","accumulator",72,coproduct={kind="item",name="battery",rate=65}},
@@ -75,6 +80,8 @@ local additional_cases={
  {"electric-engine","electric-engine-unit",120},
  {"rocket-fuel","rocket-fuel",45},
  {"low-density","low-density-structure",180},
+ {"circuits200","advanced-circuit",200,belt="turbo-transport-belt",inputs={"item/copper-plate","item/iron-plate","item/coal","fluid/petroleum-gas"}},
+ {"red100","automation-science-pack",100,belt="turbo-transport-belt",inputs={"item/copper-ore","item/iron-ore"}},
  {"god-module","god-module",10,external={"item/advanced-circuit","item/electronic-circuit",
   "item/processing-unit","item/tungsten-carbide","item/biter-egg","item/spoilage"}},
  {"four-input-module","speed-module-3",15,extended=4,
@@ -100,7 +107,7 @@ end
 local selected_mode=__MODE__
 local modes=selected_mode and {selected_mode} or {"classic","compact"}
 local case_count=#specs*#modes
-local report={status="running",engine=script.active_mods.base,scenarios={},space_age=script.active_mods["space-age"] or false}
+local report={status="running",engine=script.active_mods.base,active_mods=script.active_mods,scenarios={},space_age=script.active_mods["space-age"] or false}
 local current,force,index,fixtures,done=nil,nil,1,{},false
 local warmup,window=__WARMUP__,__MEASUREMENT__
 if queued then
@@ -317,7 +324,8 @@ local function finish(c,built)
    local across=math.abs(dx*oy-dy*ox)
     assert(across>=1 and ((along==0 and across==1) or port.display.fallback==true),
       "external display geometry not recorded: "..port.name)
-   ports[#ports+1]={type=port.type,name=port.name,rate=port.rate,direction=port.direction,position=entry.entity.position}
+   ports[#ports+1]={type=port.type,name=port.name,rate=port.rate,direction=port.direction,position=entry.entity.position,
+    offset=port.display.fallback}
   end
   if first.type=="fluid"then f.fluidpipes[#f.fluidpipes+1]={entity=upstream,name=first.name,
    amount=c.spec.fluid_feed_per_tick and c.spec.fluid_feed_per_tick[first.name]}
@@ -354,10 +362,15 @@ local function finish(c,built)
   local bn=e.belt_neighbours
   if not next(bn.outputs)then f.outputs[#f.outputs+1]=e end
  end
- local row={name=c.name,target=c.target,requested=c.rate,mode=c.mode,objects=#entities,machines=#f.machines,area=(xmax-xmin)*(ymax-ymin),width=xmax-xmin,height=ymax-ymin,belts=belts,underground_endpoints=underground,counts=counts,raw=c.args.result.missing,steps=c.args.result.steps,blueprint_export_import=true,supply_points=#f.feeds,fluid_supply_points=#f.fluidpipes,ports=f.ports,compact=built.compact,routes=built.routes,pipes=built.pipes,target_rates=built.plan.target_rates}
+ local row={name=c.name,target=c.target,requested=c.rate,mode=c.mode,layout_width=built.w,layout_height=built.h,objects=#entities,machines=#f.machines,area=(xmax-xmin)*(ymax-ymin),width=xmax-xmin,height=ymax-ymin,belts=belts,underground_endpoints=underground,counts=counts,raw=c.args.result.missing,steps=c.args.result.steps,blueprint_export_import=true,supply_points=#f.feeds,fluid_supply_points=#f.fluidpipes,ports=f.ports,compact=built.compact,routes=built.routes,pipes=built.pipes,target_rates=built.plan.target_rates}
  row.waste_supply_points=#f.waste_ports
  row.item_export_points=#(built.plan.item_exports or {})
  row.belt_turns=turns
+ f.adjacent=c.spec.adjacent
+ row.offset_labels=0
+ for _,port in ipairs(f.ports)do
+  if port.offset then row.offset_labels=row.offset_labels+1 end
+ end
  row.missing_inputs=missing_inputs
  row.external_connections=row.supply_points+row.fluid_supply_points+
   row.item_export_points+row.waste_supply_points+(f.export and 1 or 0)+#heat_ports
@@ -426,6 +439,15 @@ local function finish(c,built)
  row.verification=Verify.digest(verdict)
  row.fluid_verification=verdict.groups.fluids
  row.routing_issues=built.plan.routing_issues
+ if c.spec.inputs and built.compact and built.compact.winner=="compact" then
+  local ref=built.compact
+  assert(ref.area_percent==100*built.w*built.h/(ref.classic_w*ref.classic_h))
+  for _,other in ipairs(report.scenarios)do
+   if other.target==c.target and other.mode=="classic" then
+    assert(ref.classic_w==other.layout_width and ref.classic_h==other.layout_height,"Classic bounds mismatch")
+   end
+  end
+ end
  if c.spec.extended then
   assert(not (built.compact and built.compact.bug), built.compact and built.compact.bug)
   for index, feed in pairs(built.plan.extended_feeds or {}) do
@@ -535,7 +557,8 @@ script.on_event(defines.events.on_tick,function(ev)
   if not current then
    local spec=specs[math.floor((index-1)/#modes)+1];local mode=modes[(index-1)%#modes+1]
    local args={plan_surface=planet_surface or game.surfaces.nauvis,force=force,origin={x=0,y=0},keep=true,trace=true,mode=mode,targets={{kind="item",name=spec[2],rate=spec[3]}},prefs={unit="min",belt="transport-belt",inserter="fast-inserter",surplus="off",external={["item/iron-plate"]=true,["item/copper-plate"]=true,["item/steel-plate"]=true,["item/stone-brick"]=true,["item/plastic-bar"]=true,["fluid/water"]=true}}}
-   for _,name in ipairs(spec.external or {})do args.prefs.external[name]=true end
+   if spec.inputs then args.prefs.external={} end
+   for _,name in ipairs(spec.inputs or spec.external or {})do args.prefs.external[name]=true end
    args.targets[1].kind=spec.kind or "item"
    args.prefs.belt=spec.belt or args.prefs.belt
    args.prefs.recipe_for=spec.recipe_for
@@ -802,7 +825,7 @@ script.on_event(defines.events.on_tick,function(ev)
      row.consumers[#row.consumers+1]={recipe=recipe and recipe.name,finished=n,powered=e.energy>0,status=e.status,stock=stock,fuel_stock=fuel_stock,output_stock=output and output.get_contents() or nil,position=e.position,productivity=e.productivity_bonus,fluid_boxes=fluid_boxes}
     end
    local lower=row.requested*(accuracy and 0.95 or 1)
-   row.ok=active and row.delivered_per_minute>=lower
+   row.ok=active and (not f.adjacent or row.offset_labels==0) and row.delivered_per_minute>=lower
      and (not accuracy or row.delivered_per_minute<=row.requested*1.05)
    if f.fluid_output then
     row.target_type="fluid"

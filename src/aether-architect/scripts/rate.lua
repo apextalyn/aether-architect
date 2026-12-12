@@ -298,6 +298,10 @@ function rate.apply(args, surface, area, plan, belt_set, output_ports)
 					-- Size the on interval using crafting speed, capped by sustained logistics.
 					local excess = capacity - desired
 					local clocks = math.min(#machines, math.ceil(excess / (0.95 * per_machine)))
+					-- On split, transport-limited rows the other flanks cannot
+					-- borrow a throttled machine's share of the inputs.
+					if target_crafts and transport_limited and plan.extended_feeds
+						and plan.extended_feeds[si] then clocks = #machines end
 					local duty = (per_machine - excess / clocks) / physical
 					local period = step.rate_perishable and MIN_PERIOD
 						or math.min(MAX_PERIOD, math.max(MIN_PERIOD, math.ceil(25 / duty)))

@@ -32,7 +32,7 @@ Use plain, natural language in English and Russian. Say what happens and
 what the reader can do. Keep technical detail where it helps the reader.
 Use descriptive names for modules, functions, and variables. Keep identifiers
 that saves, interfaces, or diagnostics rely on. Use comments to explain a
-constraint or decision and keep dated experiments in the development history.
+constraint or decision.
 
 Use the repository as the source of truth for all public materials. Keep
 GitHub and the Factorio Mod Portal consistent in descriptions, features,
@@ -52,11 +52,9 @@ estimated output per copy, and measured output.
 
 Use one page title and nest headings in order. Use the same section names,
 list grammar, and indentation for the same kind of content. Match section
-order in both guides and add sections only when they help the reader. In
-the development history, use **Версия X.Y.Z**, followed by the date, changes,
-and any measurements or links to evidence.
+order in both guides and add sections only when they help the reader.
 
-In the Russian development history and lists of changes, describe the result
+In Russian lists of changes, describe the result
 in neutral terms. Use forms such as **Добавлено**, **Исправлено**,
 **Улучшено**, **Уточнены**, and **Обновлена**. Keep the facts, dates,
 measurements, and links. Write user guides as natural instructions.
@@ -69,8 +67,8 @@ images when what they show changes. Check rendered pages and badges in
 GitHub's light and dark themes. Keep credits and upstream attribution with
 the work they describe.
 
-Put player instructions and limits in the user guides, testing steps in the
-build guide, and dated results in the history. Match both locales for meaning
+Put player instructions and limits in the user guides and testing steps in the
+build guide. Match both locales for meaning
 and use the exact button labels in the guides. After a text change, check the
 affected EN/RU strings, exported blueprint names and descriptions, and links.
 Update the guides, localization, screenshots, and public copy where the
@@ -78,6 +76,7 @@ change affects them.
 
 ### Release notes
 
+Prepare each GitHub release separately from the corresponding changelog entry.
 Use the title `Aether Architect X.Y.Z`. Start with one sentence about the
 player benefit, then use **What's changed** and **Install and update**.
 Use **What's included** for a first release. Start every bullet in either
@@ -98,18 +97,21 @@ This update makes factory connections easier to identify.
 
 Requires Factorio 2.1. Space Age is optional.
 
-Place the release ZIP in your Factorio mods folder without extracting it.
+To install this version manually, place the release ZIP in your Factorio mods folder without extracting it. Enable Aether Architect in the Mods menu and open the planner from the shortcut bar.
+
+For the latest version, install or update Aether Architect through the in-game mod manager.
 ```
 
 ### Factorio changelog
 
+Use [changelog.txt](../src/aether-architect/changelog.txt) as the single
+changelog for the repository, the game, and the Mod Portal.
 Follow the [Factorio changelog format](https://lua-api.factorio.com/latest/auxiliary/changelog-format.html)
 and date each entry as `YYYY-MM-DD`. Keep the order **Features**, **Changes**,
 **Bugfixes**, **Compatibility**, **Known limitations**. Include only relevant
 categories. Start every entry with a past-tense verb. Explain player-facing
 effects and retain significant limitations. Keep historical
-facts tied to their version and use the development history for implementation
-details and benchmark results.
+facts tied to their version.
 
 ```text
 ---------------------------------------------------------------------------------------------------

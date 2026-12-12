@@ -43,7 +43,7 @@ To install manually, put the ZIP from the
 in your Factorio mods folder without extracting it. Then enable **Aether Architect**
 in the Mods menu.
 
-When updating from 0.6.0 through 0.6.2, restart any unfinished builds. Planner
+When updating from 0.6.0 through 0.6.3, restart any unfinished builds. Planner
 targets and settings carry over.
 
 ## Use
@@ -77,7 +77,7 @@ You can also create mining blueprints. The planner is available in English and R
 
 ## Development
 
-[Contributing and tests](docs/CONTRIBUTING.md) · [История разработки](HISTORY_RU.md)
+[Contributing and tests](docs/CONTRIBUTING.md)
 
 ## License
 

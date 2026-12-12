@@ -250,7 +250,7 @@ end})
         validate_gui_locale(report, locale)
         output = work / "userdata/script-output"
         screens = ("01-empty", "02-plan-and-settings", "03-compact-progress", "04-long-list",
-                   "planner-progress", "05-blueprint", "07-chemical-classic")
+                   "planner-progress", "05-blueprint", "07-chemical-classic", "icons-classic", "icons-compact")
         for screenshot in screens:
             check((output / f"{screenshot}.png").stat().st_size > 1024, f"missing screenshot: {screenshot}")
         check((output / "aether-architect-debug.txt").stat().st_size > 1024, "missing diagnostic output")
@@ -292,7 +292,10 @@ def validate_gui_locale(report, locale):
               f"{locale}: missing translated text: {fragment}")
     ready = "чертёж готов" if locale == "ru" else "blueprint ready"
     mining = "Выходов на востоке" if locale == "ru" else "East-side outputs"
-    compact = "Компактная компоновка:" if locale == "ru" else "Compact layout:"
+    compact = "Компактная компоновка занимает" if locale == "ru" else "Compact uses"
+    percent = r"\d+,\d %" if locale == "ru" else r"\d+\.\d%"
+    check(any(compact in text and re.search(percent, text) and text.count("×") == 2
+              for text in translated if isinstance(text, str)), f"{locale}: missing layout comparison")
     for detail in (mining, compact):
         check(any(ready in text and detail in text and text.count("Aether Architect:") == 1
                   for text in translated), f"{locale}: missing combined notification: {detail}")

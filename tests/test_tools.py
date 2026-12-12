@@ -33,7 +33,7 @@ def run_tool(*args, cwd=None):
 
 
 def copy_project(destination):
-    for name in ("README.md", "LICENSE", "HISTORY_RU.md", ".gitignore", ".gitattributes"):
+    for name in ("README.md", "LICENSE", ".gitignore", ".gitattributes"):
         shutil.copy2(ROOT / name, destination / name)
     for folder in ("src", "tools", "tests", "docs", "assets"):
         shutil.copytree(ROOT / folder, destination / folder,
@@ -123,8 +123,11 @@ class CommandLine(unittest.TestCase):
                                 report_name=report.name, ticks=1, locale=locale,
                                 space_age=locale is not None, extra_mods=("fixture-addon",))
                 dependencies = json.loads((mods / "fixture_0.1.0/info.json").read_bytes())["dependencies"]
-                enabled = {mod["name"] for mod in json.loads((mods / "mod-list.json").read_bytes())["mods"]
-                           if mod["enabled"]}
+                entries = json.loads((mods / "mod-list.json").read_bytes())["mods"]
+                enabled = {mod["name"] for mod in entries if mod["enabled"]}
+                if locale is None:
+                    self.assertEqual({mod["name"] for mod in entries if not mod["enabled"]},
+                                     {"space-age", "quality", "elevated-rails", "recycler"})
                 self.assertIn("fixture-addon", enabled)
                 self.assertEqual("space-age" in dependencies, locale is not None)
                 self.assertEqual("space-age" in enabled, locale is not None)
@@ -234,7 +237,7 @@ class Build(unittest.TestCase):
             names = [n.split("/", 1)[1] for n in archive.namelist()]
         for required in ("README.md", "LICENSE", "docs/CONTRIBUTING.md", "tools/build.py", "tools/common.py",
                          "tests/test_tools.py", "src/aether-architect/UPSTREAM.json",
-                         "src/aether-architect/LICENSE",
+                         "src/aether-architect/LICENSE", "src/aether-architect/changelog.txt",
                          "src/aether-architect/thumbnail.png", "src/aether-architect/graphics/shortcut.png",
                          "src/aether-architect/graphics/shortcut-small.png",
                          common.INSTALL.relative_to(ROOT).as_posix()):
@@ -242,7 +245,7 @@ class Build(unittest.TestCase):
         self.assertNotIn("AGENTS.md", names)
         self.assertFalse([n for n in names
                           if n.startswith((".runtime/", "data/", "archive/", ".git/", "dist/0.",
-                                           "vendor/", "docs/history/protocols/"))
+                                           "vendor/"))
                           or "__pycache__" in n])
         self.assertEqual([name for name in names if name.endswith(".zip")],
                          [common.INSTALL.relative_to(ROOT).as_posix()])

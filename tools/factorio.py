@@ -67,10 +67,12 @@ def run_harness(install, work, mods, *, harness_name, harness_title,
         "dependencies": dependencies,
     }))
     (harness / "control.lua").write_text(test_source, encoding="utf8")
+    # Factorio enables bundled mods omitted from mod-list.json on first launch.
     bundled_mods = BASE_MODS if space_age else ("base",)
-    (mods / "mod-list.json").write_text(json.dumps({"mods": [
-        {"name": name, "enabled": True}
-        for name in (*bundled_mods, MOD, harness_name, *extra_mods)]}))
+    entries = [{"name": name, "enabled": True} for name in (*bundled_mods, MOD, harness_name, *extra_mods)]
+    if not space_age:
+        entries.extend({"name": name, "enabled": False} for name in (*BASE_MODS[1:], "recycler"))
+    (mods / "mod-list.json").write_text(json.dumps({"mods": entries}))
     window_size, ui_scale = ("1024x768", 1.25) if locale == "ru" else ("1280x900", 1)
     config = work / "config.ini"
     config.write_text(

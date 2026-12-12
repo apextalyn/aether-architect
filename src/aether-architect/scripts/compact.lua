@@ -83,7 +83,7 @@ for n = 80, 100 do compact.MODES["compact-u" .. n] = "engine" end
 -- Large searches keep promising candidates within this predicted-area band.
 compact.EPSILON = 0
 -- A packed far row puts two ingredients on one inserter. Require a clear
--- area gain over the best verified unpacked candidate to accept that trade.
+-- gain in area or overall practical cost over verified unpacked layouts.
 compact.L2_MARGIN = 0.02
 -- Reserve five percent of nominal belt capacity in Compact. A lane can
 -- lose effective capacity to merges and uneven loading near saturation.
@@ -1081,6 +1081,16 @@ function EV.metrics(job, args, P, ev)
 		table.insert(rec.fails, 1, { group = "route", counter = "unrouted", n = 1 })
 		table.insert(rec.verify.failures, 1, "route.unrouted=1 (injected)")
 	end
+	ev.stage = not cand and (job.sliced or args.blueprint) and "bounds" or "remove"
+end
+
+-- Include the same external panels as a separately delivered Classic blueprint.
+function EV.bounds(job, args, P, ev)
+	local built = ev.built
+	local w, h, _, panels = supply.prepare(args.stamp_surface, args.force, built.area,
+		built.plan, built.belt_set, ev.created, args.russian)
+	ev.rec.classic_w, ev.rec.classic_h = w, h
+	for _, panel in ipairs(panels or {}) do ev.created[#ev.created + 1] = panel end
 	ev.stage = "remove"
 end
 
@@ -1565,6 +1575,7 @@ local function deliver(args, built, created)
 		local w, h, err = supply.blueprint(args.blueprint, args.stamp_surface, args.force, built.area, built.plan, args.keep,
 			built.belt_set, created, args.russian)
 		if not w then error(err or "external display placement failed", 0) end
+		supply.set_icons(args.blueprint, args.targets, true)
 		if w and h then built.w, built.h = w, h end
 	end
 	if not args.keep then destroy_created(created) end
@@ -1618,9 +1629,10 @@ local function select_winner(recs, a_cap)
 			end
 		end
 	end
-	local nolane2_min
+	local nolane2_min, plain_cost
 	for _, r in ipairs(eligible) do
 		if r.cand and not r.cand.lane2 then
+			if ref.A then plain_cost = math.min(plain_cost or math.huge, practical_cost(r, ref)) end
 			if not nolane2_min or r.A < nolane2_min then
 				nolane2_min = r.A
 			end
@@ -1641,6 +1653,7 @@ local function select_winner(recs, a_cap)
 				and r.A > unpaired_min + 1e-9
 			or r.cand.lane2 and nolane2_min
 				and r.A > nolane2_min * (1 - compact.L2_MARGIN) + 1e-9
+				and (not plain_cost or practical_cost(r, ref) + compact.L2_MARGIN >= plain_cost)
 			or r.cand.di and nodi_min
 				and r.A > nodi_min + 1e-9)) then
 			eligible2[#eligible2 + 1] = r
@@ -2232,6 +2245,7 @@ function PHASE.P0(job, args, P)
 	-- field-for-field comparable with a compact run
 	job.report = { mode = engine_kind(kind) and "engine" or kind,
 		repairs = {}, rejected = {}, candidates = {},
+		classic_w = ref.classic_w, classic_h = ref.classic_h,
 		A_classic = ref.A, T_classic = ref.T, ok_classic = ref.ok,
 		epsilon = compact.EPSILON, lane_u = st.u,
 		machines = job.machines,
@@ -3050,7 +3064,9 @@ function P4.deliver(job, args, P, p4)
 	report.key = p4.winner.key
 	report.reason = "best verified practical layout"
 	report.A, report.T = m.A, m.T
-	-- the shipped layout's real-entity bbox (the GUI's chat line)
+	if report.classic_w and report.classic_h and report.classic_w * report.classic_h > 0 then
+		report.area_percent = 100 * built.w * built.h / (report.classic_w * report.classic_h)
+	end
 	report.real_w, report.real_h = m.real_w, m.real_h
 	report.final = p4.final
 	finish_report(job)
@@ -3089,6 +3105,7 @@ function P4.cdeliver(job, args, P, p4)
 	if args.blueprint then
 		local w, h, err = supply.blueprint(args.blueprint, args.stamp_surface, args.force, built.area, built.plan, args.keep, built.belt_set, nil, args.russian)
 		if not w then error(err or "external display placement failed", 0) end
+		supply.set_icons(args.blueprint, args.targets, false)
 		if w and h then built.w, built.h = w, h end
 	end
 	if not args.keep then

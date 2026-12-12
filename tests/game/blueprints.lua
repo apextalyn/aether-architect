@@ -8,6 +8,7 @@ local function write() helpers.write_file("blueprints.json",helpers.table_to_jso
 local dirs={[0]={0,1},[4]={-1,0},[8]={0,-1},[12]={1,0}} -- outward, opposite the feed
 local cases={{"chemical-classic","classic","chemical-science-pack",100},
   {"chemical-compact","compact","chemical-science-pack",100},
+  {"fallback","compact-p4fail","advanced-circuit",60},
   {"items-classic","classic","automation-science-pack",45}}
 local gui_cases={{"mining","classic","iron-ore",60},
   {"chemical-classic","classic","chemical-science-pack",200,2},
@@ -26,8 +27,19 @@ local function contains(list,entity)
   return false
 end
 
-local function inspect(name,bp,expected)
+local function check_icons(bp,expected)
+  local icons=assert(bp.preview_icons,"missing blueprint icons")
+  assert(#icons==#expected,helpers.table_to_json(icons))
+  for i,icon in ipairs(icons) do
+    local signal=icon.signal
+    assert(icon.index==i and (signal.type or "item").."/"..signal.name==expected[i],helpers.table_to_json(icons))
+  end
+  return icons
+end
+
+local function inspect(name,bp,expected,icons)
   assert(bp.is_blueprint_setup(),name..": empty blueprint")
+  check_icons(bp,icons)
   local original=bp.get_blueprint_entities()
   local text=bp.export_stack();helpers.write_file(name..".txt",text,false)
   bp.clear();assert(bp.import_stack(text)==0,"reimport failed")
@@ -45,6 +57,7 @@ local function inspect(name,bp,expected)
   assert(#ghosts==#entries,("Blueprint placed %d of %d entities."):format(#ghosts,#entries))
   local ports,products,panels,seen,matched={},{},{},{},{}
   local row={name=name,objects=#entries,machines=0,ports={},fallbacks=0,geometry_errors={}}
+  row.icons=check_icons(bp,icons)
   for _,g in ipairs(ghosts) do
     local tags=g.tags;local _,e=g.revive();assert(e,"blueprint entity did not revive")
     if e.name=="display-panel" then panels[#panels+1]=e end
@@ -203,7 +216,10 @@ local function build(spec)
   local profiler=helpers.create_profiler()
   local b=P.build(args);profiler.stop()
   log({"","AA-GENERATION ",name," ",profiler})
-  current=inspect(name,bp,b.plan.supply_ports)
+  if name=="fallback" then assert(b.compact.winner=="classic") end
+  local icons={"item/"..target}
+  if b.compact and b.compact.winner=="compact" then icons[2]="virtual/signal-C" end
+  current=inspect(name,bp,b.plan.supply_ports,icons)
   current.row.routing={total=b.routes.total,routed=b.routes.routed,unrouted=#b.routes.unrouted,
     unmerged=b.routes.unmerged,unpiped=b.pipes.unpiped,failed=b.plan.failed,
     winner=b.compact and b.compact.winner}
@@ -211,6 +227,7 @@ local function build(spec)
   inv.destroy();game.delete_surface(s)
 end
 
+local preview
 local function build_gui(spec,player)
   local name,mode,target,rate,segments=table.unpack(spec)
   if not gui_started then
@@ -238,6 +255,21 @@ local function build_gui(spec,player)
       assert(messages[1]=="aether-architect.partial-blueprint","partial blueprint was announced as complete")
       for _,key in ipairs(messages) do assert(key~="aether-architect.blueprint-ready","unexpected success message") end
     end
+    local icons={"item/"..target}
+    if mode=="compact" then icons[2]="virtual/signal-C" end
+    check_icons(cursor,icons)
+    if name=="items-compact" or name=="chemical-classic" then
+      if not preview then
+        player.opened=cursor
+        preview=game.tick
+        return
+      elseif game.tick==preview+1 then
+        game.take_screenshot{player=player,show_gui=true,force_render=true,path="icons-"..mode..".png"}
+        return
+      end
+      player.opened=nil
+      preview=nil
+    end
     local inv=game.create_inventory(1);local bp=inv[1];bp.set_stack(cursor);cursor.clear()
     if name=="mining" then
       assert(bp.is_blueprint_setup(),"empty drill blueprint")
@@ -254,7 +286,7 @@ local function build_gui(spec,player)
       assert(not player.gui.screen["aether-architect-frame"],"mining GUI did not close after delivery")
       assert(game.surfaces["aether-architect-scratch-"..player.index].count_entities_filtered{force=force}==0,"drill scratch not clean")
       report.cases[#report.cases+1]={name="gui-mining",gui_delivery=true,
-        blueprint_export_import=true,drills=drills,belts=belts,label=bp.label,description=bp.blueprint_description}
+        blueprint_export_import=true,icons=check_icons(bp,icons),drills=drills,belts=belts,label=bp.label,description=bp.blueprint_description}
       inv.destroy();gui_started=nil;index=index+1;write()
       return
     end
@@ -276,7 +308,7 @@ local function build_gui(spec,player)
           player.display_resolution.height/(32*(bottom-top+6))),force_render=true,daytime=0,
         path=name=="items-compact" and "05-blueprint.png" or "07-chemical-classic.png"}
     end
-    current=inspect("gui-"..name,bp)
+    current=inspect("gui-"..name,bp,nil,icons)
     assert(not player.gui.screen["aether-architect-frame"],"GUI did not close after delivery")
     current.row.gui_delivery=true
     current.row.notification_keys=messages
@@ -298,7 +330,12 @@ local function fixture()
     local inv=game.create_inventory(1);local bp=inv[1];bp.set_stack("blueprint")
     local w,_,err=Supply.blueprint(bp,s,force,{left_top={x=320,y=320},right_bottom={x=352,y=352}},plan,false)
     assert(w,err)
-    current=inspect("fixture",bp,plan.supply_ports)
+    local targets={{kind="fluid",name="molten-iron"},{name="calcite"},{kind="fluid",name="molten-iron"},
+      {name="iron-plate"},{name="copper-plate"},{name="coal"}}
+    Supply.set_icons(bp,targets,true)
+    check_icons(bp,{"fluid/molten-iron","item/calcite","item/iron-plate","virtual/signal-C"})
+    Supply.set_icons(bp,targets,false)
+    current=inspect("fixture",bp,plan.supply_ports,{"fluid/molten-iron","item/calcite","item/iron-plate","item/copper-plate"})
     assert(current.row.fallbacks==1,"fixture must have exactly one fallback")
     assert(bp.blueprint_description:find("offset"),"no fallback disclosure")
     inv.destroy();game.delete_surface(s)

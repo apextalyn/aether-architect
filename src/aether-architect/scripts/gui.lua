@@ -1040,9 +1040,11 @@ jobs.owners.gui = {
 		local c = built.compact or {}
 		local headline
 		if not built.classic_job and c.winner == "compact" then
-			local pct = (c.A and c.A_classic and c.A_classic > 0)
-				and string.format("%.0f", 100 * c.A / c.A_classic) or "?"
-			headline = { "aether-architect.compact-done", pct }
+			if c.area_percent then
+				local pct = string.format("%.1f", c.area_percent)
+				if args.russian then pct = pct:gsub("%.", ",") end
+				headline = { "aether-architect.compact-done", pct, c.classic_w, c.classic_h }
+			end
 		elseif not built.classic_job then
 			headline = { "aether-architect.compact-fallback" }
 		end

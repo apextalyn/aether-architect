@@ -322,6 +322,7 @@ local function finish(built, args, surface, force, area)
 	elseif args.blueprint then
 		args.blueprint.create_blueprint{surface = surface, force = force, area = area}
 	end
+	if args.blueprint then supply.set_icons(args.blueprint, args.targets, false) end
 	if not args.keep then
 		clean()
 	end

@@ -146,6 +146,12 @@ function protos.extended_feeds(recipe, machine, items, external)
 			end
 		end
 	end
+	-- A far external belt walls off the near approach between the flank
+	-- pickups. Break equal-demand ties without changing inserter sizing.
+	if #items > 3 and items[1].amount == items[2].amount
+		and not external(items[1].name) and external(items[2].name) then
+		items[1], items[2] = items[2], items[1]
+	end
 	local supported = 3
 	for i = 4, #items do
 		if supported == 3 + 2 * h then break end

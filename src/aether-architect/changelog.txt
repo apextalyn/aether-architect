@@ -1,4 +1,19 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.6.4
+Date: 2026-12-12
+  Features:
+    - Added blueprint icons for distinct target products in the order you selected them. Classic shows up to four products. Compact shows up to three followed by the C signal. A fallback to Classic uses Classic icons.
+  Changes:
+    - Updated Compact to consider shape, equipment and connections when comparing layouts that share a belt with those that use separate belts.
+    - Updated the Compact area percentage to use the full dimensions of both blueprints, including connection labels. The result now shows the Classic dimensions for comparison.
+  Bugfixes:
+    - Fixed blocked ingredient routes in recipes with several inputs by changing the order of equally loaded belts when an external input would block an internal one.
+    - Fixed Compact rejecting valid long-handed inserters in the rear row.
+    - Improved production rates for machines with multiple side inputs by sharing rate control across the row when transport limits throughput.
+    - Fixed some misplaced input labels by extending the outer belt one tile when the connection is clear.
+  Known limitations:
+    - Kept offset labels where a connection has no safe space for an adjacent label. Check the blueprint description for warnings and connections that need manual work.
+---------------------------------------------------------------------------------------------------
 Version: 0.6.3
 Date: 2026-12-08
   Features:

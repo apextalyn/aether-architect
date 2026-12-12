@@ -2134,7 +2134,7 @@ function B.compact(a, vs)
 						why = "bulk class not the planned one"
 					end
 				else
-					price = (sl.kind == "far") and a.long_ips or a.ins_ips
+					price = (sl.kind == "far" or sl.kind == "rear") and a.long_ips or a.ins_ips
 					if price then
 						local ips = protos.inserter_throughput(e.name, a.force)
 						if not ips or ips + 1e-9 < price then why = "slower than priced" end

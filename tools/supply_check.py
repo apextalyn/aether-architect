@@ -22,7 +22,7 @@ CASES = (
     "sulfuric-export", "electric-engine", "rocket-fuel", "low-density",
     "agricultural", "bioflux", "blocked-recipe", "blocked-machine", "molten-copper-export", "molten-iron-export-reuse", "metallurgic",
     "metallurgic-lava", "casting-lava-reuse", "electromagnetic", "lithium", "lithium-smelting", "ice-platform",
-    "god-module", "four-input-module", "five-input-armor", "five-input-silo",
+    "circuits200", "red100", "long500", "silo1", "god-module", "four-input-module", "five-input-armor", "five-input-silo",
 )
 
 
@@ -111,6 +111,10 @@ def main():
         harness_dependency=f"{MOD} = {VERSION}",
         test_source=test, report_name=REPORT, ticks=ticks,
         extra_mods=extra_mods, space_age=not args.base_only)
+    if args.base_only:
+        active = set(report["active_mods"])
+        unexpected = active - {"core", "base", MOD, "supply-tests"}
+        check(not unexpected, f"unexpected mods in base-only run: {sorted(unexpected)}")
     report["wall_seconds"] = round(seconds, 2)
     report["source_save_unchanged"] = save_unchanged
     report["execution"] = "queued" if args.queued else "staged-classic" if args.staged_classic else "direct"

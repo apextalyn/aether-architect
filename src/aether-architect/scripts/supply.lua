@@ -112,10 +112,7 @@ function supply.decorate(args, bs, surface)
   end
 end
 
--- Resource labels are placed AFTER the layout, routing and piping are final:
--- they are annotations, and moving them outside the factory must not change
--- the production layout the player gets. They sit beside the OUTER end of
--- each line, never on the two approach cells or the continuation lane.
+-- Place labels beside the outer ends, keeping the continuation lanes open.
 function supply.displays(surface, force, area, plan, ru)
   local function key(x,y) return x .. ":" .. y end
   local ports, labels = {}, {}
@@ -145,7 +142,8 @@ function supply.displays(surface, force, area, plan, ru)
   for _,p in ipairs(ports)do
     local v=outward[p.direction]
     if not v then return nil,nil,{},"no-display:" .. p.type .. "/" .. p.name end
-    ends[key(p.x,p.y)]=true
+    local k=key(p.x,p.y)
+    ends[k]=(ends[k] or 0)+1
     local row,along=v.dx~=0 and p.y or p.x,p.x*v.dx+p.y*v.dy
     local lane=lanes[p.direction]
     lane[row]=math.min(lane[row] or along,along)
@@ -162,7 +160,7 @@ function supply.displays(surface, force, area, plan, ru)
     for _,v in ipairs(vectors)do if ends[key(x+v.dx,y+v.dy)] then n=n+1 end end
     return n
   end
-  local available={}
+  local available,used={},{}
   local function candidate(x,y,adjacent)
     local k=key(x,y)
     if available[k]==nil then
@@ -180,14 +178,14 @@ function supply.displays(surface, force, area, plan, ru)
       end
     end
     -- A label touching two distinct ends would be ambiguous even with correct tags.
-    if available[k] and end_count(x,y)==(adjacent and 1 or 0) then
+    if available[k] and not used[k] and end_count(x,y)==(adjacent and 1 or 0) then
       return {x=x,y=y,k=k}
     end
   end
 
-  local spots,used={},{}
+  local spots={}
   local function choose(i,c)
-    if not c or used[c.k] then return false end
+    if not c then return false end
     used[c.k],spots[i]=true,c
     return true
   end
@@ -201,6 +199,38 @@ function supply.displays(surface, force, area, plan, ru)
     end
   end
   for i=1,required do nearby(i,ports[i]) end
+  local created={}
+  -- A crowded edge can leave both sides occupied. Extend a single input
+  -- into its reserved approach only if the new belt feeds just that end.
+  for i,p in ipairs(plan.supply_ports or {})do
+    local old=key(p.x,p.y)
+    if not spots[i] and p.type=="item" and ends[old]==1 then
+      local v=outward[p.direction]
+      local x,y=p.x+v.dx,p.y+v.dy
+      local tail=surface.find_entities_filtered{position={p.x+0.5,p.y+0.5},type="transport-belt"}[1]
+      if tail and tail.direction==p.direction and not next(tail.belt_neighbours.inputs)
+        and (x<area.left_top.x or x>=area.right_bottom.x or y<area.left_top.y or y>=area.right_bottom.y)
+        and not used[key(x-v.dy,y+v.dx)] and not used[key(x+v.dy,y-v.dx)] then
+        local c=candidate(x-v.dy,y+v.dx,false) or candidate(x+v.dy,y-v.dx,false)
+        local args={name=tail.name,position={x+0.5,y+0.5},direction=p.direction,force=force}
+        if c and surface.can_place_entity(args) then
+          local belt=surface.create_entity(args)
+          if belt then
+            local edges=belt.belt_neighbours
+            if not next(edges.inputs) and #edges.outputs==1 and edges.outputs[1]==tail then
+              created[#created+1]=belt
+              plan.placed=plan.placed+1
+              ends[old],ends[key(x,y)]=nil,1
+              p.x,p.y=x,y
+              choose(i,c)
+            else
+              belt.destroy()
+            end
+          end
+        end
+      end
+    end
+  end
   local offsets
   for i,p in ipairs(ports)do
     if i>required then nearby(i,p) end
@@ -224,11 +254,10 @@ function supply.displays(surface, force, area, plan, ru)
         local c=candidate(p.x+o.a*v.dx-o.b*v.dy,p.y+o.a*v.dy+o.b*v.dx,false)
         if choose(i,c) then break end
       end
-      if not spots[i] and i<=required then return nil,nil,{},"no-display:" .. p.type .. "/" .. p.name end
+      if not spots[i] and i<=required then return nil,nil,created,"no-display:" .. p.type .. "/" .. p.name end
     end
   end
 
-  local created={}
   plan.unlabelled_products=0
   for i,port in ipairs(ports)do
     local spot=spots[i]
@@ -342,8 +371,24 @@ function supply.blueprint_description(plan, ru)
   return text
 end
 
-function supply.blueprint(stack, surface, force, area, plan, keep, belt, created_entities, ru)
-  if plan.heat and plan.heat.error then return nil,nil,plan.heat.error end
+function supply.set_icons(stack, targets, compact)
+  local icons,seen={},{}
+  for _,target in ipairs(targets or {})do
+    local kind,name=target.kind or "item",target.name
+    if name and prototypes[kind][name] and not seen[kind.."/"..name] then
+      seen[kind.."/"..name]=true
+      icons[#icons+1]={index=#icons+1,signal={type=kind,name=name}}
+      if #icons==(compact and 3 or 4) then break end
+    end
+  end
+  if compact then
+    icons[#icons+1]={index=#icons+1,signal={type="virtual",name="signal-C"}}
+  end
+  if #icons>0 then stack.preview_icons=icons end
+end
+
+function supply.prepare(surface, force, area, plan, belt, created_entities, ru)
+  if plan.heat and plan.heat.error then return nil,nil,plan.heat.error,{} end
   if plan.supply_ports then
     supply_belts.join(surface,force,plan,belt,created_entities)
     for _,port in ipairs(plan.supply_ports)do port.tail=nil end
@@ -355,6 +400,12 @@ function supply.blueprint(stack, surface, force, area, plan, keep, belt, created
     for _,e in ipairs(created or {})do if e.valid then e.destroy() end end
     return nil,nil,err,created
   end
+  return w,h,nil,created
+end
+
+function supply.blueprint(stack, surface, force, area, plan, keep, belt, created_entities, ru)
+  local w,h,problem,created=supply.prepare(surface,force,area,plan,belt,created_entities,ru)
+  if not w then return nil,nil,problem,created end
   local mapping=stack.create_blueprint{surface=surface,force=force,area=area}
   local displays,connectors={},{}
   for number,entity in pairs(mapping)do

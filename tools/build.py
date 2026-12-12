@@ -11,7 +11,7 @@ ARTWORK = (
     ("graphics/shortcut.png", 64),
     ("graphics/shortcut-small.png", 32),
 )
-DEVELOPMENT_DOCS = ("README.md", "LICENSE", "HISTORY_RU.md", ".gitignore", ".gitattributes")
+DEVELOPMENT_DOCS = ("README.md", "LICENSE", ".gitignore", ".gitattributes")
 
 
 def read_tree(folder):
