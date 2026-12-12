@@ -1,0 +1,29 @@
+# Aether Architect
+
+This Factorio mod plans production chains for target output rates and generates blueprints. See the [README](README.md) for features. The mod source is in [src/aether-architect/](src/aether-architect/). [info.json](src/aether-architect/info.json) defines the version.
+
+## Code map
+
+`data.lua` registers the planner shortcut. `control.lua` connects game events and the remote interface to the generator. The remaining modules are in [scripts/](src/aether-architect/scripts/).
+
+- `gui.lua` stores per-player settings and delivers blueprints. `jobs.lua` manages the queue and handles job cancellation.
+- `pipeline.lua` handles planning (`solve`) and construction (`build`) for both the GUI and remote callers. `miner.lua` builds mining drill fields.
+- `solver.lua` selects recipes and calculates machine counts and external input requirements. `anatomy.lua` models item flows within a production block. `protos.lua` provides prototype data.
+- `layout.lua` places rows and defines connection points. `router.lua` routes belts, `piper.lua` routes pipes, and `heat.lua` handles heating.
+- `supply.lua` and `supply_belts.lua` set up external connections. `rate.lua` regulates output and reports limiting factors.
+- `compact.lua` searches for alternative layouts. `verify.lua` checks each candidate after construction. `metrics.lua` evaluates layout geometry and routing.
+
+## Generator invariants
+
+- Enforce the same `pipeline.MAX_PLAN_MACHINES` limit for the GUI and for both direct and queued remote calls.
+- Read production conditions from `plan_surface`. Reserve an empty build area on `stamp_surface`. The generator clears the entire area.
+- Advance one job per tick with a deterministic work budget. Preserve the queue in `storage.compact_jobs` across saves and loads. Remove the temporary build on cancellation or failure.
+- Compact rebuilds and verifies the winning layout before export. If no candidate improves on Classic or final verification fails, fall back to the Classic reference layout if it is usable.
+
+## Build and verification
+
+Use Python 3.11+ from the repository root. Run `python tools/build.py` to build the mod and `python -m unittest discover -s tests` to run offline checks in a temporary copy.
+
+After Lua changes, [compare LuaLS diagnostics](docs/BUILD_RU.md#проверка-lua) and run the relevant [Factorio test harnesses](docs/BUILD_RU.md#испытания-в-factorio). Use standard in-game production and transport mechanics when [measuring output](docs/BUILD_RU.md#внешнее-снабжение-и-выпуск).
+
+[CONTRIBUTING](docs/CONTRIBUTING.md) covers test isolation and editorial style. [changelog.txt](src/aether-architect/changelog.txt) tracks version history.
