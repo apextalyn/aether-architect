@@ -809,7 +809,7 @@ function protos.drill_rate(drill_name, resource_name, force)
 		local er = d.effect_receiver
 		base = er and er.base_effect and er.base_effect.productivity or 0
 	end)
-	local bonus = force.mining_drill_productivity_bonus or 0
+	local bonus = d.uses_force_mining_productivity_bonus ~= false and force.mining_drill_productivity_bonus or 0
 	return d.mining_speed / (mp.mining_time or 1) * amount
 		* (1 + bonus + base)
 end

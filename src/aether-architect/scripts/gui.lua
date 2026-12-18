@@ -3,6 +3,8 @@
 local pipeline = require("scripts.pipeline")
 local book_presentation = require("scripts.book_presentation")
 local protos = require("scripts.protos")
+local supply = require("scripts.supply")
+local solver = require("scripts.solver")
 local jobs = require("scripts.jobs")
 
 local gui = {}
@@ -71,14 +73,13 @@ local function signal_of(kind, name)
 	return { type = kind, name = name }
 end
 
-local function target_unit(st, target)
-	local unit = st.prefs.unit
+local function target_unit(unit, target)
 	if unit == "belt" and target.kind == "fluid" then return "s" end
 	return unit
 end
 
 local function target_unit_caption(st, target)
-	return target_unit(st, target) ~= st.prefs.unit and UNIT_LABELS[1] or ""
+	return target_unit(st.prefs.unit, target) ~= st.prefs.unit and UNIT_LABELS[1] or ""
 end
 
 -- key "item/iron-plate" -> "[item=iron-plate]" rich text
@@ -368,7 +369,7 @@ local function recipe_tooltip(proto, choice)
 	return { "", proto.localised_name, "\n", { "aether-architect." .. key, rich(choice.material) } }
 end
 
-local function auto_recipe_label(name)
+local function recipe_label(name)
 	local proto = prototypes.recipe[name]
 	local label = proto and { "?", proto.localised_name, name } or name
 	return { "", "[recipe=" .. name .. "] ", label }
@@ -377,7 +378,7 @@ end
 local function material_choice_caption(detail)
 	if detail and detail.reason == "alternate-recipe" and detail.material and detail.rejected and detail.selected then
 		return { "aether-architect.material-alternate", rich(detail.material),
-			auto_recipe_label(detail.selected), auto_recipe_label(detail.rejected) }
+			recipe_label(detail.selected), recipe_label(detail.rejected) }
 	end
 	return nil
 end
@@ -397,7 +398,7 @@ local function render_result(flow, st)
 			hint.tooltip = { "aether-architect.material-error-detail", issue.code }
 			if issue.item and st.prefs.recipe_for[issue.item] == issue.recipe then
 				flow.add{ type = "button", caption = { "aether-architect.material-reset-recipe",
-					"[recipe=" .. issue.recipe .. "]" },
+					recipe_label(issue.recipe) },
 					tags = { aether_action = "reset-routing-recipe", item = issue.item, recipe = issue.recipe } }
 			end
 		end
@@ -425,9 +426,11 @@ local function render_result(flow, st)
 		bundle_preview(flow, st)
 	end
 	if #result.steps > 0 or next(result.missing or {}) then
+		local expanded = st.material_flows_open == true
 		flow.add{ type = "button", caption = { "aether-architect.flow-details" },
-			tags = { aether_action = "material-flows" } }
-		flow.add{ type = "flow", name = "material-flows", direction = "vertical", visible = false }
+			toggled = expanded, tags = { aether_action = "material-flows" } }
+		local details = flow.add{ type = "flow", name = "material-flows", direction = "vertical", visible = expanded }
+		if expanded then render_material_flows(details, result) end
 	end
 
 	local target_keys = {}
@@ -501,7 +504,12 @@ local function render_result(flow, st)
 					local seen, list = {}, {}
 					for _, c in ipairs(protos.recipe_categories(recipe_proto)) do
 						for _, n in ipairs(machine_choices[c] or {}) do
-							if not seen[n] then seen[n] = true; list[#list + 1] = n end
+							if not seen[n] then
+								seen[n] = true
+								if solver.machine_accepts_recipe(prototypes.entity[n], recipe_proto) then
+									list[#list + 1] = n
+								end
+							end
 						end
 					end
 					table.sort(list, function(a, b)
@@ -862,11 +870,11 @@ local function blueprint_label(player, st, built)
 	local parts = {}
 	for _, t in ipairs(st.targets) do
 		if t.name then
-			local u = target_unit(st, t)
+			local u = target_unit(st.prefs.unit, t)
 			local unit = units[unit_index(u)]
 			local sep = (u == "belt") and " " or ""
 			parts[#parts + 1] = string.format("%s%s%s [%s=%s]",
-				tostring(t.rate), sep, unit, t.kind or "item", t.name)
+				supply.blueprint_number(tostring(t.rate), ru), sep, unit, t.kind or "item", t.name)
 		end
 	end
 	-- The title shows the total target. Each copy supplies only its share.
@@ -883,13 +891,17 @@ end
 
 local function set_blueprint_text(player, st, bp, built)
 	pcall(function() bp.label = blueprint_label(player, st, built) end)
-	local segments = segments_of(st)
+	local segments, ru = segments_of(st), russian(player)
+	local notes = {}
 	if segments > 1 then
-		local copies = russian(player) and "Число копий для общей цели: %d." or "Place %d copies for the total target."
-		bp.blueprint_description = bp.blueprint_description .. "\n" .. string.format(copies, segments)
+		local copies = ru and "Число копий для общей цели: %d." or "Place %d copies for the total target."
+		notes[#notes + 1] = string.format(copies, segments)
 	end
-	local verified = built and book_presentation.verification_note(built.presentation, russian(player))
-	if verified then bp.blueprint_description = bp.blueprint_description .. "\n" .. verified end
+	local verified = built and book_presentation.verification_note(built.presentation, ru)
+	if verified then notes[#notes + 1] = verified end
+	if #notes > 0 then
+		bp.blueprint_description = supply.fit_blueprint_description(bp.blueprint_description, ru, table.concat(notes, "\n"))
+	end
 end
 
 local function build_args(player, st, mode)
@@ -1096,15 +1108,16 @@ local function do_mine_blueprint(player, st, dbg)
 	local width, height, field = built.w, built.h, built.field
 	local step = built.step
 	local ru = russian(player)
-	bp.blueprint_description = ru
+	local description = ru
 		and "Разместите чертёж на месторождении, подайте питание и забирайте добытые ресурсы с восточной стороны."
 		or "Place the blueprint over the deposit, supply power, and collect the mined resource on the east side."
 	if segments_of(st) > 1 then
-		bp.blueprint_description = bp.blueprint_description .. string.format(
-			ru and "\nЦель на одну копию: %.4g/мин. Оценка на одну копию: %.4g/мин."
-				or "\nTarget per copy: %.4g/min. Estimated per copy: %.4g/min.",
-			step.crafts_per_sec * 60, field.rate * 60)
+		description = description .. string.format(
+			ru and "\nЦель на одну копию: %s/мин. Оценка на одну копию: %s/мин."
+				or "\nTarget per copy: %s/min. Estimated per copy: %s/min.",
+			supply.blueprint_number(step.crafts_per_sec * 60, ru), supply.blueprint_number(field.rate * 60, ru))
 	end
+	bp.blueprint_description = supply.fit_blueprint_description(description, ru)
 	set_blueprint_text(player, st, bp)
 	local entity_count = bp.is_blueprint_setup() and bp.get_blueprint_entity_count() or 0
 	if dbg then
@@ -1276,7 +1289,8 @@ function gui.on_click(event)
 		local details = el.parent["material-flows"]
 		local result = st.result
 		if not (details and result) then return end
-		details.visible = not details.visible
+		st.material_flows_open = not details.visible
+		details.visible = st.material_flows_open
 		el.toggled = details.visible
 		if details.visible and #details.children == 0 then render_material_flows(details, result) end
 	elseif action == "reset-routing-recipe" then
@@ -1338,6 +1352,7 @@ function gui.on_selection_changed(event)
 	local el = event.element
 	if not (el and el.valid and el.tags and el.tags.aether_action) then return end
 	local player = game.get_player(event.player_index)
+	if not player then return end
 	local st = state_of(player)
 	if not (st and st.choices) then return end
 	if el.tags.aether_action == "pref-belt" then
@@ -1357,7 +1372,16 @@ function gui.on_selection_changed(event)
 		st.result, st.solve_error = nil, nil -- each segment solves for its own share of the rate
 		refresh(player)
 	elseif el.tags.aether_action == "pref-unit" then
-		st.prefs.unit = UNITS[el.selected_index] or "min"
+		local old, unit = st.prefs.unit, UNITS[el.selected_index] or "min"
+		if old == unit then return end
+		for _, target in ipairs(st.targets) do
+			if target.name and (tonumber(target.rate) or 0) > 0
+				and target_unit(old, target) ~= target_unit(unit, target) then
+				player.print({ "aether-architect.unit-changed" })
+				break
+			end
+		end
+		st.prefs.unit = unit
 		st.result, st.solve_error = nil, nil -- rates reinterpret under the new unit
 		refresh(player)
 	elseif el.tags.aether_action == "pref-layout" then

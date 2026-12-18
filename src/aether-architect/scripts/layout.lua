@@ -52,10 +52,20 @@ local function place(surface, force, name, x, y, direction, recipe, real, belt_t
 		}
 	end
 	local ok, ent = pcall(surface.create_entity, args)
-	if (not ok or not ent) and recipe then
-		-- Some machine types reject a preset recipe (e.g. furnaces); retry bare.
-		args.recipe = nil
-		ok, ent = pcall(surface.create_entity, args)
+	if recipe then
+		if prototypes.entity[name].type == "furnace" then
+			-- A furnace selects its recipe when its ingredients arrive.
+			if not ok or not ent then
+				args.recipe = nil
+				ok, ent = pcall(surface.create_entity, args)
+			end
+		elseif real and ok and ent then
+			local selected = ent.get_recipe()
+			if not selected or selected.name ~= recipe then
+				ent.destroy()
+				error("unsupported-machine-recipe: " .. name .. "/" .. recipe, 0)
+			end
+		end
 	end
 	return (ok and ent) or nil
 end

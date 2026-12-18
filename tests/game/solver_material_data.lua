@@ -141,6 +141,56 @@ temp.minimum_temperature = 15
 add_recipe(au .. "temperature-sensitive", au .. "temperature-sensitive",
 	{temp}, {slot(au .. "temperature-sensitive", 1)}, true)
 
+local function assembly(name, category, speed, slots, fixed, burner)
+	local clone = table.deepcopy(data.raw["assembling-machine"]["assembling-machine-3"])
+	clone.name, clone.minable.result = name, name
+	clone.next_upgrade, clone.fast_replaceable_group = nil, nil
+	clone.crafting_categories, clone.crafting_speed = {category}, speed
+	clone.ingredient_count, clone.fixed_recipe = slots, fixed
+	if burner then
+		clone.energy_source = {
+			type = "burner", fuel_categories = {burner}, effectivity = 1, fuel_inventory_size = 1,
+		}
+		clone.energy_usage = "500kW"
+	end
+	local placing = table.deepcopy(data.raw.item["assembling-machine-3"])
+	placing.name, placing.place_result = name, name
+	definitions[#definitions + 1] = clone
+	definitions[#definitions + 1] = placing
+	recipe(name, {slot("iron-plate", 1)}, {slot(name, 1)})
+end
+
+for _, p in ipairs{"aether-solver-capacity-", "aether-solver-different-"} do
+	definitions[#definitions + 1] = {type = "recipe-category", name = p .. "category"}
+	for _, name in ipairs{p .. "work", p .. "only", p .. "small-job"} do item(name) end
+	for _, row in ipairs{
+		{p .. "work", {slot("iron-plate", 1), slot("copper-plate", 1)}},
+		{p .. "only", {slot("iron-plate", 1)}}, {p .. "small-job", {slot("iron-plate", 1)}},
+	} do
+		definitions[#definitions + 1] = {type = "recipe", name = row[1], enabled = true,
+			energy_required = 1, categories = {p .. "category"}, ingredients = row[2],
+			results = {slot(row[1], 1)}}
+	end
+	assembly(p .. "fixed", p .. "category", 12, 4, p .. "only")
+	assembly(p .. "narrow", p .. "category", 8, 1)
+	-- The former test-name filter must not affect a real capability decision.
+	assembly("ap-calib-" .. p .. "wide", p .. "category", 2, 2)
+end
+
+local burn = "aether-solver-burn-"
+local fuel = table.deepcopy(data.raw.item.coal)
+fuel.name, fuel.fuel_value, fuel.fuel_categories = burn .. "fuel", "1MJ", {burn .. "category"}
+fuel.fuel_category = nil
+definitions[#definitions + 1] = {type = "fuel-category", name = burn .. "category"}
+definitions[#definitions + 1] = {type = "recipe-category", name = burn .. "crafting"}
+definitions[#definitions + 1] = fuel
+item(burn .. "product")
+recipe(burn .. "fuel", {slot("iron-plate", 1)}, {slot(burn .. "fuel", 1)})
+definitions[#definitions + 1] = {type = "recipe", name = burn .. "product", enabled = true,
+	energy_required = 1, categories = {burn .. "crafting"},
+	ingredients = {slot("copper-plate", 1)}, results = {slot(burn .. "product", 1)}}
+assembly(burn .. "machine", burn .. "crafting", 1, 2, nil, burn .. "category")
+
 local research = table.deepcopy(data.raw.technology.automation)
 research.name = "aether-solver-productivity"
 research.effects = effects

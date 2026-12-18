@@ -52,53 +52,77 @@ local function better_policy(a, b)
 	return a[6] < b[6]
 end
 
--- Machines that are in the index only as a FALLBACK (no buildable machine
--- serves their category). Reset by every build_machine_index.
-local fallback_only = {}
-
--- Best indexed machine for a recipe: across ALL its categories (2.1 recipes
--- list several — circuits are {crafting, electromagnetics}). A buildable
--- machine always beats a fallback-only one: before electromagnetic plants are
--- researched, circuits must go to the assembler, not the faster locked plant.
-local function recipe_machine(machines, proto)
-	local best
-	for _, c in ipairs(protos.recipe_categories(proto)) do
-		local m = machines[c]
-		if m then
-			local fb, bfb = fallback_only[m.name], best and fallback_only[best.name]
-			if not best or (bfb and not fb)
-				or (fb == bfb and better_machine(m, best)) then
-				best = m
-			end
+-- Engine recipe limits apply to item slots, not fluid boxes. Fluid
+-- connector geometry is validated by the builder against the placed boxes.
+local function exceeds_item_slots(entries, limit)
+	if not limit or #entries <= limit then return false end
+	local items = 0
+	for _, entry in ipairs(entries) do
+		if entry.type == "item" then
+			items = items + 1
+			if items > limit then return true end
 		end
 	end
-	return best
+	return false
 end
 
+function solver.machine_accepts_recipe(machine, recipe)
+	if not (machine and recipe and machine.crafting_categories) then return false end
+	local compatible = false
+	for _, category in ipairs(protos.recipe_categories(recipe)) do
+		if machine.crafting_categories[category] then compatible = true; break end
+	end
+	if not compatible then return false end
+	if machine.type == "assembling-machine" or machine.type == "rocket-silo" then
+		local fixed = machine.fixed_recipe
+		if fixed and fixed.name ~= recipe.name then return false end
+	end
+	return not exceeds_item_slots(recipe.ingredients, machine.ingredient_count)
+		and not exceeds_item_slots(recipe.products, machine.max_item_product_count)
+end
+
+local function better_choice(a, b)
+	if not b then return true end
+	if a.buildable ~= b.buildable then return a.buildable end
+	return better_machine(a.machine, b.machine)
+end
+
+-- Keep ranked choices, not just the fastest machine in each category:
+-- the leader may only accept a fixed recipe or have fewer item slots.
 local function build_machine_index(surface, force)
 	local buildable = protos.buildable_items(force)
-	local by_category, fallback = {}, {}
-	for _, proto in pairs(prototypes.get_entity_filtered{ { filter = "crafting-machine" } }) do
-		if not proto.hidden and conditions_ok(proto.surface_conditions, surface) then
-			for category in pairs(proto.crafting_categories) do
-				if protos.is_buildable(proto, buildable) then
-					if better_machine(proto, by_category[category]) then
-						by_category[category] = proto
-					end
-				elseif better_machine(proto, fallback[category]) then
-					fallback[category] = proto
-				end
+	local by_category = {}
+	for _, machine in pairs(prototypes.get_entity_filtered{ { filter = "crafting-machine" } }) do
+		if not machine.hidden and conditions_ok(machine.surface_conditions, surface) then
+			local choice = { machine = machine, buildable = protos.is_buildable(machine, buildable) and true or false }
+			for category in pairs(machine.crafting_categories) do
+				local list = by_category[category]
+				if not list then list = {}; by_category[category] = list end
+				list[#list + 1] = choice
 			end
 		end
 	end
-	fallback_only = {}
-	for category, proto in pairs(fallback) do
-		if not by_category[category] then
-			by_category[category] = proto
-			fallback_only[proto.name] = true
+	for _, list in pairs(by_category) do table.sort(list, better_choice) end
+	return { by_category = by_category, by_recipe = {} }, buildable
+end
+
+-- A recipe may list several categories. Cache the best eligible machine
+-- per solve; repeated recipe scoring still avoids scanning the catalog.
+local function recipe_machine(machines, recipe)
+	local hit = machines.by_recipe[recipe.name]
+	if hit ~= nil then return hit or nil end
+	local best
+	for _, category in ipairs(protos.recipe_categories(recipe)) do
+		for _, choice in ipairs(machines.by_category[category] or {}) do
+			if solver.machine_accepts_recipe(choice.machine, recipe) then
+				if better_choice(choice, best) then best = choice end
+				break
+			end
 		end
 	end
-	return by_category
+	local machine = best and best.machine
+	machines.by_recipe[recipe.name] = machine or false
+	return machine
 end
 
 -- product_key -> list of usable recipe prototypes (name-sorted, so recipe
@@ -267,16 +291,11 @@ function solver.target_surface_blocker(force, surface, target)
 			local machine
 			if ok then
 				for _, m in pairs(machines) do
-					if not m.hidden then
-						for _, category in ipairs(protos.recipe_categories(proto)) do
-							if m.crafting_categories[category] then
-								local legal, c, v = conditions_ok(m.surface_conditions, surface)
-								if legal then return nil end
-								if not machine or m.name < machine then
-									machine, condition, value = m.name, c, v
-								end
-								break
-							end
+					if not m.hidden and solver.machine_accepts_recipe(m, proto) then
+						local legal, c, v = conditions_ok(m.surface_conditions, surface)
+						if legal then return nil end
+						if not machine or m.name < machine then
+							machine, condition, value = m.name, c, v
 						end
 					end
 				end
@@ -398,11 +417,13 @@ local function material_plan(result, provided, external, opened)
 		while #todo > 0 do
 			for _, ik in ipairs(inputs[table.remove(todo)]) do
 				if ik == k then return false end
-				local f = flows[ik]
-				for _, p in ipairs(f and f.producers or {}) do
-					if p.kind ~= "mine_target" and not seen[p.step] then
-						seen[p.step] = true
-						todo[#todo + 1] = p.step
+				if not (provided[ik] or external[ik]) then
+					local f = flows[ik]
+					for _, p in ipairs(f and f.producers or {}) do
+						if p.kind ~= "mine_target" and not seen[p.step] then
+							seen[p.step] = true
+							todo[#todo + 1] = p.step
+						end
 					end
 				end
 			end
@@ -504,27 +525,7 @@ local function solve(params, retry)
 	local use_materials = params.material_routing == true
 	local material_auto = use_materials and params.material_auto == true
 	local opened = use_materials and {} or nil
-	local machines = build_machine_index(surface, force)
-	-- The optional policy ranks surface-compatible, visible machines by
-	-- buildability, fuel type, and tiles per productivity-adjusted craft.
-	local machine_list
-	if params.machine_policy then
-		machine_list = {}
-		for _, proto in pairs(prototypes.get_entity_filtered{
-				{ filter = "crafting-machine" } }) do
-			-- Exclude test machines from the automatic ranking. Calibration selects
-			-- them by name.
-			if not proto.name:find("^ap%-calib%-")
-					and not proto.hidden
-					and conditions_ok(proto.surface_conditions, surface) then
-				for category in pairs(proto.crafting_categories) do
-					local l = machine_list[category]
-					if not l then l = {} machine_list[category] = l end
-					l[#l + 1] = proto
-				end
-			end
-		end
-	end
+	local machines, buildable = build_machine_index(surface, force)
 	local by_product = build_recipe_index(force, surface)
 	local provided = params.provided or {}
 	local recipe_overrides = params.recipe_overrides or {}
@@ -669,7 +670,8 @@ local function solve(params, retry)
 	local fuel_items = {}
 	do
 		local seen = {}
-		for _, m in pairs(machines) do
+		for _, choices in pairs(machines.by_category) do
+			local m = choices[1].machine
 			if not seen[m.name] then
 				seen[m.name] = true
 				local fuel = fuel_of(m)
@@ -747,7 +749,6 @@ local function solve(params, retry)
 	-- Player-pinned machine for a recipe, validated: still a buildable,
 	-- surface-legal crafting machine for the recipe's category. A stale name
 	-- (mod update, unresearched) silently falls back to the automatic pick.
-	local buildable = protos.buildable_items(force)
 	-- Cache the optional policy's result by recipe. It ranks automatic machine
 	-- choices by tiles per productivity-adjusted craft and keeps productivity
 	-- bonuses in the calculation.
@@ -758,26 +759,19 @@ local function solve(params, retry)
 		local hit = policy_cache[proto.name]
 		if hit ~= nil then return hit or nil end
 		local best_key, best_m
-		for _, c in ipairs(protos.recipe_categories(proto)) do
-			local l = machine_list[c]
-			for _, m in ipairs(l or {}) do
-				-- Check buildability for this force. A locked machine counts as a fallback
-				-- even when another machine already serves the same category.
-				local fb = (fallback_only[m.name]
-						or not protos.is_buildable(m, buildable))
-					and 1 or 0
-				local bur = m.burner_prototype and 1 or 0
-				local eff = effective_crafts(proto, m)
-				local prod = protos.prod_bonus(proto, m, force)
-				local mw, mh = protos.footprint(m)
-				local tiles = mw * mh
-				local crafts = eff * (1 + prod)
-				local tpc = (crafts and crafts > 0)
-					and tiles / crafts or math.huge
-				local k = { fb, bur, tpc, tiles,
-					-(crafts or 0), m.name }
-				if better_policy(k, best_key) then
-					best_key, best_m = k, m
+		for _, category in ipairs(protos.recipe_categories(proto)) do
+			for _, choice in ipairs(machines.by_category[category] or {}) do
+				local m = choice.machine
+				if solver.machine_accepts_recipe(m, proto) then
+					local bur = m.burner_prototype and 1 or 0
+					local eff = effective_crafts(proto, m)
+					local prod = protos.prod_bonus(proto, m, force)
+					local mw, mh = protos.footprint(m)
+					local tiles = mw * mh
+					local crafts = eff * (1 + prod)
+					local tpc = crafts > 0 and tiles / crafts or math.huge
+					local k = { choice.buildable and 0 or 1, bur, tpc, tiles, -crafts, m.name }
+					if better_policy(k, best_key) then best_key, best_m = k, m end
 				end
 			end
 		end
@@ -787,14 +781,8 @@ local function solve(params, retry)
 	local function machine_for(proto)
 		local name = machine_overrides[proto.name]
 		local m = name and prototypes.entity[name]
-		local fits = false
-		if m and not m.hidden and m.crafting_categories then
-			for _, c in ipairs(protos.recipe_categories(proto)) do
-				if m.crafting_categories[c] then fits = true end
-			end
-		end
-		if fits and conditions_ok(m.surface_conditions, surface)
-			and protos.is_buildable(m, buildable) then
+		if m and not m.hidden and solver.machine_accepts_recipe(m, proto)
+			and conditions_ok(m.surface_conditions, surface) and protos.is_buildable(m, buildable) then
 			return m
 		end
 		-- S12: the policy only replaces the AUTOMATIC pick; the player
@@ -825,7 +813,7 @@ local function solve(params, retry)
 	-- (scripts/miner.lua) — best electric drill, count from the rate. An
 	-- explicit recipe pick (coal-synthesis) builds it instead, and so does
 	-- an ore no electric drill can mine.
-	local mine_steps = {}
+	local mine_steps, mine_lane_ips = {}, nil
 	for _, t in pairs(params.targets) do
 		local k = key(t.type, t.name)
 		local resource = t.type == "item" and mined[t.name]
@@ -840,11 +828,18 @@ local function solve(params, retry)
 				end
 			end
 			if drill and pending[k] then
-				local per = protos.drill_rate(drill, resource, force)
+				local nominal = protos.drill_rate(drill, resource, force)
+				-- One drop uses one collector lane. Meet the target with
+				-- more drills rather than booking unreachable rate per drop.
+				if not mine_lane_ips and params.mine_belt ~= nil then
+					mine_lane_ips = protos.belt_set(buildable, params.mine_belt or nil).items_per_sec / 2
+				end
+				local per = mine_lane_ips and math.min(nominal, mine_lane_ips) or nominal
 				mine_steps[#mine_steps + 1] = {
 					kind = "mine", recipe = "mine/" .. t.name,
 					item = k, resource = resource, machine = drill,
 					machine_choices = drills, per_drill = per,
+					nominal_per_drill = per < nominal and nominal or nil,
 					count = math.max(1, math.ceil(pending[k] / per - 1e-6)),
 					crafts_per_sec = pending[k],
 				}
@@ -1087,7 +1082,7 @@ local function solve(params, retry)
 
 		-- A declared outside supply is not paid from the co-product bank.
 		-- Otherwise draw the bank first; that still closes reprocessing loops.
-		local banked = not (use_materials and (provided[k] or external[k])) and surplus[k]
+		local banked = not (provided[k] or external[k]) and surplus[k]
 		if banked and banked > EPS then
 			local used = math.min(banked, rate)
 			surplus[k] = banked - used
@@ -1647,6 +1642,7 @@ local function solve(params, retry)
 			})
 		else
 			local machine = machine_for(step.proto)
+			if not machine then error("no compatible machine for planned recipe: " .. step.proto.name, 0) end
 			local crafts_per_machine = effective_crafts(step.proto, machine)
 			local crafts = step.crafts
 			local count = math.max(1, math.ceil(crafts / crafts_per_machine - 1e-6))

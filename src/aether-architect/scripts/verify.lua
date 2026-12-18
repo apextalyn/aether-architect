@@ -1241,11 +1241,15 @@ local function fluids_analyse(ents, ctx)
 	end
 	local n_boxes, n_unconnected, n_player, unconnected_at = 0, 0, 0, {}
 	local expected = ctx.material_fluids
-	local overextended = {}
+	local overextended, overextended_at = {}, {}
 	for _, e in ipairs(ents) do
-		if expected and (e.type == "pipe" or e.type == "pipe-to-ground")
+		if (e.type == "pipe" or e.type == "pipe-to-ground")
 			and e.status == defines.entity_status.pipeline_overextended and e.has_fluid_segment(1) then
-			overextended[e.get_fluid_segment_id(1)] = true
+			local id = e.get_fluid_segment_id(1)
+			if id and not overextended[id] then
+				overextended[id] = true
+				push(overextended_at, { x = e.position.x, y = e.position.y }, 10)
+			end
 		end
 		local okn, n = pcall(function() return e.fluids_count end)
 		n = okn and n or 0
@@ -1338,7 +1342,8 @@ local function fluids_analyse(ents, ctx)
 		unconnected = n_unconnected, unconnected_at = unconnected_at,
 		mixed = 0, mixed_at = {}, unsupplied = 0, unsupplied_at = {},
 		undrained = 0, undrained_at = {}, product_supplied = 0, product_supplied_at = {},
-		bad_ports = 0, bad_ports_at = {} }
+		bad_ports = 0, bad_ports_at = {},
+		overextended = count(overextended), overextended_at = overextended_at }
 	for _, nt in pairs(nets) do
 		if count(nt.fluids) > 1 then
 			g.mixed = g.mixed + 1
@@ -2098,7 +2103,7 @@ function verify.check_fluids(a, ents)
 	g.unpiped = #((built.pipes or {}).unpiped or {})
 	g.pass = g.unconnected == 0 and g.unpiped == 0 and g.mixed == 0
 		and g.unsupplied == 0 and g.undrained == 0 and g.product_supplied == 0
-		and g.bad_ports == 0 and (g.shared_mismatch or 0) == 0
+		and g.bad_ports == 0 and g.overextended == 0 and (g.shared_mismatch or 0) == 0
 	return g
 end
 
@@ -2282,7 +2287,7 @@ function B.verdict(a, vs)
 		feeds = { "unfed_ingredients", "foreign_drops", "no_output", "bad_supplies",
 			"unliftable_ends", "tap_steals", "bad_collectors" },
 		fluids = { "unconnected", "unpiped", "mixed", "unsupplied", "undrained",
-			"product_supplied", "bad_ports", "shared_mismatch" },
+			"product_supplied", "bad_ports", "overextended", "shared_mismatch" },
 		geometry = { "overlaps", "outside", "unplaceable" },
 		power = { "unconnected" },
 		compact = { "geometry_mismatch", "lane_slack", "tails", "slots",

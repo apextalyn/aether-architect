@@ -41,8 +41,12 @@ function miner.geometry(step, ctx)
 	local D = protos.footprint(prototypes.entity[step.machine])
 	local pitch = 2 * D + 2 -- gap + drill + belt + drill
 	local n = step.count
-	-- each collector lane carries one half's output: half a belt
-	local per_lane = math.max(1, math.floor((ctx.belt_ips / 2) / step.per_drill + 1e-6))
+	-- A drill can fill only its collector lane. Do not stamp a stale plan priced above it.
+	local lane = ctx.belt_ips / 2
+	if not (step.per_drill > 0 and step.per_drill <= lane + 1e-9) then
+		error("unsupported-mine-lane: " .. step.item, 0)
+	end
+	local per_lane = math.max(1, math.floor(lane / step.per_drill + 1e-6))
 	-- drills per band: two halves of `per_lane` drills each
 	local bands = math.max(1, math.ceil(n / (2 * per_lane)))
 	local per_band = {}

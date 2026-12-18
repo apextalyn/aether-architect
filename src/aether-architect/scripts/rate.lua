@@ -1,5 +1,6 @@
 -- Regulate product output and report estimates or limiting conditions.
 local protos = require("scripts.protos")
+local supply = require("scripts.supply")
 local rate = {}
 
 local MIN_PERIOD, MAX_PERIOD = 600, 36000
@@ -34,7 +35,26 @@ local function slots(area, position, name, offset, free)
 	end
 end
 
-local function add_clock(surface, create, area, force, machine, period, on_ticks, global_power)
+local function protected_cells(plan, route_outputs, skip_output)
+	local cells = {}
+	for _, c in ipairs(supply.approach_cells(plan, route_outputs, skip_output)) do
+		cells[c.x .. ":" .. c.y] = true
+	end
+	for _, c in ipairs(plan.heat_reserved or {}) do cells[c.x .. ":" .. c.y] = true end
+	return cells
+end
+
+local function hits_protected(e, cells)
+	local b = e.bounding_box
+	for x = math.floor(b.left_top.x + 0.01), math.ceil(b.right_bottom.x - 0.01) - 1 do
+		for y = math.floor(b.left_top.y + 0.01), math.ceil(b.right_bottom.y - 0.01) - 1 do
+			if cells[x .. ":" .. y] then return true end
+		end
+	end
+	return false
+end
+
+local function add_clock(surface, create, area, force, machine, period, on_ticks, global_power, protected)
 	if machine.type ~= "assembling-machine" and machine.type ~= "furnace" then return end
 	local poles = not global_power and surface.find_entities_filtered{
 		position = machine.position, radius = 20, type = "electric-pole", force = force,
@@ -45,6 +65,7 @@ local function add_clock(surface, create, area, force, machine, period, on_ticks
 		if not surface.can_place_entity(spec) then return end
 		clock = surface.create_entity(spec)
 		if not clock then return end
+		if hits_protected(clock, protected) then clock.destroy(); clock = nil; return end
 		local powered = global_power
 		local box = clock.bounding_box
 		for _, pole in ipairs(poles or {}) do
@@ -63,7 +84,8 @@ local function add_clock(surface, create, area, force, machine, period, on_ticks
 				if not surface.can_place_entity(input) then return end
 				one = surface.create_entity(input)
 				if not one then return end
-				if connect(one, wire.circuit_red, clock, wire.combinator_input_red) then return true end
+				if not hits_protected(one, protected)
+					and connect(one, wire.circuit_red, clock, wire.combinator_input_red) then return true end
 				one.destroy()
 			end)
 			if found then return true end
@@ -96,7 +118,7 @@ local function add_clock(surface, create, area, force, machine, period, on_ticks
 	return true
 end
 
-local function split_outlet(args, surface, area, plan, belt_set, head, filter)
+local function split_outlet(args, surface, area, plan, belt_set, head, filter, output_ports)
 	local belt = surface.find_entities_filtered{
 		position = {head.x + 0.5, head.y + 0.5}, type = "transport-belt", force = args.force,
 	}[1]
@@ -105,6 +127,8 @@ local function split_outlet(args, surface, area, plan, belt_set, head, filter)
 	local terminal = outputs == 0
 	if terminal ~= (filter ~= nil) then return end
 	local facing, position, belt_name = belt.direction, belt.position, belt.name
+	-- A filtered replacement advances its own terminal, not a neighbouring approach.
+	local protected = protected_cells(plan, output_ports, filter and head)
 	local dx, dy = table.unpack(vectors[facing])
 	local function entity_spec(name, forward, side)
 		local x = position.x + dx * forward - dy * side
@@ -115,6 +139,7 @@ local function split_outlet(args, surface, area, plan, belt_set, head, filter)
 		local p = spec.position
 		return p.x >= area.left_top.x and p.x < area.right_bottom.x
 			and p.y >= area.left_top.y and p.y < area.right_bottom.y
+			and not protected[math.floor(p.x) .. ":" .. math.floor(p.y)]
 			and surface.can_place_entity(spec)
 	end
 	for _, side in ipairs{1, -1} do
@@ -125,6 +150,7 @@ local function split_outlet(args, surface, area, plan, belt_set, head, filter)
 			belt.destroy()
 			local spec = entity_spec(belt_set.splitter, 0, side * 0.5)
 			local split = surface.can_place_entity(spec) and surface.create_entity(spec)
+			if split and hits_protected(split, protected) then split.destroy(); split = nil end
 			if split then
 				local exit = assert(surface.create_entity(overflow))
 				local product = output and assert(surface.create_entity(output))
@@ -203,7 +229,7 @@ local function overflow_sites(surface, force, plan, key, sources)
 	return sites
 end
 
-local function waste_outlets(args, surface, area, plan, belt_set)
+local function waste_outlets(args, surface, area, plan, belt_set, output_ports)
 	local requested = args.result.requested or {}
 	local edges = args.result.edges or {}
 	local warnings = {}
@@ -249,7 +275,7 @@ local function waste_outlets(args, surface, area, plan, belt_set)
 		local added = 0
 		for _, site in ipairs(sites) do
 			if not filter and site.sources < #sources then break end
-			local exit, product = split_outlet(args, surface, area, plan, belt_set, site, filter)
+			local exit, product = split_outlet(args, surface, area, plan, belt_set, site, filter, output_ports)
 			if exit then
 				if product then plan.item_exports[#plan.item_exports + 1] = product end
 				if requested[key] and edges[key] then
@@ -276,6 +302,7 @@ function rate.apply(args, surface, area, plan, belt_set, output_ports)
 	local rows = plan.rate_machines
 	plan.rate_machines = nil
 	plan.production = {}
+	local protected = protected_cells(plan, output_ports)
 	for si, step in ipairs(args.result.steps) do
 		local machines = rows[si]
 		if machines then
@@ -311,7 +338,7 @@ function rate.apply(args, surface, area, plan, belt_set, output_ports)
 					for i = #machines, 1, -1 do
 						if added == clocks then break end
 						if on < period and add_clock(surface, args.created, area,
-							args.force, machines[i], period, on, args.result.global_power) then
+							args.force, machines[i], period, on, args.result.global_power, protected) then
 							added = added + 1
 							plan.placed = plan.placed + 2
 						end
@@ -329,7 +356,7 @@ function rate.apply(args, surface, area, plan, belt_set, output_ports)
 		end
 	end
 
-	local warnings = waste_outlets(args, surface, area, plan, belt_set)
+	local warnings = waste_outlets(args, surface, area, plan, belt_set, output_ports)
 	for _, port in ipairs(plan.material_item_exports or {}) do
 		plan.item_exports[#plan.item_exports + 1] = port
 	end
@@ -350,11 +377,19 @@ function rate.apply(args, surface, area, plan, belt_set, output_ports)
 		plan.rate_outlet_issues = plan.rate_outlet_issues + 1
 		if warning == "coupled-output" then backpressure = true end
 	end
-	local targets = {}
+	local targets, internal_fuel_share = {}, {}
+	local flows = args.result.material_flows or {}
 	for key, requested in pairs(args.result.requested or {}) do
 		targets[key] = { requested = requested, expected = 0, reasons = {} }
 		local headroom = args.result.rate_headroom
 		if headroom and headroom ~= 0 then targets[key].reasons.headroom = true end
+		-- An outside feed pays its own bill. Only the fuel actually booked
+		-- to this factory's output reduces the net export estimate.
+		for _, consumer in ipairs(flows[key] and flows[key].consumers or {}) do
+			if consumer.kind == "fuel" and consumer.rate > 0 then
+				internal_fuel_share[consumer.step] = consumer.internal / consumer.rate
+			end
+		end
 	end
 	for _, step in ipairs(args.result.steps) do
 		local recipe = step.recipe and prototypes.recipe[step.recipe]
@@ -376,6 +411,22 @@ function rate.apply(args, surface, area, plan, belt_set, output_ports)
 			for _, ingredient in ipairs(recipe.ingredients) do
 				local target = targets[ingredient.type .. "/" .. ingredient.name]
 				if target then target.expected = target.expected - crafts * ingredient.amount end
+			end
+			if step.fuel then
+				local key = "item/" .. step.fuel.name
+				local target = targets[key]
+				if target then
+					if flows[key] then
+						local share = internal_fuel_share[step.flow_id] or 0
+						target.expected = target.expected - crafts * step.fuel.per_craft * share
+					elseif (args.result.missing or {})[key] or (args.result.raw or {})[key] then
+						-- Legacy totals do not identify which fuel consumers
+						-- are covered by outside supply.
+						target.reasons["shared-output"] = true
+					else
+						target.expected = target.expected - crafts * step.fuel.per_craft
+					end
+				end
 			end
 		elseif targets[step.item] then
 			targets[step.item].expected = targets[step.item].expected + step.crafts_per_sec

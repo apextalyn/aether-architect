@@ -1,5 +1,6 @@
 local Solver = require("__MOD__/scripts/solver")
 local protos = require("__MOD__/scripts/protos")
+local Rate = require("__MOD__/scripts/rate")
 local report = { status = "running", checks = {} }
 local force, surface
 
@@ -375,13 +376,19 @@ local function run()
 			local side = "item/" .. p .. "b-side"
 			local targets = {target("item", c, 4), target("item", m, 3)}
 			for _, field in ipairs{"external", "provided"} do
-				local result = solve(targets, {[field] = {[side] = true}})
-				local f = flow(result, side)
-				near(f.external, 4); near(f.internal, 0); near(f.surplus, 6)
-				near(result[field == "external" and "missing" or "raw"][side], 4)
-				near(result.surplus[side], 6)
-				assert(f.consumers[1].external_reason == (field == "external" and "explicit" or "provided"))
-				assert(not f.cold_start_blocked)
+				for _, material in ipairs{false, true} do
+					local result = solve(targets, {[field] = {[side] = true}, material_routing = material})
+					near(result[field == "external" and "missing" or "raw"][side], 4)
+					near(result.surplus[side], 6)
+					if material then
+						local f = flow(result, side)
+						near(f.external, 4); near(f.internal, 0); near(f.surplus, 6)
+						assert(f.consumers[1].external_reason == (field == "external" and "explicit" or "provided"))
+						assert(not f.cold_start_blocked)
+					else
+						assert(not result.flow_v, "Standard no longer uses its own contract")
+					end
+				end
 			end
 		end
 		return "external/provided obligations match scratch and typed ledgers even when stock is banked"
@@ -443,6 +450,151 @@ local function run()
 		assert(diagnostic.reason == "unsupported-material-mixed-mechanics" and diagnostic.material == k)
 		assert(not unsafe.flow_v and not find_step(unsafe, recipe), "a partial typed plan escaped")
 		return "auto opens source only with a complete ledger; plain Manual/off remain legacy unless recipe chosen"
+	end)
+
+	check("public_solver_selects_compatible_machines_and_preserves_valid_pins", function()
+		for _, p in ipairs{"aether-solver-capacity-", "aether-solver-different-"} do
+			local wide = "ap-calib-" .. p .. "wide"
+			local fixed, narrow, work = p .. "fixed", p .. "narrow", p .. "work"
+			local function public(name, selected, policy, mode)
+				local result = remote.call("aether-architect", "solve", {plan_surface = surface, force = force,
+					targets = {{kind = "item", name = name, rate = 1}},
+					material_routing = mode,
+					prefs = {machine_policy = policy, machine_for = {[name] = selected},
+						recipe_for = {["item/" .. name] = name},
+						external = {["item/copper-plate"] = true, ["item/iron-plate"] = true}}})
+				assert(not result.error, result.error)
+				return assert(find_step(result, name)).machine
+			end
+			local work_proto = prototypes.recipe[work]
+			assert(prototypes.entity[fixed].fixed_recipe.name == p .. "only")
+			assert(prototypes.entity[narrow].ingredient_count == 1)
+			assert(not Solver.machine_accepts_recipe(prototypes.entity[fixed], work_proto))
+			assert(not Solver.machine_accepts_recipe(prototypes.entity[narrow], work_proto))
+			for _, policy in ipairs{false, true} do
+				for _, mode in ipairs{false, true, "auto"} do
+					assert(public(work, nil, policy, mode) == wide)
+					assert(public(work, fixed, policy, mode) == wide)
+					assert(public(work, narrow, policy, mode) == wide)
+					assert(public(p .. "only", fixed, policy, mode) == fixed)
+					assert(public(p .. "small-job", narrow, policy, mode) == narrow)
+				end
+			end
+		end
+		return "two names, fixed and capacity rejection in default/policy/Manual/Auto, both valid pins survive"
+	end)
+
+	check("public_explicit_side_inlet_and_separate_surplus", function()
+		local p = "aether-solver-late-"
+		local side = "item/" .. p .. "b-side"
+		local args = {plan_surface = surface, force = force,
+			targets = {{kind = "item", name = p .. "z-consumer", rate = 1},
+				{kind = "item", name = p .. "a-main", rate = 1.5}},
+			prefs = {belt = "transport-belt", inserter = "fast-inserter", surplus = "off",
+				external = {[side] = true, ["item/iron-plate"] = true},
+				recipe_for = {["item/" .. p .. "a-main"] = p .. "a-main"}}}
+		local standard = remote.call("aether-architect", "solve", args)
+		assert(not standard.error, standard.error)
+		near(standard.missing[side], 1)
+		near(standard.surplus[side], 3)
+		assert(not standard.material_routing)
+		for _, mode in ipairs{true, "auto"} do
+			args.material_routing = mode
+			local material = remote.call("aether-architect", "solve", args)
+			assert(not material.error, material.error)
+			assert(material.material_routing == "enabled")
+			local f = flow(material, side)
+			near(f.internal, 0); near(f.external, 1); near(f.surplus, 3)
+			near(material.material_external[side], 1)
+			assert(find_step(material, p .. "a-main").recipe_choice.reason == "manual")
+		end
+		args.mode, args.origin = "classic", {x = 0, y = 0}
+		-- As in the material physical harness, leave the verifier's scan
+		-- margin empty as well, or ordinary trees count as outside objects.
+		local lab = game.create_surface("solver-explicit-port", {default_enable_all_autoplace_controls = false})
+		lab.request_to_generate_chunks({0, 0}, 3)
+		lab.force_generate_chunk_requests()
+		local tiles = {}
+		for x = -24, 80 do for y = -24, 96 do
+			tiles[#tiles + 1] = {name = "landfill", position = {x, y}}
+		end end
+		lab.set_tiles(tiles)
+		args.stamp_surface = lab
+		local inv = game.create_inventory(1)
+		inv[1].set_stack{name = "blueprint"}
+		args.blueprint = inv[1]
+		local built = remote.call("aether-architect", "build", args)
+		assert(not built.error, built.error)
+		assert(built.presentation.material_verified, "explicit feed or drain failed structural verification")
+		local inlet, outlet = 0, 0
+		for _, port in ipairs(built.plan.supply_ports) do
+			if port.name == p .. "b-side" then inlet = inlet + assert(port.rate) end
+		end
+		for _, port in ipairs(built.plan.item_exports) do
+			if port.name == p .. "b-side" and port.role == "surplus" then outlet = outlet + assert(port.rate) end
+		end
+		near(inlet, 1); near(outlet, 3)
+		local exported = inv[1].export_stack()
+		inv[1].clear()
+		assert(inv[1].import_stack(exported) == 0, "blueprint reimport failed")
+		local sorters = 0
+		for _, e in ipairs(inv[1].get_blueprint_entities() or {}) do
+			if e.filter and (e.filter == p .. "b-side" or type(e.filter) == "table" and e.filter.name == p .. "b-side") then
+				sorters = sorters + 1
+			end
+		end
+		assert(sorters == 1, "separated side collector lost in export")
+		inv.destroy()
+		return "Standard explicit bill; manual/Auto preserve handle; checked physical inlet 1/s and surplus 3/s in imported blueprint"
+	end)
+
+	check("net_fuel_target_excludes_only_its_internal_burn", function()
+		local p = "aether-solver-burn-"
+		local k = "item/" .. p .. "fuel"
+		local targets = {target("item", p .. "fuel", 4), target("item", p .. "product", 2)}
+		for _, typed in ipairs{false, true} do
+			local result = solve(targets, {material_routing = typed,
+				external = {["item/iron-plate"] = true, ["item/copper-plate"] = true}})
+			local burner = assert(find_step(result, p .. "product"))
+			local producer = assert(find_step(result, p .. "fuel"))
+			assert(burner.machine == p .. "machine" and burner.fuel.name == p .. "fuel")
+			local burn = burner.crafts_per_sec * burner.fuel.per_craft
+			assert(burn > 0)
+			near(producer.crafts_per_sec - burn, 4)
+			local f = typed and flow(result, k)
+			if f then near(f.internal, burn) end
+			-- Isolate the estimate from outlet placement, which is covered by
+			-- the physical harness. Rates are the real selected prototypes.
+			result.edges = {}
+			local plan = {rate_machines = {}}
+			Rate.apply({result = result}, surface, nil, plan)
+			near(plan.target_rates[k].expected, 4)
+			if f then
+				-- Model an exactly declared outside half of the same fuel slot.
+				f.consumers[1].internal = burn / 2
+				f.consumers[1].external = burn / 2
+				f.internal, f.external, f.surplus = burn / 2, burn / 2, burn / 2
+				f.producers[1].internal, f.producers[1].surplus = burn / 2, burn / 2
+				f.transfers[1].rate = burn / 2
+				local assisted = {rate_machines = {}}
+				Rate.apply({result = result}, surface, nil, assisted)
+				near(assisted.target_rates[k].expected, 4 + burn / 2)
+			end
+		end
+		return "actual burner/recipe prototypes; legacy net4 and typed net4 plus outside share"
+	end)
+
+	check("mine_lane_cap_preserves_requested_total_and_old_direct_behavior", function()
+		local saved = force.mining_drill_productivity_bonus
+		force.mining_drill_productivity_bonus = 23
+		local targets = {target("item", "iron-ore", 24)}
+		local old = solve(targets).steps[1]
+		local split = solve(targets, {mine_belt = "transport-belt"}).steps[1]
+		force.mining_drill_productivity_bonus = saved
+		near(old.per_drill, 12); near(old.count, 2)
+		near(split.nominal_per_drill, 12); near(split.per_drill, 7.5)
+		near(split.count, 4); near(split.crafts_per_sec, 24)
+		return "24/s goal preserved; 7.5/s conservative lane limit, 12/s nominal"
 	end)
 
 	check("mine_target_reserved_not_factory_feed", function()

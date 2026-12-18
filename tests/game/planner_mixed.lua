@@ -2,6 +2,8 @@
 do
 	local jobs_test = require("scripts.jobs")
 	local p_test = require("scripts.pipeline")
+	local supply_test = require("scripts.supply")
+	local book_test = require("scripts.book_presentation")
 	local locale = "__MIXED_LOCALE__"
 	local checkpoint = __MIXED_RELOAD__
 	local replay_requested = "__MIXED_AUTO_REPLAY__" == "yes"
@@ -59,6 +61,39 @@ do
 
 	local function close_to(actual, intended)
 		return math.abs((actual or 0) - intended) < 1e-6
+	end
+
+	local function details(player)
+		local control = assert(find_action(frame(player), "material-flows"), "missing Material flows action")
+		return assert(control.parent["material-flows"]), control
+	end
+
+	local function check_blueprint_text()
+		local ru = locale == "ru"
+		local plan = {
+			supply_ports = {
+				{ type = "item", name = "iron-ore", x = 4, y = 8, display = { x = 2, y = 9, fallback = true } },
+				{ type = "item", name = "copper-ore", x = 0, y = 1, display = { x = 0, y = 2 } },
+			},
+			fluid_exports = {
+				{ type = "fluid", name = "water", x = -2, y = 6, display = { x = -1, y = 4, fallback = true } },
+			},
+			target_rates = { ["item/iron-plate"] = { requested = 0.025, expected = 0.024, reasons = {} } },
+		}
+		local text = supply_test.blueprint_description(plan, ru)
+		assert(text:find(ru and "Смещённые метки (2)" or "Shifted markers (2)", 1, true))
+		assert(text:find("[item=iron-ore]: 2 →, 1 ↑", 1, true), "input offset or marker direction is wrong")
+		assert(text:find("[fluid=water]: 1 ←, 2 ↓", 1, true), "output offset or marker direction is wrong")
+		assert(not text:find("copper-ore", 1, true), "adjacent input reported as shifted")
+		assert(text:find(ru and "1,5/мин" or "1.5/min", 1, true), "standalone decimal formatting is wrong")
+		local inv = game.create_inventory(1)
+		inv[1].set_stack{ name = "blueprint-book", count = 1 }
+		book_test.book(inv[1], { members = { { targets = { { name = "iron-plate", kind = "item" } },
+			requested = { ["item/iron-plate"] = 1.5 } } }, segments = 1 }, ru)
+		local book_text = inv[1].blueprint_description
+		inv.destroy()
+		assert(book_text:find(ru and "1,5/с" or "1.5/s", 1, true), "book decimal formatting is wrong")
+		report.blueprint_text = { input_and_output_offset = true, adjacent_ignored = true, decimal = ru and "," or "." }
 	end
 
 	local function same_members(book, expected, segments)
@@ -169,6 +204,15 @@ do
 			assert(st.material_routing == nil, "Standard was not saved as the legacy option")
 			click(player, "solve")
 			assert(st.result and not st.result.material_policy, "ordinary Standard plan did not solve: " .. serpent.line(st.solve_error))
+			local prior_rate = st.result.requested["item/iron-plate"]
+			select_option(player, assert(find_action(frame(player), "pref-unit")), 2)
+			assert(st.prefs.unit == "min" and st.targets[1].rate == "20", "unit selection converted the input")
+			assert(not st.result, "previews must be reset when the target unit changes")
+			click(player, "solve")
+			assert(close_to(prior_rate, 20) and close_to(st.result and st.result.requested["item/iron-plate"], 20 / 60),
+				"unit selection did not reinterpret the same numeral")
+			report.unit_selection = { number_unchanged = true, before_per_second = prior_rate, after_per_second = 20 / 60 }
+			select_option(player, assert(find_action(frame(player), "pref-unit")), 1)
 			local goal = assert(find_action(frame(player), "target-elem"), "missing target control")
 			goal.elem_value = { type = "fluid", name = replay_target }
 			script.get_event_handler(defines.events.on_gui_elem_changed){ player_index = player.index, element = goal }
@@ -188,7 +232,16 @@ do
 			assert(st.material_routing == "auto" and st.solve_error and not st.result
 				and st.prefs.recipe_for["fluid/" .. replay_target] == bad_recipe and not jobs_test.of_player(player.index),
 				"Auto replaced the manual recipe or queued an unsupported plan")
-			assert(find_action(frame(player), "reset-routing-recipe"), "no explicit reset for the blocked manual recipe")
+			local reset = assert(find_action(frame(player), "reset-routing-recipe"), "no explicit reset for the blocked manual recipe")
+			local label = reset.caption[2]
+			assert(type(label) == "table" and label[2] == "[recipe=" .. bad_recipe .. "] "
+				and type(label[3]) == "table" and label[3][1] == "?"
+				and serpent.line(label[3][2]) == serpent.line(prototypes.recipe[bad_recipe].localised_name),
+				"the reset caption did not include the localized recipe name")
+			capture(player, "00-auto-manual-refusal")
+			replay_phase, replay_tick = "refused", game.tick
+		elseif replay_phase == "refused" then
+			if game.tick < replay_tick + 6 then return end
 			click(player, "reset-routing-recipe")
 			assert(st.prefs.recipe_for["item/iron-plate"] == "iron-plate"
 				and not st.prefs.recipe_for["fluid/" .. replay_target], "reset lost an unrelated override or did not clear the selected one")
@@ -237,6 +290,7 @@ do
 				name = "native-auto-replay-manual-refusal-cancel-retry", selected = good_recipe,
 				rejected = bad_recipe, entities = entities, target = 20, water = 10, crude = 20,
 				manual_override_preserved_on_refusal = true, unrelated_override_preserved = true,
+				localized_reset_caption = true,
 				legacy_true = "explicit", cancelled = true, real_export_reimport = true,
 			}
 			assert(not frame(player), "normal blueprint handoff did not close the planner")
@@ -251,7 +305,8 @@ do
 			assert(not jobs_test.of_player(player.index), "finished book unexpectedly has a job")
 			local st = storage.ui[player.index]
 			assert(st.material_routing == saved.routing and st.settings_open == true
-				and st.prefs.segments == saved.segments and st.prefs.unit == "min", "planner settings changed on reload")
+				and st.prefs.segments == saved.segments and st.prefs.unit == "min"
+				and st.material_flows_open == true, "planner settings changed on reload")
 			toggle(player)
 			assert(find_action(frame(player), "material-routing").selected_index == (saved.routing == "auto" and 3 or 2),
 				"reopened planner lost the saved routing choice")
@@ -273,6 +328,7 @@ do
 			report.display = { width = player.display_resolution.width, height = player.display_resolution.height,
 				scale = player.display_scale }
 			report.auto_replay_requested = replay_requested
+			check_blueprint_text()
 			book_started = true
 		end
 		if replay_requested and not replay_done then
@@ -295,7 +351,20 @@ do
 			click(player, "blueprint")
 			assert(not jobs_test.of_player(player.index), "mixed generation started without explicit book request")
 			assert(find_action(frame(player), "blueprint-book"), "book preview action not offered")
+			local panel = details(player)
+			assert(not panel.visible and #panel.children == 0, "fresh plan should not expand Material flows")
 			click(player, "material-flows")
+			click(player, "solve")
+			local rebuilt, control = details(player)
+			assert(not panel.valid and rebuilt.visible and control.toggled and #rebuilt.children > 0,
+				"Material flows did not rebuild the open panel after calculation")
+			click(player, "material-flows")
+			click(player, "solve")
+			local closed, closed_control = details(player)
+			assert(not closed.visible and not closed_control.toggled and #closed.children == 0,
+				"Material flows ignored the collapsed state after calculation")
+			click(player, "material-flows")
+			report.material_flows_recalculation = { open_rebuilt = true, closed_kept = true }
 			local state = storage.ui[player.index]
 			assert(p_test.classify(state.result) == "bundle", "mixed plan lost its type")
 			local plan = assert(p_test.partition{ result = state.result, targets = state.targets, prefs = state.prefs })

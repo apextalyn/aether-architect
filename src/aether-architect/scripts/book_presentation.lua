@@ -45,14 +45,13 @@ local function copy_note(ru, segments, book)
 		or "Place %d copies for the total planned target.", segments)
 end
 
-local function goal_text(rows, ru)
+local function goal_text(rows, ru, limit)
 	local rates, listed = {}, 0
 	for _, row in ipairs(rows) do
 		if row.rate then
 			listed = listed + 1
-			if listed <= 8 then
-				local n = string.format("%.4g", row.rate)
-				if ru then n = n:gsub("%.", ",") end
+			if listed <= (limit or 8) then
+				local n = supply.blueprint_number(row.rate, ru)
 				rates[#rates + 1] = row.icon .. " " .. n .. (ru and "/с" or "/s")
 			end
 		end
@@ -95,7 +94,8 @@ function presentation.member(stack, info, segments, ru)
 	if mine then
 		append(lines, ru and "Разместите поле на месторождении." or "Place this drill field over a deposit.")
 	end
-	append(lines, goal_text(rows, ru))
+	local goals, goal_index = goal_text(rows, ru), #lines + 1
+	append(lines, goals)
 	if segments > 1 then append(lines, copy_note(ru, segments, false)) end
 	if info.partial then
 		append(lines, ru and "Неполная разводка. Проверьте подключения перед использованием."
@@ -106,8 +106,12 @@ function presentation.member(stack, info, segments, ru)
 			or "Classic layout used instead of Compact.")
 	end
 	append(lines, presentation.verification_note(info.presentation, ru))
-	append(lines, stack.blueprint_description)
-	stack.blueprint_description = table.concat(lines, "\n")
+	local preferred, inherited = {}, stack.blueprint_description
+	for i, line in ipairs(lines) do if not goals or i ~= goal_index then append(preferred, line) end end
+	append(preferred, goal_text(rows, ru, 2))
+	append(preferred, inherited)
+	append(lines, inherited)
+	stack.blueprint_description = supply.fit_blueprint_description(table.concat(lines, "\n"), ru, nil, table.concat(preferred, "\n"))
 end
 
 function presentation.book(stack, manifest, ru)
@@ -145,7 +149,22 @@ function presentation.book(stack, manifest, ru)
 			or "The factory uses Classic instead of Compact.")
 	end
 	append(lines, goal_text(rows, ru))
-	stack.blueprint_description = table.concat(lines, "\n")
+	local preferred = {}
+	if has_mine and has_factory then
+		append(preferred, ru and "Поля на месторождениях, фабрику отдельно." or "Place drill fields over deposits and factories separately.")
+		if #(manifest.transfers or {}) == 0 then
+			append(preferred, ru and "Между частями нет подачи. Подключите входы." or "No links between layouts. Connect the inputs.")
+		else
+			append(preferred, ru and "Подключите входы и выходы вручную." or "Connect inputs and outputs manually.")
+		end
+	elseif has_mine then
+		append(preferred, ru and "Поля разместите на месторождениях." or "Place drill fields over deposits.")
+	end
+	if manifest.segments > 1 then append(preferred, copy_note(ru, manifest.segments, true)) end
+	if partial then append(preferred, ru and "Неполная разводка: проверьте подключения." or "Incomplete routing: check connections.") end
+	if fallback then append(preferred, ru and "Classic вместо Compact." or "Classic used instead of Compact.") end
+	append(preferred, goal_text(rows, ru, 2))
+	stack.blueprint_description = supply.fit_blueprint_description(table.concat(lines, "\n"), ru, nil, table.concat(preferred, "\n"))
 end
 
 return presentation

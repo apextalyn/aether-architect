@@ -10,7 +10,7 @@ local has_supply_belts, SupplyBelts = pcall(require, "__MOD__/scripts/supply_bel
 local report = { status = "running", checks = {}, stage = "setup" }
 local callbacks, stage = {}, "setup"
 local force, lab, args, small_id, cancel_id, cancel_tick, cancel_out
-local fluid_fixture, mixed
+local fluid_fixture, mixed, summary_job
 local output_fixtures, output_started = {}, nil
 
 local function write()
@@ -363,7 +363,7 @@ local function start_classic()
 		check("classic-entities", out.entity_count and out.entity_count > 0)
 		check("classic-slices", out.job and out.job.slices and out.job.slices > 0)
 		check("classic-clean", clean_area() == 0, clean_area())
-		stage = "cancel-start"
+		stage = "summary-start"
 	end
 	local job = shallow(args)
 	job.blueprint_out = true
@@ -372,6 +372,58 @@ local function start_classic()
 	check("classic-start", id and id.id, id and id.error)
 	small_id = id and id.id or nil
 	if not small_id then finish() end
+end
+
+local function start_summary(mode, keep)
+	stage = "summary"
+	local name = mode .. (keep and "-kept" or "")
+	summary_job = { name = name, mode = mode, keep = keep, calls = 0, started = game.tick }
+	callbacks.summary = function(id, out)
+		summary_job.calls = summary_job.calls + 1
+		summary_job.received, summary_job.out, summary_job.finished = id, out, game.tick
+	end
+	local job = shallow(args)
+	job.result = nil
+	job.targets = { { kind = "item", name = "iron-gear-wheel", rate = 30 } }
+	job.mode, job.keep, job.blueprint_out = mode, keep, false
+	job.on_done = { interface = "stability", func = "done" }
+	local started = remote.call("aether-architect", "job_start", job)
+	summary_job.id = started.id
+	check("summary-start-" .. name, started.id, started.error)
+	if not started.id then finish() end
+end
+
+local function check_summary()
+	local state = summary_job
+	if not state.finished then
+		assert(game.tick - state.started < 1200, "queued summary timeout")
+		return
+	end
+	if game.tick < state.finished + 3 then return end
+	local out, name = state.out, state.name
+	check("summary-finished-" .. name, not out.error and not out.cancelled
+		and out.plan and out.w > 0 and out.h > 0 and out.blueprint == nil
+		and out.entity_count == nil, out.error or out.cancelled)
+	check("summary-once-" .. name, state.calls == 1 and state.received == state.id
+		and not remote.call("aether-architect", "job_status", state.id), state.calls)
+	local remaining = clean_area()
+	check("summary-lab-" .. name, state.keep and remaining > 0
+		or not state.keep and remaining == 0, remaining)
+	if state.keep then
+		local active = true
+		for _, e in ipairs(lab.find_entities_filtered{force=force, type="inserter"}) do
+			active = active and not e.disabled_by_script
+		end
+		check("summary-inserters-" .. name, active)
+		for _, e in ipairs(lab.find_entities_filtered{force=force}) do e.destroy() end
+	end
+	if name == "classic" then
+		start_summary("compact", false)
+	elseif name == "compact" then
+		start_summary("classic", true)
+	else
+		stage = "cancel-start"
+	end
 end
 
 local function start_cancel()
@@ -561,7 +613,7 @@ local function run_cancel()
 			out and (out.error or out.cancelled or "no error"))
 		check("init-no-job", #remote.call("aether-architect", "jobs") == 0)
 		check("init-clean", clean_area() == 0, clean_area())
-		stage = "fallback-start"
+		stage = "refusal-start"
 	end
 	local job = shallow(args)
 	job.mode = "classic"
@@ -576,6 +628,28 @@ local function run_cancel()
 	if not (id and id.id) then finish() end
 end
 
+local function start_refusal()
+	stage = "refusal"
+	callbacks.refusal = function(_, out)
+		check("material-refusal", type(out.error) == "string"
+			and out.error:match("^unsupported%-fluid%-"), out.error)
+		check("material-refusal-clean", clean_area() == 0
+			and #remote.call("aether-architect", "jobs") == 0)
+		stage = "fallback-start"
+	end
+	local job = shallow(args)
+	job.mode, job.blueprint_out = "classic", false
+	job.on_done = { interface = "stability", func = "done" }
+	-- A precomputed multi-output plan without a routable fluid ledger.
+	job.result = { flow_v = 1, missing = {}, material_flows = {}, steps = {
+		{ kind = "factory", count = 1, machine = "oil-refinery",
+			recipe = "advanced-oil-processing", item = "fluid/petroleum-gas" },
+	} }
+	local started = remote.call("aether-architect", "job_start", job)
+	check("material-refusal-start", started.id, started.error)
+	if not started.id then finish() end
+end
+
 script.on_event(defines.events.on_tick, function()
 	if stage == "done" then return end
 	local ok, err = xpcall(function()
@@ -584,11 +658,17 @@ script.on_event(defines.events.on_tick, function()
 			setup()
 		elseif stage == "fluid-check" then
 			start_classic()
+		elseif stage == "summary-start" then
+			start_summary("classic", false)
+		elseif stage == "summary" then
+			check_summary()
 		elseif stage == "cancel-start" and not cancel_id then
 			start_cancel()
 		elseif stage == "cancel" and game.tick >= cancel_tick and (clean_area() > 0 or game.tick > cancel_tick + 600) then
 			check("cancel-during-construction", clean_area() > 0)
 			run_cancel()
+		elseif stage == "refusal-start" then
+			start_refusal()
 		elseif stage == "fallback-start" then
 			start_fallback()
 		elseif stage == "mixed-start" then

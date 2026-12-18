@@ -109,7 +109,16 @@ function material.project(result)
 	table.sort(keys)
 	for _, key in ipairs(keys) do
 		local flow = result.material_flows[key]
-		if key:sub(1, 5) == "item/" and active(flow.internal) then
+		local outside_only = not active(flow.internal) and active(flow.external) and active(flow.surplus)
+		if outside_only then
+			for _, c in ipairs(flow.consumers) do
+				if c.external_reason ~= "explicit" and c.external_reason ~= "provided" then
+					outside_only = false
+					break
+				end
+			end
+		end
+		if key:sub(1, 5) == "item/" and (active(flow.internal) or outside_only) then
 			local mixed = false
 			for _, p in ipairs(flow.producers) do
 				local s = steps[p.step]
@@ -121,7 +130,7 @@ function material.project(result)
 				-- Separate local priority splits cannot guarantee every mixed
 				-- producer keeps running on an oversupplied common trunk.
 				if n > 1 then out.shared = true end
-				if active(flow.target) or (n > 1 and active(flow.surplus)) then
+				if active(flow.target) or (n > 1 and (active(flow.surplus) or outside_only)) then
 					return nil, "unsupported-shared-item-allocation", key
 				end
 				local name = key:sub(6)
@@ -134,7 +143,8 @@ function material.project(result)
 						local s = steps[p.step]
 						local r = s and s.recipe and prototypes.recipe[s.recipe]
 						local pp = r and r.products[p.product_index]
-						if not (pp and pp.type == "item" and pp.name == name and active(p.internal)) then
+						if not (pp and pp.type == "item" and pp.name == name
+							and (active(p.internal) or outside_only)) then
 							return nil, "unsupported-item-source", key, p.step
 						end
 						if s.item == key then
@@ -300,6 +310,17 @@ function material.split_item_row(surface, force, area, plan, belt_set, spec, x, 
 		primary[#primary + 1] = { x = col, y = y, port = col == x + 1 }
 	end
 	local side_x = x + 1
+	if not active(spec.internal) then
+		-- An explicit outside feed is the whole supply to the consumers.
+		-- Do not reconnect this row's filtered co-product to that belt.
+		local port = { x = side_x, y = y + 1, direction = defines.direction.west,
+			type = "item", name = spec.name, role = "surplus", rate = spec.surplus * ratio }
+		belt(port.x, port.y)
+		block(port.x + 1, port.y); block(port.x + 2, port.y)
+		plan.material_item_exports = plan.material_item_exports or {}
+		plan.material_item_exports[#plan.material_item_exports + 1] = port
+		return primary
+	end
 	if active(spec.surplus) then
 		belt(side_x, y + 1)
 		local priority = put(belt_set.splitter, x + 2.5, y + 2, E)

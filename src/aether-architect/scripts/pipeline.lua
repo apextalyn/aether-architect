@@ -307,6 +307,7 @@ function pipeline.solve(args)
 		output_ips = output_belt_ips and protos.inserter_belt_output(prefs.inserter, args.force, output_belt_ips),
 		long_ips = protos.inserter_throughput("long-handed-inserter", args.force),
 		belt_ips = belt_ips,
+		mine_belt = prefs.belt or false,
 		headroom = pipeline.surplus_value(prefs.surplus),
 		recipe_overrides = prefs.recipe_for,
 		machine_overrides = prefs.machine_for,
@@ -500,7 +501,7 @@ local function finish(built, args, surface, force, area)
 				+ feeds.foreign_drops + feeds.no_output + feeds.bad_supplies + feeds.unliftable_ends + feeds.tap_steals
 			+ (feeds.bad_collectors or 0)
 			issues.fluid_network = fluids.unconnected + fluids.mixed + fluids.unsupplied
-				+ fluids.undrained + fluids.product_supplied + fluids.bad_ports
+				+ fluids.undrained + fluids.product_supplied + fluids.bad_ports + (fluids.overextended or 0)
 			built.verified_feeds = nil
 		end
 		for _, sk in ipairs(plan.sinks) do
@@ -544,7 +545,7 @@ end
 -- A drill field for a mined target (scripts/miner.lua): stamped on the
 -- lab like a factory. Unlike factories the lab's surface properties are
 -- left alone (drills carry no surface-locked recipes).
-local function build_mine(args, step, mode)
+local function build_mine(args, step, mode, stage)
 	local force = args.force
 	local prefs = args.prefs or {}
 	local buildable = protos.buildable_items(force)
@@ -557,6 +558,7 @@ local function build_mine(args, step, mode)
 		left_top = { x = ox, y = oy },
 		right_bottom = { x = ox + width, y = oy + height },
 	}
+	if stage then stage.area, stage.width, stage.height = area, width, height end
 	local scratch = args.stamp_surface
 	scratch.request_to_generate_chunks(
 		{ ox + width / 2, oy + height / 2 },
@@ -723,8 +725,11 @@ function pipeline.build_one(args, cand)
 end
 
 function pipeline.build_begin(args, cand)
-	if pipeline.classify(args.result) == "bundle" then error(pipeline.BUNDLE_REQUIRED, 0) end
+	local kind = pipeline.classify(args.result)
+	if kind == "bundle" then error(pipeline.BUNDLE_REQUIRED, 0) end
 	local mode = args.mode or pipeline.DEFAULT_MODE
+	-- The queued Classic runner requests its blueprint stack on the finish stage.
+	if kind == "mine" then return { stage = "finish", mode = mode, mine_step = args.result.steps[1] } end
 	local result = args.result
 	local force = args.force
 	local prefs = args.prefs or {}
@@ -965,8 +970,12 @@ function STAGE.prune(args, bs, budget)
 			if budget then return end
 		end
 		if cand and bs.pole and not result.global_power and bs.poles_filled == nil then
+			local keepouts = supply.approach_cells(bs.plan, bs.routes.output_ports)
+			if bs.plan.extended_feeds then
+				for _, c in ipairs(bs.plan.blocked) do keepouts[#keepouts + 1] = c end
+			end
 			bs.poles_filled = layout.fill_power(build_surface(args, bs), area,
-				bs.pole, args.force, bs.plan.extended_feeds and bs.plan.blocked or nil)
+				bs.pole, args.force, keepouts)
 			if budget then return end
 		end
 		if exact then
@@ -1078,6 +1087,10 @@ function pipeline.material_presentation(built, result, layout_used, verified, la
 end
 
 function STAGE.finish(args, bs)
+	if bs.mine_step then
+		bs.stage = "done"
+		return build_mine(args, bs.mine_step, bs.mode, bs)
+	end
 	local built = bs.built or built_state(bs, args.result)
 	if not built.presentation then
 		pipeline.material_presentation(built, args.result, bs.cand and "compact" or "classic")

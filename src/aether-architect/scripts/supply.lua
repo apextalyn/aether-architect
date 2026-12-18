@@ -8,6 +8,33 @@ local vectors = {
   {dx=0,dy=-1,direction=defines.direction.south},
 }
 
+-- Port directions point into the factory, including the direction stored for an outlet.
+function supply.approach_cells(plan, route_outputs, skip_output)
+  local cells = {}
+  local function add(ports, fallback, is_output)
+    for _, port in ipairs(ports or {}) do
+      if not (is_output and skip_output and port.x == skip_output.x and port.y == skip_output.y) then
+        local direction = port.direction or fallback
+        for _, v in ipairs(vectors) do
+          if direction == v.direction then
+            for i = 1, 2 do
+              cells[#cells + 1] = { x = port.x + i * v.dx, y = port.y + i * v.dy, port = port }
+            end
+            break
+          end
+        end
+      end
+    end
+  end
+  add(plan.supply_ports)
+  add(plan.fluid_exports, defines.direction.south, true)
+  add(plan.material_item_exports, nil, true)
+  add(plan.item_exports, nil, true)
+  add(plan.waste_ports, nil, true)
+  add(route_outputs, nil, true)
+  return cells
+end
+
 function supply.decorate(args, bs, surface)
   local plan, area = bs.plan, bs.area
   local blocked = {}
@@ -163,6 +190,16 @@ function supply.decorate(args, bs, surface)
     assert(extend(entry.port,entry.choices,true),
       "No free external pipe connection: " .. entry.port.name)
   end
+end
+
+-- Positions are the unrotated blueprint tiles. Show the walk from the marker
+-- to the actual connector, rather than implying that the marker is the port.
+local function connection_offset(port, x, y)
+  local dx, dy = port.x-x, port.y-y
+  local h = dx ~= 0 and math.abs(dx) .. (dx > 0 and " →" or " ←") or nil
+  local v = dy ~= 0 and math.abs(dy) .. (dy > 0 and " ↓" or " ↑") or nil
+  if h and v then return h .. ", " .. v end
+  return h or v or ""
 end
 
 -- Place labels beside the outer ends, keeping the continuation lanes open.
@@ -332,13 +369,17 @@ function supply.displays(surface, force, area, plan, ru)
       end
       created[#created+1]=panel
       panel.display_panel_icon={type=port.type or "item",name=port.icon or port.name}
+      port.display={x=x,y=y,fallback=(math.abs(x-port.x)+math.abs(y-port.y)~=1) or nil}
       panel.display_panel_text=labels[port]
+      if port.display.fallback then
+        panel.display_panel_text=labels[port] .. (ru and "\nДо подключения, кл. (без поворота): "
+          or "\nTiles to connection (unrotated): ") .. connection_offset(port,x,y)
+      end
       panel.display_panel_always_show=true
       panel.display_panel_show_in_chart=true
       plan.placed=plan.placed+1
       area.left_top={x=math.min(area.left_top.x,x),y=math.min(area.left_top.y,y)}
       area.right_bottom={x=math.max(area.right_bottom.x,x+1),y=math.max(area.right_bottom.y,y+1)}
-      port.display={x=x,y=y,fallback=(math.abs(x-port.x)+math.abs(y-port.y)~=1) or nil}
     else
       plan.unlabelled_products=plan.unlabelled_products+1
     end
@@ -374,11 +415,88 @@ local rate_explanations = {
   ["shared-output"] = {"this product feeds other machines and has no separate outlet", "продукт поступает в другие машины и не имеет отдельного выхода"},
 }
 
+local function offset_description(plan, ru)
+  local rows, count = {}, 0
+  local limit = 6 -- Every shifted panel also shows its own direction.
+  local function collect(ports, role, heat)
+    for i, port in ipairs(ports or {}) do
+      local display = port.display
+      if display and display.fallback then
+        count = count+1
+        if count <= limit then
+          local label = role
+          if heat then
+            label = label .. " " .. i
+          else
+            local kind, name = port.type or "item", port.icon or port.name
+            label = label .. " [" .. kind .. "=" .. name .. "]"
+          end
+          rows[#rows+1] = label .. ": " .. connection_offset(port, display.x, display.y)
+        end
+      end
+    end
+  end
+  collect(plan.supply_ports, ru and "Вход" or "Input")
+  collect(plan.item_exports, ru and "Выход" or "Output")
+  collect(plan.fluid_exports, ru and "Выход" or "Output")
+  collect(plan.waste_ports, ru and "Отвод отходов" or "Waste outlet")
+  collect(plan.heat and plan.heat.ports, ru and "Вход тепла" or "Heat inlet", true)
+  if count == 0 then return "", rows, 0 end
+  if count > limit then
+    rows[#rows+1] = (ru and "Направление остальных меток указано на табличках: "
+      or "Other shifted markers show their own directions: ") .. (count-limit)
+  end
+  local title = string.format(ru and "\nСмещённые метки (%d). В клетках от метки к подключению, без поворота чертежа:"
+    or "\nShifted markers (%d). Tiles from the marker to the connection, before rotating the blueprint:", count)
+  return title .. "\n• " .. table.concat(rows, "\n• "), rows, count
+end
+
+-- Keep the same decimal convention in titles, descriptions, and books.
+---@param value number|string
+---@param ru boolean|nil
+---@return string
+function supply.blueprint_number(value, ru)
+  if type(value) == "number" then value = string.format("%.4g", value) end
+  if ru then return (value:gsub("%.", ",")) end
+  return value
+end
+
+-- Factorio stores at most 500 bytes; letting the setter clip can split UTF-8.
+local DESCRIPTION_BYTES = 500
+
+---@param text string
+---@param ru boolean|nil
+---@param extra? string
+---@param preferred? string Used only if the original composition exceeds the budget.
+---@return string
+function supply.fit_blueprint_description(text, ru, extra, preferred)
+  local full = extra and text .. "\n" .. extra or text
+  if #full <= DESCRIPTION_BYTES then return full end
+  local note = ru and "Часть описания не помещается." or "Some description details do not fit."
+  local lines, used, omitted = {}, 0, false
+  local function take(block)
+    for line in block:gmatch("[^\n]+") do
+      local length = #line + 1
+      if used + length + #note <= DESCRIPTION_BYTES then
+        lines[#lines+1], used = line, used + length
+      else
+        omitted = true
+      end
+    end
+  end
+  -- On overflow keep required copy and verification notes before optional details.
+  if extra then take(extra) end
+  take(preferred or text)
+  if omitted then lines[#lines+1] = note end
+  return table.concat(lines,"\n")
+end
+
 function supply.blueprint_description(plan, ru)
+  local heat = heat_description(plan, ru)
   local text = (ru
     and "Подведите ресурсы к отмеченным входам, подайте питание и держите выходы свободными."
     or "Connect the marked inputs, supply power, and keep the outputs clear.")
-    .. heat_description(plan, ru)
+    .. heat
   local belts, pipes, ingredients, capacity, placements = supply.issue_counts(plan)
   local unmerged = (plan.routing_issues or {}).unmerged or 0
   local warnings = {}
@@ -397,22 +515,13 @@ function supply.blueprint_description(plan, ru)
   if #warnings > 0 then
     text = text .. (ru and "\nПроверьте чертёж:" or "\nCheck the blueprint:") .. "\n• " .. table.concat(warnings, "\n• ")
   end
-  local fallback=0
-  for _,port in ipairs(plan.supply_ports or {})do
-    if port.display and port.display.fallback then fallback=fallback+1 end
-  end
-  if fallback>0 then
-    text = text .. (ru and "\nМетки в стороне от входов: " or "\nMarkers offset from their inputs: ") .. fallback .. "."
-  end
-  if #(plan.waste_ports or {})>0 then
-    text = text .. (ru and "\nОтводите порчу и лишние побочные продукты через отдельные выходы."
-      or "\nKeep the spoilage and surplus outlets clear.")
-  end
-  if (plan.rate_outlet_issues or 0)>0 then
-    text = text .. (ru and "\nВыпуск может быть ниже цели. Проверьте выходы продукции и отходов."
-      or "\nOutput may fall short. Check the product and waste outlets.")
-  end
-  local keys={}
+  local offsets, offset_rows, offset_count = offset_description(plan, ru)
+  local waste = #(plan.waste_ports or {}) > 0 and (ru and "\nОтводите порчу и лишние побочные продукты через отдельные выходы."
+    or "\nKeep the spoilage and surplus outlets clear.") or ""
+  local outlet = (plan.rate_outlet_issues or 0) > 0 and (ru and "\nВыпуск может быть ниже цели. Проверьте выходы продукции и отходов."
+    or "\nOutput may fall short. Check the product and waste outlets.") or ""
+  text = text .. offsets .. waste .. outlet
+  local keys, short_rates = {}, {}
   for key in pairs(plan.target_rates or {})do keys[#keys+1]=key end
   table.sort(keys)
   for _,key in ipairs(keys)do
@@ -422,15 +531,31 @@ function supply.blueprint_description(plan, ru)
     table.sort(reasons)
     local kind,name=key:match("^([^/]+)/(.+)$")
     local estimate=target.expected
-      and string.format(ru and "Оценка на одну копию: %.4g/мин"
-        or "Estimated per copy: %.4g/min",target.expected*60)
+      and string.format(ru and "Оценка на одну копию: %s/мин"
+        or "Estimated per copy: %s/min",supply.blueprint_number(target.expected*60,ru))
       or (ru and "Выпуск на одну копию не удалось оценить" or "No reliable estimate per copy")
-    text = text .. string.format(ru and "\n[%s=%s] Цель на одну копию: %.4g/мин. %s%s."
-      or "\n[%s=%s] Target per copy: %.4g/min. %s%s.",
-      kind,name,target.requested*60,estimate,
+    local requested = supply.blueprint_number(target.requested*60,ru)
+    text = text .. string.format(ru and "\n[%s=%s] Цель на одну копию: %s/мин. %s%s."
+      or "\n[%s=%s] Target per copy: %s/min. %s%s.",
+      kind,name,requested,estimate,
       #reasons>0 and " (" .. table.concat(reasons,", ") .. ")" or "")
+    local short_estimate = target.expected and string.format(ru and "Оценка %s/мин." or "Estimated %s/min.",
+      supply.blueprint_number(target.expected*60,ru)) or (ru and "Нет оценки." or "No estimate.")
+    short_rates[#short_rates+1] = string.format(ru and "[%s=%s] На копию: цель %s/мин. %s"
+      or "[%s=%s] Per copy: target %s/min. %s",kind,name,requested,short_estimate)
   end
-  return text
+  if #text <= DESCRIPTION_BYTES then return text end
+  local compact = (ru and "Подключите входы и питание; держите выходы свободными."
+    or "Connect inputs and power; keep outputs clear.") .. heat .. waste .. outlet
+  if #warnings > 0 then compact = compact .. (ru and "\nПроверьте подключения." or "\nCheck connections.") end
+  if #short_rates > 0 then compact = compact .. "\n" .. table.concat(short_rates,"\n") end
+  if offset_count > 0 then
+    compact = compact .. string.format(ru and "\nСмещённые метки (%d). Направления на табличках."
+      or "\nShifted markers (%d). See each panel for directions.",offset_count)
+  end
+  for _, line in ipairs(warnings) do compact = compact .. "\n• " .. line end
+  for _, line in ipairs(offset_rows) do compact = compact .. "\n• " .. line end
+  return supply.fit_blueprint_description(compact, ru)
 end
 
 function supply.set_icons(stack, targets, compact)

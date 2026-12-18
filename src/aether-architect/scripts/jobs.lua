@@ -277,7 +277,7 @@ local function abort(job)
 		local s = job.args.stamp_surface
 		local surface = s ~= nil and game.get_surface(s) or nil
 		if job.kind == "classic" then
-			if surface and surface.valid and job.bs and job.bs.stage ~= "gen" then
+			if surface and surface.valid and job.bs and job.bs.area and job.bs.stage ~= "gen" then
 				pipeline.clear_area(surface, job.bs.area)
 			end
 		else
@@ -336,6 +336,21 @@ local function complete(job, what, ...)
 	call_owner(job, what, ...)
 end
 
+local function wants_blueprint(job)
+	return job.owner == "gui" or job.blueprint_out
+end
+
+local function log_build_error(job, phase, err)
+	local message = tostring(err)
+	-- These guards deliberately refuse a build; other exceptions remain bugs.
+	local refused = message:match("^material%-route%-unverified: ")
+		or message:match("^material%-cold%-start: ")
+		or message:match("^unsupported%-[a-z%-]+: ")
+	log("AETHER-ARCHITECT-JOBS " .. (refused and "refused" or "bug")
+		.. " [job " .. job.id .. "] " .. phase .. message)
+	return message
+end
+
 -- A classic plan: pipeline.build_begin once, then one staged build
 -- step per slice (gen, stamp, route budget, emit, pipe budget, prune
 -- budget). The build's inserters are created disabled while the plan
@@ -344,16 +359,16 @@ local function run_classic_slice(job, args, on_end)
 	if not job.bs then
 		local ok, bs = pcall(pipeline.build_begin, args, nil)
 		if not ok then
-			log("AETHER-ARCHITECT-JOBS bug [job " .. job.id .. "] classic init: " .. tostring(bs))
+			local message = log_build_error(job, "classic init: ", bs)
 			abort(job)
-			on_end(job, "failed", tostring(bs), args)
+			on_end(job, "failed", message, args)
 			return true
 		end
 		job.bs = bs
 	end
 	local bs = job.bs
 	local inv, bp
-	if bs.stage == "finish" then
+	if bs.stage == "finish" and wants_blueprint(job) then
 		-- The temporary blueprint stack only needs to live for the export.
 		inv = game.create_inventory(1)
 		bp = inv[1]
@@ -372,9 +387,9 @@ local function run_classic_slice(job, args, on_end)
 	end
 	local ended = true
 	if not ok then
-		log("AETHER-ARCHITECT-JOBS bug [job " .. job.id .. "] classic build: " .. tostring(built))
+		local message = log_build_error(job, "classic build: ", built)
 		abort(job)
-		on_end(job, "failed", tostring(built), args)
+		on_end(job, "failed", message, args)
 	elseif built then
 		-- Resume inserters before handing a kept build to its caller.
 		for _, e in ipairs(job.deact or {}) do
@@ -416,7 +431,7 @@ local function run_slice(job, on_end)
 	end
 	local e = job.engine
 	local inv, bp
-	if compact.job_final(e) and (job.owner == "gui" or job.blueprint_out) then
+	if compact.job_final(e) and wants_blueprint(job) then
 		inv = game.create_inventory(1)
 		bp = inv[1]
 		bp.set_stack("blueprint")
@@ -434,9 +449,9 @@ local function run_slice(job, on_end)
 	if not ok then
 		-- an error the engine did not contain (it contains every error of
 		-- an evaluation; this is the final classic build, or a bug)
-		log("AETHER-ARCHITECT-JOBS bug [job " .. job.id .. "] " .. tostring(built))
+		local message = log_build_error(job, "", built)
 		abort(job)
-		on_end(job, "failed", tostring(built), args)
+		on_end(job, "failed", message, args)
 	elseif built then
 		on_end(job, "finished", built, bp, args)
 	else
@@ -619,7 +634,7 @@ jobs.owners.remote = {
 	end,
 	finished = function(job, built, bp)
 		local out = pipeline.summary(built)
-		if bp and bp.valid_for_read and bp.is_blueprint_setup() then
+		if job.blueprint_out and bp and bp.valid_for_read and bp.is_blueprint_setup() then
 			out.blueprint = bp.export_stack()
 			out.entity_count = bp.get_blueprint_entity_count()
 		end
