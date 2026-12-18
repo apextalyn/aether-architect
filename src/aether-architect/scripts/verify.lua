@@ -907,6 +907,24 @@ local function feeds_check(ctx, ents, net, allowed)
 		end
 		return any
 	end
+	local sorters, bad_collectors = {}, {}
+	for _, spec in ipairs(ctx.material_sorters or {}) do
+		local e = occ[key(spec.x, spec.y)]
+		local out = e and e.type == "splitter" and outputs(e) or {}
+		local ok = #out == 2 and e.direction == defines.direction.east
+			and e.splitter_output_priority == "right" and fname(e.splitter_filter) == spec.name
+		local roles = {}
+		if ok then
+			for _, branch in ipairs(out) do
+				local k = tile_key(branch.position)
+				if k == key(spec.filtered.x, spec.filtered.y) then roles[branch.unit_number] = true
+				elseif k == key(spec.main.x, spec.main.y) then roles[branch.unit_number] = false
+				else ok = false end
+			end
+		end
+		if ok then sorters[e.unit_number] = { item = spec.name, roles = roles }
+		else bad_collectors[#bad_collectors + 1] = { x = spec.x, y = spec.y, item = spec.name } end
+	end
 	local guard = 0
 	repeat
 		guard = guard + 1
@@ -916,7 +934,15 @@ local function feeds_check(ctx, ents, net, allowed)
 			local c = carried[e.unit_number]
 			for _, o in ipairs(outputs(e)) do
 				if o.valid and HOLDER[o.type] == "belt" and net.by_unit[o.unit_number] then
-					grow(o, c)
+					local sorter = sorters[e.unit_number]
+					if not sorter then grow(o, c)
+					else
+						local pass = {}
+						for item in pairs(c) do
+							if (item == sorter.item) == sorter.roles[o.unit_number] then pass[item] = true end
+						end
+						grow(o, pass)
+					end
 				end
 			end
 		end
@@ -1167,7 +1193,8 @@ local function feeds_check(ctx, ents, net, allowed)
 	end
 
 	g.pass = g.unfed_ingredients == 0 and g.foreign_drops == 0 and g.no_output == 0
-		and g.bad_supplies == 0 and g.unliftable_ends == 0 and g.tap_steals == 0
+		and g.bad_supplies == 0 and g.unliftable_ends == 0 and g.tap_steals == 0 and #bad_collectors == 0
+	if #bad_collectors > 0 then g.bad_collectors, g.bad_collectors_at = #bad_collectors, bad_collectors end
 	return g
 end
 
@@ -1213,7 +1240,13 @@ local function fluids_analyse(ents, ctx)
 		mark_port(port, port.fluid, "export")
 	end
 	local n_boxes, n_unconnected, n_player, unconnected_at = 0, 0, 0, {}
+	local expected = ctx.material_fluids
+	local overextended = {}
 	for _, e in ipairs(ents) do
+		if expected and (e.type == "pipe" or e.type == "pipe-to-ground")
+			and e.status == defines.entity_status.pipeline_overextended and e.has_fluid_segment(1) then
+			overextended[e.get_fluid_segment_id(1)] = true
+		end
 		local okn, n = pcall(function() return e.fluids_count end)
 		n = okn and n or 0
 		if n > 0 then
@@ -1232,10 +1265,15 @@ local function fluids_analyse(ents, ctx)
 				find(k)
 				local okc, conns = pcall(e.get_fluid_box_pipe_connections, i)
 				local connected = false
+				local segments = expected and rp and {} or nil
 				for _, c in ipairs(okc and conns or {}) do
 					if c.target and c.target.valid then
 						connected = true
-						union(k, box_key(c.target, c.target_fluidbox_index or 1))
+						local index = c.target_fluidbox_index or 1
+						union(k, box_key(c.target, index))
+						if segments and c.target.has_fluid_segment(index) then
+							segments[c.target.get_fluid_segment_id(index)] = true
+						end
 					end
 				end
 				if e.type == "infinity-pipe" then
@@ -1258,7 +1296,8 @@ local function fluids_analyse(ents, ctx)
 							if ty == "input" then role = "in" end
 							if ty == "output" then role = "out" end
 						end
-						decl[#decl + 1] = { key = k, fluid = name, role = role, e = e, i = i }
+						decl[#decl + 1] = { key = k, fluid = name, role = role, e = e, i = i,
+							recipe = segments and rp.name or nil, segments = segments }
 						if not connected then
 							local manual = ctx.real and ((role == "in" and not ctx.supply_ports
 								and ctx.external[name]) or (role == "out" and ctx.junk[name]))
@@ -1304,6 +1343,41 @@ local function fluids_analyse(ents, ctx)
 		if count(nt.fluids) > 1 then
 			g.mixed = g.mixed + 1
 			push(g.mixed_at, { x = nt.at.x, y = nt.at.y, fluids = sorted_keys(nt.fluids) }, 10)
+		end
+	end
+	if expected then
+		local actual = {}
+		for _, d in ipairs(decl) do
+			local spec = expected[d.fluid]
+			if spec then
+				local n = actual[d.fluid]
+				if not n then
+					n = { input = {}, output = {}, segments = {}, other = false }
+					actual[d.fluid] = n
+				end
+				local role = d.role == "in" and "input" or d.role == "out" and "output"
+				if not role or not d.recipe or not spec[role][d.recipe]
+					or not d.segments or not next(d.segments) then
+					n.other = true
+				else
+					n[role][d.recipe] = true
+					for id in pairs(d.segments) do n.segments[id] = true end
+				end
+			end
+		end
+		g.shared_mismatch, g.shared_mismatch_at = 0, {}
+		for _, fluid in ipairs(sorted_keys(expected)) do
+			local spec, n = expected[fluid], actual[fluid]
+			local bad = not n or n.other or count(n.segments) ~= 1
+			if n and not bad then
+				local id = next(n.segments)
+				bad = overextended[id]
+					or count(n.input) ~= count(spec.input) or count(n.output) ~= count(spec.output)
+			end
+			if bad then
+				g.shared_mismatch = g.shared_mismatch + 1
+				push(g.shared_mismatch_at, { fluid = fluid, reason = "pipes do not form one usable segment for the booked recipes" }, 10)
+			end
 		end
 	end
 	local seen_ps = {}
@@ -1643,7 +1717,8 @@ function verify.check_f(a, vs)
 	local ents = vs.ents or scan_ents(a.surface, built.area)
 	local allowed = allowed_sets(result, mixed)
 	vs.groups.feeds = feeds_check({ result = result, mixed = mixed,
-		sushi_row = vs.sushi_row, supply_ports = built.plan.supply_ports }, ents, vs.net, allowed)
+		sushi_row = vs.sushi_row, supply_ports = built.plan.supply_ports,
+		material_sorters = built.plan.material_sorters }, ents, vs.net, allowed)
 	vs.net, vs.sushi_row = nil, nil
 	return vs
 end
@@ -1680,12 +1755,24 @@ local function flow_deliver(belts, plan, tol, missing)
 		return o
 	end
 	local res = { short = 0, short_at = {}, cyclic = {} }
+	local function shortage(row)
+		res.short = res.short + 1
+		push(res.short_at, row, 10)
+	end
+	for _, fk in ipairs(sorted_keys(plan.material_items or {})) do
+		if not (plan.flows and plan.flows[fk]) then
+			shortage({ item = fk, reason = "missing-material-network" })
+		end
+	end
 	for _, fk in ipairs(sorted_keys(plan.flows or {})) do
 		-- an item with ANY external supply (result.missing: input chests or
 		-- loaders the planner adds) is not judged: those feeds are not flow
 		-- sources here, so its sinks would read short (uranium-238 beside
 		-- reprocessing output: kovarex rows read 1/4..9/10 delivered)
-		if fk:match("^item/") and not (missing and missing[fk]) then
+		-- A co-product supplement is recorded as a rated, real belt source.
+		-- Unlike legacy outside-loader flows, its whole network is checkable.
+		if fk:match("^item/") and (not (missing and missing[fk])
+			or (plan.material_items and plan.material_items[fk])) then
 			-- a source row's whole rate enters at its most UPSTREAM cell
 			-- (resolved after the topological sort below): spreading it
 			-- over the row's cells starved any sink that shares the row's
@@ -1762,9 +1849,18 @@ local function flow_deliver(belts, plan, tol, missing)
 			for _, sk in ipairs(sinks) do d_tot = d_tot + sk.sk.rate end
 			local blind = s_tot < d_tot * (1 - tol) - 1e-9
 			if blind then res.blind = (res.blind or 0) + 1 end
-			if cyc then
-				res.cyclic[#res.cyclic + 1] = fk
-			elseif #sinks > 0 and not blind then
+			if cyc then res.cyclic[#res.cyclic + 1] = fk end
+			local material = plan.material_items and plan.material_items[fk]
+			local expected = material and ((material.internal or 0) + (material.external or 0))
+			-- A ledger-backed stream has no untracked source. Missing
+			-- sockets, invisible feed or cycles must fail verification
+			-- instead of taking the legacy "not judged" escape hatch.
+			local mismatch = expected and (math.abs(s_tot - expected) > 1e-7
+				or math.abs(d_tot - expected) > 1e-7)
+			if material and (cyc or mismatch or blind) then
+				shortage({ item = fk, reason = cyc and "cyclic-material-network" or "material-network-rates",
+					demand = round(d_tot, 3), delivered = round(s_tot, 3), expected = expected })
+			elseif not cyc and #sinks > 0 and not blind then
 				-- post-order index: upstream entities sit LATER in it
 				local pos = {}
 				for j, e in ipairs(order) do pos[e.unit_number] = j end
@@ -1814,13 +1910,11 @@ local function flow_deliver(belts, plan, tol, missing)
 						local d = dem[u] or 0
 						if d > 0 then del = del + s.share * (got[u] or 0) / d end
 					end
-					if reached and del < s.sk.rate * (1 - tol) - 1e-9 then
-						res.short = res.short + 1
+					if (reached or material) and del < s.sk.rate * (1 - tol) - 1e-9 then
 						local c = s.sk.cells[1]
-						push(res.short_at, { item = fk, sink = s.i,
+						shortage({ item = fk, sink = s.i,
 							x = c and c.x, y = c and c.y,
-							demand = round(s.sk.rate, 3),
-							delivered = round(del, 3) }, 10)
+							demand = round(s.sk.rate, 3), delivered = round(del, 3) })
 					end
 				end
 			end
@@ -1999,10 +2093,12 @@ function verify.check_fluids(a, ents)
 		real = real_build(a), external = external_fluid, junk = junk_fluid,
 		target = target_fluid, exported = exported,
 		supply_ports = plan.supply_ports, fluid_exports = plan.fluid_exports,
+		material_fluids = plan.material_fluids,
 	})
 	g.unpiped = #((built.pipes or {}).unpiped or {})
 	g.pass = g.unconnected == 0 and g.unpiped == 0 and g.mixed == 0
-		and g.unsupplied == 0 and g.undrained == 0 and g.product_supplied == 0 and g.bad_ports == 0
+		and g.unsupplied == 0 and g.undrained == 0 and g.product_supplied == 0
+		and g.bad_ports == 0 and (g.shared_mismatch or 0) == 0
 	return g
 end
 
@@ -2184,9 +2280,9 @@ function B.verdict(a, vs)
 		belts = { "sinks_unfed", "joined_flows", "stray_dead_ends", "orphans",
 			"stranded_sources", "row_overruns", "extra_exits", "rate_outlet_issues" },
 		feeds = { "unfed_ingredients", "foreign_drops", "no_output", "bad_supplies",
-			"unliftable_ends", "tap_steals" },
+			"unliftable_ends", "tap_steals", "bad_collectors" },
 		fluids = { "unconnected", "unpiped", "mixed", "unsupplied", "undrained",
-			"product_supplied", "bad_ports" },
+			"product_supplied", "bad_ports", "shared_mismatch" },
 		geometry = { "overlaps", "outside", "unplaceable" },
 		power = { "unconnected" },
 		compact = { "geometry_mismatch", "lane_slack", "tails", "slots",

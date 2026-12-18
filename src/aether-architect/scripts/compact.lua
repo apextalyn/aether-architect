@@ -2159,7 +2159,8 @@ function PHASE.P0(job, args, P)
 	job.large = job.machines > 80
 	-- Re-solve once with the slot model and direct-insertion options. Replace
 	-- the stored result in place so every build uses the same machine list.
-	if job.resolve and not job.resolved and args.result then
+	if job.resolve and not job.resolved and args.result and not args.result.composition_member
+		and not args.result.material_shared and args.result.material_policy ~= "auto" then
 		job.resolved = true
 		local F = compact.FEATURES
 		local p2 = copy(args.prefs or {})
@@ -2167,7 +2168,8 @@ function PHASE.P0(job, args, P)
 		p2.lane2 = F.lane2 and true or nil
 		p2.di = F.di and true or nil
 		local okr, r2 = pcall(P.solve, { plan_surface = args.plan_surface,
-			force = args.force, targets = args.targets, prefs = p2 })
+			force = args.force, targets = args.targets, prefs = p2,
+			material_routing = args.result.flow_v == 1 })
 		if okr and type(r2) == "table" and r2.steps then
 			local res = args.result
 			for k in pairs(res) do res[k] = nil end
@@ -3071,6 +3073,8 @@ function P4.deliver(job, args, P, p4)
 	report.final = p4.final
 	finish_report(job)
 	built.compact = report
+	P.material_presentation(built, args.result, "compact",
+		args.result.material_routing == "enabled" and true or nil, report.reason)
 	job.phase = "done"
 	job.p4 = nil
 	return built
@@ -3116,6 +3120,8 @@ function P4.cdeliver(job, args, P, p4)
 	report.winner = "classic"
 	report.key = "classic"
 	report.reason = p4.reason
+	P.material_presentation(built, args.result, "classic",
+		built.presentation and built.presentation.material_verified, p4.reason)
 	if p4.bug then report.bug = p4.bug end
 	report.A, report.T = ref.A, ref.T
 	finish_report(job)

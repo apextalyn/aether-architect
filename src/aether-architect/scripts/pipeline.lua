@@ -23,6 +23,7 @@ local solver = require("scripts.solver")
 local layout = require("scripts.layout")
 local router = require("scripts.router")
 local piper = require("scripts.piper")
+local material = require("scripts.material")
 local miner = require("scripts.miner")
 local protos = require("scripts.protos")
 local compact = require("scripts.compact")
@@ -91,6 +92,121 @@ function pipeline.segments_of(prefs)
 	return 1
 end
 
+pipeline.BUNDLE_REQUIRED = "mixed-layout-requires-composition"
+
+function pipeline.classify(result)
+	local fields, factory = 0, false
+	for _, step in ipairs((result or {}).steps or {}) do
+		if step.kind == "mine" then fields = fields + 1
+		else factory = true end
+	end
+	if fields > 1 or (fields == 1 and factory) then return "bundle" end
+	if fields == 1 then return "mine" end
+	return factory and "factory" or "empty"
+end
+
+-- A mine step reserves its own requested target. A matching factory import
+-- is not evidence that the reserved ore can be counted a second time.
+function pipeline.partition(args)
+	local result = args.result
+	if pipeline.classify(result) ~= "bundle" then return nil, "not-a-bundle" end
+	local limit = pipeline.plan_limit_error(result)
+	if limit then return nil, limit end
+	local out = { kind = "bundle", segments = pipeline.segments_of(args.prefs),
+		members = {}, transfers = {} }
+	local ids, mine_targets, members_of_step = {}, {}, {}
+	local function add(id, kind)
+		local view = { composition_member = id, steps = {}, requested = {},
+			global_power = result.global_power, missing = {} }
+		if kind == "factory" then
+			for k, v in pairs(result) do
+				if view[k] == nil and k ~= "material_flows" then view[k] = v end
+			end
+			view.missing = result.missing or {}
+		end
+		local member = { id = id, order = #out.members + 1, kind = kind,
+			targets = {}, result = view }
+		out.members[#out.members + 1], ids[id] = member, member
+		return member
+	end
+	for _, step in ipairs(result.steps) do
+		local member
+		if step.kind == "mine" then
+			local name = type(step.item) == "string" and step.item:match("^item/(.+)$")
+			if not name or mine_targets[step.item] then
+				return nil, "invalid-mine-member", step.item
+			end
+			member = add("mine/" .. name, "mine")
+			mine_targets[step.item] = member
+		else
+			member = ids.factory or add("factory", "factory")
+		end
+		member.result.steps[#member.result.steps + 1] = step
+		if step.flow_id then members_of_step[step.flow_id] = member end
+	end
+	for _, target in ipairs(args.targets or {}) do
+		if target.name then
+			local key = (target.kind or "item") .. "/" .. target.name
+			local member = mine_targets[key] or ids.factory
+			if not member then return nil, "unassigned-bundle-target", key end
+			member.targets[#member.targets + 1] = target
+			member.result.requested[key] = (result.requested or {})[key]
+		end
+	end
+	for _, member in ipairs(out.members) do
+		if not member.targets[1] then return nil, "missing-bundle-target", member.id end
+	end
+	if result.flow_v == 1 and result.material_flows then
+		local factory = ids.factory
+		if factory then factory.result.material_flows = {} end
+		for key, flow in pairs(result.material_flows) do
+			local copy, exclude = nil, false
+			for _, p in ipairs(flow.producers) do
+				local m = members_of_step[p.step]
+				if not m then return nil, "invalid-bundle-flow", key end
+				if m.kind == "mine" then
+					if p.internal > 1e-9 or p.surplus > 1e-9 then
+						return nil, "unallocated-bundle-transfer", key
+					end
+					exclude = true
+				end
+			end
+			if factory then
+				if not exclude then copy = flow
+				else
+					copy = { required = flow.required, internal = flow.internal,
+						external = flow.external, produced = 0, target = 0, surplus = 0,
+						consumers = flow.consumers, producers = {} }
+					local indexes = {}
+					for i, p in ipairs(flow.producers) do
+						if members_of_step[p.step] == factory then
+							local index = #copy.producers + 1
+							indexes[i], copy.producers[index] = index, p
+							copy.produced = copy.produced + p.rate
+							copy.target = copy.target + p.target
+							copy.surplus = copy.surplus + p.surplus
+						end
+					end
+					if flow.transfers then
+						copy.transfers = {}
+						for _, t in ipairs(flow.transfers) do
+							local producer = indexes[t.producer]
+							if not producer then return nil, "unallocated-bundle-transfer", key end
+							copy.transfers[#copy.transfers + 1] = {
+								producer = producer, consumer = t.consumer, rate = t.rate }
+						end
+					end
+					copy.target_requested = factory.result.requested[key] or 0
+					copy.target_shortfall = flow.target_shortfall
+					if #copy.producers == 0 and #copy.consumers == 0 then copy = nil end
+				end
+				factory.result.material_flows[key] = copy
+			end
+		end
+	end
+	return out
+end
+
 -- router target keys for GUI target rows: fluid targets leave through
 -- export pipe headers, never belts
 function pipeline.target_keys(targets)
@@ -118,6 +234,23 @@ local function fluid_exports(targets, steps)
 		end
 	end
 	return exports
+end
+
+local function declared_imports(result, projection)
+	local inputs = material.externals(result, projection)
+	for _, inlet in ipairs(projection and projection.inputs or {}) do inputs[inlet.key] = inlet.rate end
+	return inputs
+end
+
+-- Compare the replacement's physical declarations against the original
+-- material ledger, including keys known only to the material projection.
+local function imports_unchanged(before, after)
+	for key, rate in pairs(after) do
+		local flow = before.material_flows and before.material_flows[key]
+		local limit = flow and flow.external or before.missing[key] or 0
+		if rate > limit + 1e-8 then return false end
+	end
+	return true
 end
 
 function pipeline.solve(args)
@@ -165,7 +298,7 @@ function pipeline.solve(args)
 	for _, t in ipairs(targets) do
 		external[t.type .. "/" .. t.name] = nil
 	end
-	local result = solver.solve{
+	local solve_params = {
 		surface = args.plan_surface,
 		force = args.force,
 		targets = targets,
@@ -188,8 +321,79 @@ function pipeline.solve(args)
 		-- productivity-adjusted craft. Explicit machine choices take priority.
 		machine_policy = prefs.machine_policy or nil,
 	}
+	local result = solver.solve(solve_params)
+	local auto = args.material_routing == "auto"
+	if auto or args.material_routing == true then
+		local fluids = material.wants_explicit_fluids(result, prefs.recipe_for, external)
+		local items = material.wants_item_collection(result)
+		if auto or fluids or items then
+			solve_params.material_routing = true
+			solve_params.material_auto = auto
+			local candidate = solver.solve(solve_params)
+			if candidate.material_plan_error then
+				return nil, "material-routing-unsupported", candidate.material_plan_error
+			end
+			local projection, err, channel, rejected = material.project(candidate)
+			local decision
+			if auto and err and rejected and solver.material_alternative then
+				local alternate, alternate_reason = solver.material_alternative(solve_params, candidate, rejected)
+				if alternate then
+					local alternative_projection, failure, material_key = material.project(alternate)
+					if alternative_projection and (not fluids or alternative_projection.liquids)
+						and imports_unchanged(candidate, declared_imports(alternate, alternative_projection))
+						and not pipeline.plan_limit_error(alternate) then
+						local prior = candidate.steps[rejected]
+						local key = prior and prior.item
+						local selected
+						for _, step in ipairs(alternate.steps) do
+							if step.item == key then selected = step.recipe; break end
+						end
+						decision = { reason = "alternate-recipe", material = key or channel,
+							rejected = prior and prior.recipe, selected = selected, cause = err }
+						candidate, projection, err, channel = alternate, alternative_projection, nil, nil
+					else
+						decision = { reason = failure or "alternate-unavailable", material = material_key or channel }
+					end
+				else
+					decision = { reason = alternate_reason or "alternate-unavailable", material = channel }
+				end
+			end
+			if err or (fluids or items) and (not projection or (fluids and not projection.liquids)) then
+				return nil, "material-routing-unsupported", {
+					reason = err or "no-supported-allocation", material = channel, alternative = decision }
+			end
+			if projection then
+				local belt_set = protos.belt_set(protos.buildable_items(args.force), prefs.belt)
+				local fits, capacity_error, item_key = material.check_inlets(projection, belt_set)
+				if not fits then
+					return nil, "material-routing-unsupported", { reason = capacity_error, material = item_key }
+				end
+				result = candidate
+				result.material_routing = "enabled"
+				result.material_policy = auto and "auto" or "manual"
+				result.material_reason = decision
+				result.material_shared = projection.shared
+				-- The planner and stamped inlets use the same declarations.
+				result.material_external = declared_imports(result, projection)
+			elseif auto then
+				result.material_policy = "auto"
+				result.material_reason = { reason = "standard-topology" }
+			end
+		end
+	end
+	local mine_target = {}
+	for _, step in ipairs(result.steps) do
+		if step.kind == "mine" then mine_target[step.item] = step.crafts_per_sec end
+	end
 	for _, target in ipairs(targets) do
-		if result.missing[solver.key(target.type, target.name)] then
+		local key = solver.key(target.type, target.name)
+		-- A separately placed field already reserves this ore target. A
+		-- factory needing imported ore still owns its missing/port entry.
+		local requested = (result.requested or {})[key] or target.rate
+		local flow = result.material_routing == "enabled" and result.material_flows[key]
+		local paid = (mine_target[key] or 0) >= requested - 1e-9
+			or (flow and flow.target >= requested - 1e-9)
+		if (result.missing[key] or flow) and not paid then
 			local detail = solver.target_surface_blocker(args.force, args.plan_surface, target)
 			if detail then
 				return nil, "target-surface-conditions", detail
@@ -294,6 +498,7 @@ local function finish(built, args, surface, force, area)
 			issues.belt_network = belts.joined_flows + belts.stray_dead_ends + belts.orphans
 				+ belts.stranded_sources + belts.row_overruns + #belts.targets_without_exit
 				+ feeds.foreign_drops + feeds.no_output + feeds.bad_supplies + feeds.unliftable_ends + feeds.tap_steals
+			+ (feeds.bad_collectors or 0)
 			issues.fluid_network = fluids.unconnected + fluids.mixed + fluids.unsupplied
 				+ fluids.undrained + fluids.product_supplied + fluids.bad_ports
 			built.verified_feeds = nil
@@ -375,6 +580,7 @@ local function build_mine(args, step, mode)
 end
 
 function pipeline.build(args)
+	if pipeline.classify(args.result) == "bundle" then error(pipeline.BUNDLE_REQUIRED, 0) end
 	local too_big = pipeline.plan_limit_error(args.result)
 	if too_big then error(too_big, 0) end
 	local mode = args.mode or pipeline.DEFAULT_MODE
@@ -398,10 +604,9 @@ function pipeline.compact_ctx(args, cand)
 		local buildable = protos.buildable_items(force)
 		belt_set = protos.belt_set(buildable, prefs.belt)
 	end
-	local externals = {}
-	for k, rate in pairs(result.missing) do
-		externals[k] = rate
-	end
+	local projection, err, channel = material.project(result)
+	if err then error(err .. ": " .. channel, 0) end
+	local externals = material.externals(result, projection)
 	-- Keep belts that carry by-products or returned catalysts out of shared
 	-- far rows. A third item could stall both lanes when no inserter takes it.
 	local multi_out = {}
@@ -426,8 +631,14 @@ function pipeline.compact_ctx(args, cand)
 		ins_ips = protos.inserter_throughput(prefs.inserter, force)
 		long_ips = protos.inserter_throughput("long-handed-inserter", force)
 	end
+	local bulk
+	if st then
+		bulk = st.bulk
+	else
+		bulk = protos.bulk_info(protos.buildable_items(force), force)
+	end
 	return { belt_ips = belt_set.items_per_sec,
-		externals = externals,
+		externals = externals, material = projection,
 		loader = true,
 		pipe = true,
 		global_power = result.global_power,
@@ -438,8 +649,7 @@ function pipeline.compact_ctx(args, cand)
 		long_ips = long_ips,
 		-- The build and verifier use these bulk inserter details when the force
 		-- can build that inserter.
-		bulk = (st and st.bulk) or protos.bulk_info(
-			protos.buildable_items(force), force),
+		bulk = bulk,
 		-- Reserve space for the output connector of a target that spans several rows.
 		targets = pipeline.target_keys(args.targets), heating = heat.required(args.plan_surface) }
 end
@@ -502,11 +712,9 @@ end
 -- router counts what an unmemoised heuristic computes: built.route_hwork).
 function pipeline.build_one(args, cand)
 	local mode = args.mode or pipeline.DEFAULT_MODE
-	-- mined targets get a drill field (the GUI refuses mixing a field with
-	-- factory steps; a field and a factory don't share one blueprint)
-	for _, s in ipairs(args.result.steps) do
-		if s.kind == "mine" then return build_mine(args, s, mode) end
-	end
+	local kind = pipeline.classify(args.result)
+	if kind == "bundle" then error(pipeline.BUNDLE_REQUIRED, 0) end
+	if kind == "mine" then return build_mine(args, args.result.steps[1], mode) end
 	local bs = pipeline.build_begin(args, cand)
 	while true do
 		local built = pipeline.build_step(args, bs)
@@ -515,6 +723,7 @@ function pipeline.build_one(args, cand)
 end
 
 function pipeline.build_begin(args, cand)
+	if pipeline.classify(args.result) == "bundle" then error(pipeline.BUNDLE_REQUIRED, 0) end
 	local mode = args.mode or pipeline.DEFAULT_MODE
 	local result = args.result
 	local force = args.force
@@ -526,10 +735,11 @@ function pipeline.build_begin(args, cand)
 
 	-- Provide external inputs at marked connections. The pipe router connects
 	-- fluids produced in the plan to the machines that use them.
-	local externals = {}
-	for k, rate in pairs(result.missing) do
-		externals[k] = rate
-	end
+	local projection, err, channel = material.project(result)
+	if err then error(err .. ": " .. channel, 0) end
+	local fits, capacity_error, item_key = material.check_inlets(projection, belt_set)
+	if not fits then error(capacity_error .. ": " .. item_key, 0) end
+	local externals = material.externals(result, projection)
 
 	-- size the build area to whatever the plan needs (row length scales with
 	-- the chosen belt's throughput)
@@ -537,11 +747,12 @@ function pipeline.build_begin(args, cand)
 	local has_pipe = true
 	local geo_ctx = { belt_ips = belt_set.items_per_sec,
 		externals = externals, loader = has_loader, pipe = has_pipe,
-		global_power = result.global_power, mode = mode,
+		material = projection, global_power = result.global_power, mode = mode,
 		targets = pipeline.target_keys(args.targets),
 		edges = result.edges, heating = heat.required(args.plan_surface),
 		classic_extra = pipeline.MAX_PLAN_MACHINES - pipeline.plan_machines(result) }
 	local exports = fluid_exports(args.targets, result.steps)
+	for name in pairs(projection and projection.fluid_exports or {}) do exports[name] = true end
 	local geometry
 	if cand then
 		-- the compact ctx: one ctx for measure,
@@ -564,11 +775,13 @@ function pipeline.build_begin(args, cand)
 	local stamp_area = area
 	local export_names = {}
 	for name in pairs(exports) do export_names[#export_names + 1] = name end
-	if #export_names > 0 then
+	local input_count = projection and #projection.inputs or 0
+	if #export_names > 0 or input_count > 0 then
 		table.sort(export_names)
-		width = math.max(width, 2 * #export_names - 1)
-		height = height + 2
-		stamp_area = { left_top = {x = ox, y = oy + 2}, right_bottom = {x = area.right_bottom.x, y = oy + height} }
+		width = math.max(width, 2 * (#export_names + input_count) - 1)
+		local band = input_count > 0 and 4 or 2
+		height = height + band
+		stamp_area = { left_top = {x = ox, y = oy + band}, right_bottom = {x = area.right_bottom.x, y = oy + height} }
 		area.right_bottom = {x = ox + width, y = oy + height}
 	end
 	return { stage = "gen", mode = mode, cand = cand, geo_ctx = geo_ctx,
@@ -659,10 +872,23 @@ function STAGE.stamp(args, bs)
 			assert(surf.create_entity{name = "pipe", position = {x + 0.5, y + 0.5}, force = args.force},
 				"Cannot place fluid export for " .. fluid)
 			local port = { fluid = fluid, x = x, y = y }
+			local extra = geo_ctx.material and geo_ctx.material.fluid_exports[fluid]
+			if extra then port.rate, port.role = extra.rate, extra.role end
 			plan.fluid_exports[#plan.fluid_exports + 1] = port
 			plan.pipe_sinks[#plan.pipe_sinks + 1] = port
 			plan.blocked[#plan.blocked + 1] = { x = x, y = y }
 			plan.placed = plan.placed + 1
+		end
+	end
+	if geo_ctx.material then
+		for i, inlet in ipairs(geo_ctx.material.inputs) do
+			local x = math.floor(area.left_top.x) + 2 * (#bs.export_names + i - 1)
+			local y = math.floor(area.left_top.y)
+			material.item_inlet(surf, args.force, plan, bs.belt_set, inlet, x, y)
+		end
+		plan.material_items = geo_ctx.material.items
+		if geo_ctx.material.fluid_networks and next(geo_ctx.material.fluid_networks) then
+			plan.material_fluids = geo_ctx.material.fluid_networks
 		end
 	end
 	bs.plan = plan
@@ -801,7 +1027,8 @@ end
 
 local function verify_args(args, bs)
 	return { surface = args.stamp_surface, plan_surface = args.plan_surface,
-		result = args.result, targets = args.targets, built = bs.built }
+		result = args.result, targets = args.targets, built = bs.built, force = args.force,
+		u = bs.geo_ctx.material and 1 or nil }
 end
 
 function STAGE.verify_belts(args, bs)
@@ -816,6 +1043,11 @@ function STAGE.verify_feeds(args, bs)
 end
 
 function STAGE.verify_fluids(args, bs)
+	local projection = bs.geo_ctx.material
+	if projection and (projection.shared or args.result.material_policy == "auto") then
+		bs.stage = "verify_material"
+		return
+	end
 	local groups = bs.vs.groups
 	groups.fluids = verify.check_fluids(verify_args(args, bs), bs.vs.ents)
 	bs.built.verified_feeds = groups
@@ -823,8 +1055,33 @@ function STAGE.verify_fluids(args, bs)
 	bs.stage = "finish"
 end
 
+function STAGE.verify_material(args, bs, budget)
+	local v = verify.check_b(verify_args(args, bs), bs.vs, budget ~= nil)
+	if not v then return end
+	if not v.ok then
+		clear_area(args.stamp_surface, args.clear_area or bs.area)
+		local failure = v.failures[1]
+		error("material-route-unverified: " .. failure.group .. "." .. failure.counter, 0)
+	end
+	bs.built.verified_feeds = v.groups
+	pipeline.material_presentation(bs.built, args.result, "classic", true)
+	bs.vs = nil
+	bs.stage = "finish"
+end
+
+function pipeline.material_presentation(built, result, layout_used, verified, layout_reason)
+	if result.material_policy then
+		built.presentation = { material_policy = result.material_policy,
+			material_reason = result.material_reason, material_verified = verified,
+			layout_used = layout_used, layout_reason = layout_reason }
+	end
+end
+
 function STAGE.finish(args, bs)
 	local built = bs.built or built_state(bs, args.result)
+	if not built.presentation then
+		pipeline.material_presentation(built, args.result, bs.cand and "compact" or "classic")
+	end
 	bs.built = nil
 	bs.stage = "done"
 	return finish(built, args, args.stamp_surface, args.force, bs.area)
@@ -846,6 +1103,7 @@ function pipeline.summary(built)
 	local out = { area = built.area, w = built.w, h = built.h, gp = built.gp,
 		belt_set = built.belt_set, pole = built.pole, mode = built.mode,
 		loader = built.loader, pipe = built.pipe, failures = built.failures }
+	out.presentation = built.presentation
 	-- compact engine report and the candidate's geometry
 	out.compact = built.compact
 	out.geometry = layout.geometry_digest(built.geometry)
@@ -870,6 +1128,9 @@ function pipeline.summary(built)
 	p.target_rates = plan.target_rates
 	p.waste_ports = plan.waste_ports
 	p.item_exports = plan.item_exports
+	p.material_items = plan.material_items
+	p.material_fluids = plan.material_fluids
+	p.material_sorters = plan.material_sorters
 	p.flows = plan.flows
 	p.sinks = plan.sinks
 	p.drain_exit = plan.drain_exit

@@ -6,14 +6,25 @@
 local gui = require("scripts.gui")
 local pipeline = require("scripts.pipeline")
 local jobs = require("scripts.jobs")
+local NEED_BUNDLE = pipeline.BUNDLE_REQUIRED
 
 -- Remote callers use the same pipeline as the planner and receive plain data.
---   remote.call("aether-architect", "solve", { plan_surface, force, targets, prefs })
+--   remote.call("aether-architect", "solve", { plan_surface, force, targets, prefs, material_routing })
 --     -> solver result (+ global_power), or { error, detail }
+--     When solving targets, use material_routing=true for explicit routing
+--     or material_routing="auto" to opt in to automatic routing selection. Auto
+--     can try an alternative to an automatically chosen recipe without adding
+--     external requirements. Inspect result.material_reason for the decision.
+--     An enabled plan has result.material_routing == "enabled" and can report
+--     planned per-copy input rates in result.material_external. Unsupported
+--     plans return material-routing-unsupported. Omit the option for standard
+--     routing; pass a previously solved result unchanged.
 --   remote.call("aether-architect", "build", { plan_surface, stamp_surface, force,
 --       result, targets, prefs, origin = {x, y}, keep = true, mode, trace,
 --       blueprint = <LuaItemStack, optional> })
 --     -> pipeline.summary(...): area, w, h, plan digest, routes, pipes, ...
+--        presentation.material_verified, when true, means the connections
+--        passed structural checks. It is not a measured throughput result.
 --     A missing `result` solves first (the result is returned as .result).
 remote.add_interface("aether-architect", {
 	version = function() return script.active_mods[script.mod_name] end,
@@ -34,6 +45,7 @@ remote.add_interface("aether-architect", {
 		end
 		local too_big = pipeline.plan_limit_error(args.result)
 		if too_big then return { error = too_big } end
+		if pipeline.classify(args.result) == "bundle" then return { error = NEED_BUNDLE } end
 		local ok, built = pcall(pipeline.build, args)
 		if not ok then return { error = tostring(built) } end
 		local thermal = built.plan and built.plan.heat
@@ -64,11 +76,33 @@ remote.add_interface("aether-architect", {
 		end
 		local too_big = pipeline.plan_limit_error(args.result)
 		if too_big then return { error = too_big } end
+		if pipeline.classify(args.result) == "bundle" then return { error = NEED_BUNDLE } end
 		local ok, id, err = pcall(jobs.start, { owner = "remote", args = args,
 			on_done = args.on_done, profile = args.profile,
 			blueprint_out = args.blueprint_out })
 		if not ok then return { error = "job-start: " .. tostring(id) } end
 		if not id then return { error = err or "job-start-failed" } end
+		return { id = id }
+	end,
+	-- Explicit mixed placement. Same id/status/cancel and callback as job_start;
+	-- the callback gets .bundle and optional .blueprint_book, never a partial .blueprint.
+	-- The book is a placement guide, not a kept stamp or automatic transport link.
+	-- Each member can include per-copy requested rates, structural verification
+	-- and warnings; its presence does not imply a measured output rate.
+	job_start_bundle = function(args)
+		local bad = jobs.check_args(args)
+		if bad then return { error = bad } end
+		if not args.result then
+			local solved, err, detail = pipeline.solve(args)
+			if not solved then return { error = err, detail = detail } end
+			args.result = solved
+		end
+		local too_big = pipeline.plan_limit_error(args.result)
+		if too_big then return { error = too_big } end
+		local ok, id, err, detail = pcall(jobs.start_bundle, { owner = "remote", args = args,
+			on_done = args.on_done, profile = args.profile, blueprint_out = args.blueprint_out })
+		if not ok then return { error = "job-start: " .. tostring(id) } end
+		if not id then return { error = err or "job-start-failed", detail = detail } end
 		return { id = id }
 	end,
 	-- a running job's progress (phase, slices, evaluations), nil once ended
@@ -96,6 +130,11 @@ script.on_configuration_changed(function(event)
 	-- remove their temporary entities before restoring the planner.
 	jobs.cancel_all("configuration")
 	if event.mod_changes[script.mod_name] then gui.remove_legacy_scratch() end
+	-- A cached preview belongs to the old prototypes and planner contract.
+	-- Keep targets, preferences, and any finished item waiting for delivery.
+	for _, state in pairs(storage.ui) do
+		state.result, state.solve_error, state.routing_issue = nil, nil, nil
+	end
 	-- Rebuild open planners to show any controls added by the update.
 	for _, player in pairs(game.players) do
 		if player.gui.screen["aether-architect-frame"] then gui.open(player) end
@@ -111,6 +150,8 @@ script.on_event(defines.events.on_player_left_game, function(event)
 end)
 script.on_event(defines.events.on_player_removed, function(event)
 	jobs.cancel_player(event.player_index, "removed")
+	local state = storage.ui and storage.ui[event.player_index]
+	if state then state.pending_delivery = nil end
 	gui.remove_scratch(event.player_index)
 end)
 

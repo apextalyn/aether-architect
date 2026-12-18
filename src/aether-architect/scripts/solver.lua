@@ -156,7 +156,7 @@ end
 -- fruit processing from introducing an import chain just to make spoilage.
 local OBTAINABLE
 local function choose_recipe(candidates, k, machines, prefer_nonburner,
-		self_ok, main_only)
+		self_ok, main_only, viable)
 	if not candidates then return nil end
 	local function pick(nonburner_only)
 		local best, bt -- bt = best's preference tuple
@@ -234,7 +234,7 @@ local function choose_recipe(candidates, k, machines, prefer_nonburner,
 					end
 					if better == nil then better = junk < bt.junk end
 				end
-				if better then
+				if better and (not viable or viable(proto)) then
 					t.junk = junk
 					best, bt = proto, t
 				end
@@ -290,8 +290,220 @@ function solver.target_surface_blocker(force, surface, target)
 	return blocker
 end
 
-function solver.solve(params)
+-- The typed plan only covers steady, single-temperature recipe streams.
+-- Leave probability, recycling and priming under the old path.
+local function steady_material_recipe(proto)
+	local inputs, outputs = {}, {}
+	for _, ing in ipairs(proto.ingredients) do
+		if ing.minimum_temperature or ing.maximum_temperature or ing.temperature then return false end
+		inputs[key(ing.type, ing.name)] = true
+	end
+	for _, product in ipairs(proto.products) do
+		local k = key(product.type, product.name)
+		if inputs[k] or outputs[k] or product.temperature
+			or protos.product_probability(product) < 1 then
+			return false
+		end
+		outputs[k] = true
+	end
+	return true
+end
+
+local function separated_fluid_recipe(proto, auto)
+	if not steady_material_recipe(proto) then return false end
+	for _, product in ipairs(proto.products) do
+		if product.type ~= "fluid" or (auto and not product.amount
+				and (not product.amount_min or product.amount_min ~= product.amount_max)) then
+			return false
+		end
+	end
+	if auto then
+		local seen = {}
+		for _, ingredient in ipairs(proto.ingredients) do
+			if ingredient.type ~= "fluid" or seen[ingredient.name] then return false end
+			seen[ingredient.name] = true
+		end
+	end
+	return true
+end
+
+-- Book final planned rates, not rated machine capacity. Keep the legacy
+-- maps intact; a capable builder uses this ledger for its covered keys.
+local function material_plan(result, provided, external, opened)
+	local flows, blocked, inputs = {}, {}, {}
+	local function flow(k)
+		if not flows[k] then
+			flows[k] = { required = 0, produced = 0, internal = 0,
+				external = 0, target = 0, surplus = 0, producers = {}, consumers = {}, transfers = {} }
+		end
+		return flows[k]
+	end
+	local function producer(k, step, kind, product_index, rate)
+		local f = flow(k)
+		f.produced = f.produced + rate
+		f.producers[#f.producers + 1] = {
+			step = step, kind = kind, product_index = product_index, rate = rate,
+			internal = 0, target = 0, surplus = 0,
+		}
+	end
+	local function consumer(k, step, kind, ingredient_index, rate)
+		inputs[step][#inputs[step] + 1] = k
+		local f = flow(k)
+		f.required = f.required + rate
+		f.consumers[#f.consumers + 1] = {
+			step = step, kind = kind, ingredient_index = ingredient_index,
+			rate = rate, internal = 0, external = 0,
+		}
+	end
+	for i, step in ipairs(result.steps) do
+		step.flow_id = i
+		inputs[i] = {}
+		local crafts = step.crafts_per_sec
+		if step.kind == "mine" then
+			-- The target's mining rate is reserved for its own blueprint.
+			producer(step.item, i, "mine_target", nil, crafts)
+		elseif step.kind == "spoil" then
+			blocked[step.item] = true
+			blocked[key("item", step.source_item)] = true
+		else
+			local proto = prototypes.recipe[step.recipe]
+			local fuel = step.fuel and key("item", step.fuel.name)
+			local steady = not (step.prime or step.seeder or step.loop_seeded or step.di)
+				and steady_material_recipe(proto)
+			if fuel then
+				for _, product in ipairs(proto.products) do
+					if key(product.type, product.name) == fuel then steady = false end
+				end
+				consumer(fuel, i, "fuel", nil, crafts * step.fuel.per_craft)
+				if not steady then blocked[fuel] = true end
+			end
+			for ii, ing in ipairs(proto.ingredients) do
+				local k = key(ing.type, ing.name)
+				consumer(k, i, "ingredient", ii, crafts * ing.amount)
+				if not steady then blocked[k] = true end
+			end
+			for pi, product in ipairs(proto.products) do
+				local k = key(product.type, product.name)
+				local amount = protos.product_amount(proto, pi, product, step.productivity)
+				producer(k, i, "recipe", pi, crafts * amount)
+				if not steady then blocked[k] = true end
+			end
+		end
+	end
+
+	-- A producer depending on the material it would supply is not a
+	-- cold-start source. Walk all possible producers, conservatively.
+	local function independent(step, k)
+		local todo, seen = { step }, { [step] = true }
+		while #todo > 0 do
+			for _, ik in ipairs(inputs[table.remove(todo)]) do
+				if ik == k then return false end
+				local f = flows[ik]
+				for _, p in ipairs(f and f.producers or {}) do
+					if p.kind ~= "mine_target" and not seen[p.step] then
+						seen[p.step] = true
+						todo[#todo + 1] = p.step
+					end
+				end
+			end
+		end
+		return true
+	end
+
+	for k in pairs(result.requested) do flow(k) end
+	for k, f in pairs(flows) do
+		if not blocked[k] then
+			local requested = result.requested[k] or 0
+			local need = requested
+			-- Reserve mine exports first, without making the same ore
+			-- available to the factory part of a mixed blueprint.
+			for _, p in ipairs(f.producers) do
+				if p.kind == "mine_target" then
+					p.target = math.min(need, p.rate)
+					need = need - p.target
+				end
+			end
+			for _, p in ipairs(f.producers) do
+				if p.kind == "recipe" then
+					p.target = math.min(need, p.rate)
+					need = need - p.target
+				end
+			end
+			f.target = requested - need
+			f.target_requested = requested
+			f.target_shortfall = need
+			local available, dependent = {}, false
+			if not (provided[k] or external[k]) and #f.consumers > 0 then
+				for i, p in ipairs(f.producers) do
+					if p.kind == "recipe" and p.rate - p.target > EPS then
+						if independent(p.step, k) then
+							available[#available + 1] = i
+						else
+							dependent = true
+						end
+					end
+				end
+			end
+			-- The endpoint arrays are ordered by final step and prototype
+			-- slot. These are booked shares, not a physical path per source.
+			local pi = 1
+			for ci, c in ipairs(f.consumers) do
+				local left = c.rate
+				while left > EPS and available[pi] do
+					local producer_index = available[pi]
+					local p = f.producers[producer_index]
+					local remaining = p.rate - p.target - p.internal
+					local share = math.min(left, remaining)
+					f.transfers[#f.transfers + 1] = {
+						producer = producer_index, consumer = ci, rate = share,
+					}
+					p.internal = p.internal + share
+					c.internal = c.internal + share
+					left = left - share
+					if remaining - share <= EPS then pi = pi + 1 end
+				end
+				c.external = left
+				if left > EPS then
+					c.external_reason = provided[k] and "provided"
+						or external[k] and "explicit" or "unproduced"
+				end
+				f.internal = f.internal + c.internal
+				f.external = f.external + c.external
+			end
+			-- A calculated residual is not evidence that downstream output
+			-- self-primes this network. Leave explicit outside inputs alone.
+			if dependent and f.external > EPS then f.cold_start_blocked = true end
+			for _, p in ipairs(f.producers) do
+				p.surplus = math.max(0, p.rate - p.target - p.internal)
+				f.surplus = f.surplus + p.surplus
+			end
+		end
+	end
+	for k in pairs(blocked) do flows[k] = nil end
+
+	-- If opening a multi-fluid recipe led to even one legacy-only port,
+	-- do not pass a half-supported attempt to the physical builder.
+	for _, step in ipairs(result.steps) do
+		if opened[step.recipe] then
+			local proto = prototypes.recipe[step.recipe]
+			for _, ports in ipairs{proto.products, proto.ingredients} do
+				for _, port in ipairs(ports) do
+					local k = key(port.type, port.name)
+					if not flows[k] then
+						return nil, { reason = "unsupported-material-mixed-mechanics", material = k }
+					end
+				end
+			end
+		end
+	end
+	return flows
+end
+
+local function solve(params, retry)
 	local surface, force = params.surface, params.force
+	local use_materials = params.material_routing == true
+	local material_auto = use_materials and params.material_auto == true
+	local opened = use_materials and {} or nil
 	local machines = build_machine_index(surface, force)
 	-- The optional policy ranks surface-compatible, visible machines by
 	-- buildability, fuel type, and tiles per productivity-adjusted craft.
@@ -318,6 +530,17 @@ function solver.solve(params)
 	local recipe_overrides = params.recipe_overrides or {}
 	local machine_overrides = params.machine_overrides or {}
 	local external = params.external or {}
+	-- A replay excludes one automatic choice at one material key only.
+	-- Keep both the explicit choices and the user-visible candidate list.
+	local function retry_allows(k, proto)
+		return not retry or retry.material ~= k or retry.recipe ~= proto.name
+	end
+	if use_materials then
+		-- Seeder planning can mark new inputs external. A declined opt-in
+		-- must retry with the caller's original choices, not that scratch map.
+		external = {}
+		for k, v in pairs(params.external or {}) do external[k] = v end
+	end
 	-- mined items ship in (see protos.mined_items); mined TARGETS become
 	-- drill fields (resolved below, once recipe overrides can be read)
 	local mined = protos.mined_items(surface)
@@ -740,9 +963,10 @@ function solver.solve(params)
 	end
 
 	-- Expand an internal fluid only if there is a usable source on this surface.
-	-- Reject barrel cycles. For automatic intermediate fluids, require a recipe
-	-- with one fluid product. On planets, also require local producers for its
-	-- item ingredients so supplies like offshore water can remain external.
+	-- Reject barrel cycles. Multiple intermediate fluid outputs need an
+	-- explicit selection, or the opt-in Auto collector and physical gate.
+	-- On planets, also require local producers for automatic item ingredients
+	-- so supplies like offshore water can remain external.
 	-- Platforms can build with imported items. Explicit recipe choices bypass
 	-- the local-producer requirement. Fluid targets bypass both requirements.
 	local space = false
@@ -751,14 +975,7 @@ function solver.solve(params)
 	for _, t in pairs(params.targets) do
 		if t.type == "fluid" then target_fluids[key(t.type, t.name)] = true end
 	end
-	local function fluid_expandable(k, explicit)
-		local selected = explicit or override_recipe(k)
-		if not selected and not target_fluids[k] and natives and natives[k] then
-			return false
-		end
-		local proto = selected
-			or choose_recipe(by_product[k], k, machines, fuel_items[k], self_ok)
-		if not proto then return false end
+	local function fluid_viable(k, proto, selected)
 		for _, ing in pairs(proto.ingredients) do
 			if chain_demands(key(ing.type, ing.name), k, {}) then
 				return false
@@ -769,7 +986,10 @@ function solver.solve(params)
 		for _, p in pairs(proto.products) do
 			if p.type == "fluid" then nf = nf + 1 end
 		end
-		if nf > 1 then return false end
+		if nf > 1 and not (use_materials and (selected or material_auto)
+				and separated_fluid_recipe(proto, not selected)) then
+			return false
+		end
 		if not space and not selected then
 			for _, ing in pairs(proto.ingredients) do
 				if (ing.type or "item") == "item" then
@@ -784,6 +1004,25 @@ function solver.solve(params)
 			end
 		end
 		return true
+	end
+
+	local function fluid_recipe(k, explicit, auto_filter)
+		local selected = explicit or override_recipe(k)
+		if selected then
+			if fluid_viable(k, selected, true) then return selected end
+			return nil
+		end
+		if not target_fluids[k] and natives and natives[k] then return nil end
+		local proto = choose_recipe(by_product[k], k, machines, fuel_items[k], self_ok, nil, auto_filter)
+		if not proto or fluid_viable(k, proto, false) then return proto end
+		if use_materials then
+			-- A higher-ranked cyclic recipe must not hide a usable source.
+			return choose_recipe(by_product[k], k, machines, fuel_items[k], self_ok, nil,
+				function(other)
+					return other ~= proto and (not auto_filter or auto_filter(other))
+						and fluid_viable(k, other, false)
+				end)
+		end
 	end
 
 	-- INGREDIENT cycles only: catalysts (cultivation eats its own
@@ -826,19 +1065,29 @@ function solver.solve(params)
 		return loop_cache[k]
 	end
 
-	local function drain()
+	-- Reserve direct targets before scheduling their inputs. Otherwise a
+	-- co-product demanded early can grow a targeted row before another
+	-- already-required row gets to contribute that same material.
+	local target_pending, reserved
+	if use_materials then
+		target_pending, pending = pending, {}
+		reserved = {}
+	end
+	local function drain(reserving)
+	local queue = reserving and target_pending or pending
 	for _ = 1, MAX_ITERATIONS do
 		-- pop the smallest key: deterministic regardless of hash order
 		local k
-		for pk in pairs(pending) do
+		for pk in pairs(queue) do
 			if k == nil or pk < k then k = pk end
 		end
 		if not k then break end
-		local rate = pending[k]
-		pending[k] = nil
+		local rate = queue[k]
+		queue[k] = nil
 
-		-- Drain banked byproducts first (this is what closes reprocessing loops).
-		local banked = surplus[k]
+		-- A declared outside supply is not paid from the co-product bank.
+		-- Otherwise draw the bank first; that still closes reprocessing loops.
+		local banked = not (use_materials and (provided[k] or external[k])) and surplus[k]
 		if banked and banked > EPS then
 			local used = math.min(banked, rate)
 			surplus[k] = banked - used
@@ -846,6 +1095,18 @@ function solver.solve(params)
 		end
 
 		if rate > EPS then
+			local auto_filter
+			if (reserved and not reserving) or (retry and retry.material == k) then
+				auto_filter = function(proto)
+					local targets = not reserving and reserved[proto.name]
+					-- An automatic side demand may use what a targeted
+					-- row already makes, never increase that row's other
+					-- target and outside feeds to create more co-product.
+					return (not targets or targets[k]) and retry_allows(k, proto)
+				end
+			end
+			local fluid = k:sub(1, 6) == "fluid/"
+			local approved = fluid and not (provided[k] or external[k]) and fluid_recipe(k, nil, auto_filter)
 			if provided[k] then
 				raw[k] = (raw[k] or 0) + rate
 			elseif external[k] then
@@ -860,24 +1121,30 @@ function solver.solve(params)
 				-- it (see protos.mined_items)
 				demanded[k] = true
 				missing[k] = (missing[k] or 0) + rate
-			elseif k:sub(1, 6) == "fluid/" and not fluid_expandable(k) then
+			elseif fluid and not approved then
 				-- fluids without a routable on-surface producer chain become
 				-- external inputs (infinity pipes at the consumers); see
-				-- fluid_expandable for the guards
+				-- fluid_viable for the guards
 				demanded[k] = true
 				missing[k] = (missing[k] or 0) + rate
 			else
 				demanded[k] = true
-				local proto = override_recipe(k)
+				local picked = override_recipe(k)
+				local proto = (use_materials and approved) or picked
 				if not proto then
 					proto = choose_recipe(by_product[k], k, machines,
-						fuel_items[k], self_ok)
+						fuel_items[k], self_ok, nil, auto_filter)
 					-- an AUTO pick whose chain needs k itself diverges
 					-- (platform carbon via coal: coal-synthesis eats
 					-- carbon) — ship k in instead, like fluids do
 					if proto and loops_back(proto, k) then proto = nil end
 				end
 				if proto then
+					if reserving then
+						local targets = reserved[proto.name] or {}
+						targets[k] = true
+						reserved[proto.name] = targets
+					end
 					-- built-in machine productivity scales products (the
 					-- validity checks above stay at prod 0, conservative)
 					local machine = machine_for(proto)
@@ -888,6 +1155,10 @@ function solver.solve(params)
 						order = order + 1
 						step = { proto = proto, crafts = 0, order = order,
 							item = k }
+						if use_materials then
+							step.recipe_choice = { reason = picked == proto and "manual" or "automatic",
+								material = k }
+						end
 						-- burner machines eat fuel per craft; the demand
 						-- rides the same worklist (biochambers making their
 						-- own nutrients converge: self-fuel ratio ~0.0125)
@@ -900,6 +1171,13 @@ function solver.solve(params)
 						steps[proto.name] = step
 					end
 					step.crafts = step.crafts + crafts
+					if opened and k:sub(1, 6) == "fluid/" then
+						local nf = 0
+						for _, product in ipairs(proto.products) do
+							if product.type == "fluid" then nf = nf + 1 end
+						end
+						if nf > 1 then opened[proto.name] = true end
+					end
 					for _, ing in pairs(proto.ingredients) do
 						local ik = key(ing.type, ing.name)
 						if ik ~= k then -- catalyst use of k is already netted out
@@ -966,6 +1244,7 @@ function solver.solve(params)
 		end
 	end
 	end
+	if use_materials then drain(true) end
 	drain()
 
 	-- CATALYST SEEDERS. A step that consumes its own product (bacteria
@@ -1231,7 +1510,7 @@ function solver.solve(params)
 		raw = raw,
 		missing = missing,
 		surplus = surplus,
-		unconverged = next(pending) ~= nil,
+		unconverged = next(pending) ~= nil or (target_pending ~= nil and next(target_pending) ~= nil),
 		edges = edges,
 	}
 	for _, name in ipairs{"constant-combinator", "decider-combinator"} do
@@ -1253,7 +1532,7 @@ function solver.solve(params)
 		local list = {}
 		for _, proto in ipairs(by_product[k] or {}) do
 			if recipe_machine(machines, proto) and net_output_per_craft(proto, k) > EPS
-				and (k:sub(1, 6) ~= "fluid/" or fluid_expandable(k, proto)) then
+				and (k:sub(1, 6) ~= "fluid/" or fluid_recipe(k, proto)) then
 				list[#list + 1] = proto.name
 			end
 		end
@@ -1273,11 +1552,20 @@ function solver.solve(params)
 	for _, step in pairs(steps) do list[#list + 1] = step end
 	table.sort(list, function(a, b) return a.order < b.order end)
 
-	local produces = {}
+	local produces, other_producers = {}, use_materials and {} or nil
 	for i, step in ipairs(list) do
 		for _, p in pairs(step.proto.products) do
 			local pk = key(p.type, p.name)
-			produces[pk] = produces[pk] or i
+			local first = produces[pk]
+			if not first then
+				produces[pk] = i
+			elseif other_producers and first ~= i and not (provided[pk] or external[pk]) then
+				-- The material builder may need every source above its sinks.
+				-- Do not create a new dependency for a declared external input.
+				local more = other_producers[pk] or {}
+				if more[#more] ~= i then more[#more + 1] = i end
+				other_producers[pk] = more
+			end
 		end
 	end
 	local indeg, consumers = {}, {}
@@ -1287,10 +1575,20 @@ function solver.solve(params)
 	end
 	for i, step in ipairs(list) do
 		for _, ing in pairs(step.proto.ingredients) do
-			local p = produces[key(ing.type, ing.name)]
+			local ik = key(ing.type, ing.name)
+			local p = produces[ik]
 			if p and p ~= i then
 				consumers[p][#consumers[p] + 1] = i
 				indeg[i] = indeg[i] + 1
+			end
+			local more = other_producers and other_producers[ik]
+			if more then
+				for _, j in ipairs(more) do
+					if j ~= i then
+						consumers[j][#consumers[j] + 1] = i
+						indeg[i] = indeg[i] + 1
+					end
+				end
 			end
 		end
 	end
@@ -1370,7 +1668,8 @@ function solver.solve(params)
 			for _, ingredient in ipairs(step.proto.ingredients) do
 				if not missing[key(ingredient.type, ingredient.name)] then all_external = false break end
 			end
-			if all_external and not step.seeder and exported and (not mode or mode == 0) and count >= 2 and count <= 10
+			if not use_materials and all_external and not step.seeder and exported
+				and (not mode or mode == 0) and count >= 2 and count <= 10
 				and (count - 1) * crafts_per_machine >= crafts * 0.95
 				and not edges[step.item] and #step.proto.products == 1 then
 				count = count - 1
@@ -1397,6 +1696,7 @@ function solver.solve(params)
 				-- unlimited-fed rows at capacity, layout.lua cap_rate)
 				crafts_per_machine = crafts_per_machine,
 				item = step.item,
+				recipe_choice = step.recipe_choice,
 				fuel = step.fuel,
 				seeder = step.seeder,
 				prime = step.prime,
@@ -1616,6 +1916,89 @@ function solver.solve(params)
 	end
 	-- Report slot-model calls, including those made while counting machines.
 	result.anat_calls = anat_ctx and anat_calls or nil
+	if use_materials then
+		local flows, failure
+		if result.unconverged then
+			failure = { reason = "material-solver-unconverged" }
+		else
+			flows, failure = material_plan(result, provided, external, opened)
+		end
+		if not flows then
+			local legacy = {}
+			for k, v in pairs(params) do legacy[k] = v end
+			legacy.material_routing = false
+			local fallback = solve(legacy)
+			if material_auto then fallback.material_plan_error = failure end
+			return fallback
+		end
+		result.flow_v, result.material_flows = 1, flows
+	end
+	return result
+end
+
+function solver.solve(params)
+	return solve(params)
+end
+
+local function outside(result, k)
+	local flow = result.material_flows[k]
+	if flow then return flow.external end
+	return (result.raw[k] or 0) + (result.missing[k] or 0)
+end
+
+-- Retry one failed physical candidate from the original inputs, not by
+-- replacing a recipe on an existing ledger. The caller still has to verify
+-- the new candidate's physical outlet/inlet obligations and construction.
+function solver.material_alternative(params, rejected, step_id)
+	local step = rejected.steps[step_id]
+	local choice = step and step.recipe_choice
+	if params.material_routing ~= true or rejected.flow_v ~= 1
+		or not choice or choice.reason ~= "automatic" then
+		return nil, "no-automatic-retry"
+	end
+	for _, name in pairs(params.recipe_overrides or {}) do
+		if name == step.recipe then return nil, "no-automatic-retry" end
+	end
+	local result = solve(params, { material = choice.material, recipe = step.recipe })
+	if result.flow_v ~= 1 or result.unconverged then return nil, "no-material-plan" end
+
+	local replaced, choices = false, {}
+	for _, st in ipairs(result.steps) do
+		if st.recipe_choice then
+			choices[st.recipe_choice.material] = st
+			if st.recipe_choice.material == choice.material and st.recipe ~= step.recipe then
+				replaced = true
+			end
+		end
+	end
+	if not replaced then return nil, "no-alternative-recipe" end
+	for _, st in ipairs(rejected.steps) do
+		local chosen = st.recipe_choice
+		if chosen and chosen.reason == "manual" then
+			local kept = choices[chosen.material]
+			if not kept or kept.recipe ~= st.recipe or kept.machine ~= st.machine then
+				return nil, "changed-manual-recipe"
+			end
+		end
+	end
+	for k, rate in pairs(rejected.requested) do
+		local f = result.material_flows[k]
+		if not f or math.abs((result.requested[k] or 0) - rate) > EPS or f.target_shortfall > EPS then
+			return nil, "changed-target"
+		end
+	end
+	for k in pairs(result.requested) do
+		if not rejected.requested[k] then return nil, "changed-target" end
+	end
+	for k, f in pairs(result.material_flows) do
+		if f.external > outside(rejected, k) + EPS then return nil, "increased-external" end
+	end
+	for k in pairs(result.raw) do
+		if outside(result, k) > outside(rejected, k) + EPS then return nil, "increased-external" end
+	end
+	for k in pairs(result.missing) do
+		if outside(result, k) > outside(rejected, k) + EPS then return nil, "increased-external" end
+	end
 	return result
 end
 

@@ -3,6 +3,7 @@
 -- routers make the connections after the rows are placed.
 
 local protos = require("scripts.protos")
+local material = require("scripts.material")
 
 local layout = {}
 
@@ -255,6 +256,7 @@ local function step_geometry(step, ctx, si)
 	local mw, mh = protos.footprint(prototypes.entity[step.machine])
 	local recipe = step_recipe(step)
 	local cand = ctx and ctx.cand
+	local material_row = ctx and ctx.material and ctx.material.by_step[step.flow_id]
 	local a9 = (cand and cand.platform_pitch and ctx.global_power) and true or false
 	-- a FULL catalyst ingredient (returns cover consumption) never rides an
 	-- input belt: a dedicated reverse inserter re-picks it from the
@@ -277,6 +279,13 @@ local function step_geometry(step, ctx, si)
 		else
 			fluid_names[#fluid_names + 1] = ing.name
 		end
+	end
+	if material_row and material_row.kind == "fluid" then
+		-- The prototype's opposite input/output faces get disjoint stubs.
+		-- The piper joins each material independently, including surplus.
+		return { mw = mw, mh = mh, pitch = mw + 1, extra_rows = 0,
+			row_cap = step.count, supported = 0, ings = ings, fluid_names = fluid_names,
+			out_items = 0, out_names = {}, fluid_out = {}, material_row = material_row }
 	end
 	table.sort(ings, function(a, b)
 		if a.amount ~= b.amount then return a.amount > b.amount end
@@ -903,6 +912,7 @@ local function step_geometry(step, ctx, si)
 		+ (header2 and 3 or 0)
 		+ (fluid_out and fluid_out.manifold and fluid_out.drop and 1 or 0)
 		+ (header_drop and 2 or 0)
+		+ (material_row and material_row.kind == "item" and 2 or 0)
 	-- A8 chest pair (compact): with both belted ingredients chest-fed, the
 	-- ing-2 chest sits beside the ing-1 chest on the near row and the
 	-- CONFIGURED inserter feeds from it, so the far row disappears. Only
@@ -1021,7 +1031,7 @@ local function step_geometry(step, ctx, si)
 	return { mw = mw, mh = mh, two = two, spur = spur, lane2 = lane2,
 		spur_i = spur_i, header2 = header2, ings_order = ings_order,
 		extended = extended, supported = supported,
-		header = header,
+		material_row = material_row, header = header,
 		flank = flank, fluid_out = fluid_out, fluid_junk = fluid_junk,
 		pitch = pitch, extra_rows = extra_rows, fin = fin,
 		header_manifold = header_manifold, header_facing = header_facing,
@@ -1093,6 +1103,7 @@ local function plan_margin(steps, ctx)
 	if not (ctx and ctx.belt_ips) then return MARGIN_X end
 	local extra, crowded = extra_trunks(steps, ctx.belt_ips)
 	local m = MARGIN_X + 2 * math.min(extra, EXTRA_MARGIN_LIMIT)
+	if ctx.material then m = math.max(m, 10) end
 	-- the twin drain columns (exit + gap + east collector) permanently
 	-- occupy the three outermost east columns, and their feeder hops
 	-- cross the margin: extra working corridors. Spoilage-class drains
@@ -1500,6 +1511,7 @@ end
 layout.spur_pairable = spur_pairable
 
 local function pairable(geo, step, spur_ok)
+	if geo.material_row then return false end
 	if geo.spur then
 		return (spur_ok and spur_pairable(geo, step)) or false
 	end
@@ -1517,6 +1529,7 @@ layout.pairable = pairable
 -- for fluid products, catalysts, spoil buffers, starters, and rows with
 -- side feeds or burner fuel. These rely on the standard connection positions.
 local function flow_reason(geo, step, internal_demanded, tracked)
+	if geo.material_row then return "material_collector" end
 	if geo.out_items <= 0 then return "no_item_output" end
 	if geo.fluid_out then return "fluid_out" end
 	if geo.catalyst then return "catalyst" end
@@ -1641,7 +1654,7 @@ local function di_pair(steps, geos, cand, ctx, si_c, si_p, why)
 	-- against the geometry the stamp will lay out)
 	for _, g in ipairs({ gp, gc }) do
 		local spur_ok = (g == gc) and c_reduced
-		if g.extended or (g.lane2 and not spur_ok) or g.chest_pair or (g.spur and not spur_ok)
+		if g.material_row or g.extended or (g.lane2 and not spur_ok) or g.chest_pair or (g.spur and not spur_ok)
 			or g.spur_drain or g.header
 			or g.flank or g.fluid_out or g.fluid_junk or g.catalyst
 			or g.seeder then
@@ -2225,6 +2238,7 @@ end
 local function exact_block_h(geo, ctx)
 	local h = geo.mh + (geo.two and 5 or 4) + (geo.header and 2 or 0) + (geo.extended and 1 or 0)
 		+ (geo.header2 and 3 or 0)
+		+ (geo.material_row and geo.material_row.kind == "item" and 2 or 0)
 	-- A8 chest pair (compact): no far row
 	if geo.chest_pair then h = h - 1 end
 	if geo.spur_drain and not geo.seeder then
@@ -2456,6 +2470,7 @@ function layout.geometry(steps, ctx)
 	local west = cand.west or margin
 	local east = cand.east or margin
 	local will_drain = layout.needs_drain(steps, sctx)
+	if sctx.material then east = math.max(east, will_drain and 10 or 7) end
 	-- S10 (DESIGN 4.7): a candidate with a packed far row gets the full
 	-- four-column west margin (A stamps at bx-4 = x0): the enumeration
 	-- pins cand.west from the margin seeds, so the raise belongs on the
@@ -3497,10 +3512,11 @@ function layout.stamp(params)
 		local mctx = { belt_ips = params.belt_set.items_per_sec,
 			externals = externals, loader = loader_name ~= nil,
 			pipe = params.pipe ~= nil, classic_extra = params.classic_extra, heating = params.ctx and params.ctx.heating,
-			targets = params.ctx and params.ctx.targets, edges = params.ctx and params.ctx.edges }
+			targets = params.ctx and params.ctx.targets, edges = params.ctx and params.ctx.edges,
+			material = params.ctx and params.ctx.material }
 		local full = plan_margin(params.steps, mctx)
-		if full ~= margin and stamp_extent(params.steps, width, mctx,
-			margin, mixed) > y1 - y0 then
+		if mctx.material or (full ~= margin and stamp_extent(params.steps, width, mctx,
+			margin, mixed) > y1 - y0) then
 			margin = full
 		end
 		bx = x0 + margin
@@ -3737,8 +3753,9 @@ function layout.stamp(params)
 	-- produced fluids get a plain pipe registered as a PIPE SINK — the
 	-- piper connects it to the producer block's export header afterward
 	local function fluid_supply(fname, x, y)
+		local pe
 		if fluid_consumed[fname] then
-			local pe = place(surface, force, PIPE, x + 0.5, y + 0.5, nil, nil, real)
+			pe = place(surface, force, PIPE, x + 0.5, y + 0.5, nil, nil, real)
 			if pe then plan.placed = plan.placed + 1
 			else plan.failed = plan.failed + 1 end
 			plan.pipe_sinks[#plan.pipe_sinks + 1] =
@@ -3749,7 +3766,7 @@ function layout.stamp(params)
 			-- place(nil) here and counts the expected failure
 			plan.manual_supply = plan.manual_supply + 1
 		else
-			local pe = place(surface, force, params.pipe,
+			pe = place(surface, force, params.pipe,
 				x + 0.5, y + 0.5, nil, nil, real)
 			if pe then
 				plan.placed = plan.placed + 1
@@ -3765,6 +3782,7 @@ function layout.stamp(params)
 		end
 		block(x, y)
 		plan.pipes = plan.pipes + 1
+		return pe
 	end
 
 	-- sinks carry a CONSUMER-FIRST order (steps list order, then row/slot
@@ -3782,6 +3800,7 @@ function layout.stamp(params)
 	-- and plan.slots, every priced inserter for the slot audit (V13)
 	local blk_i = 0
 	local function tag(sink, slot_kind, blk)
+		if slot_kind == "near" or slot_kind == "far" or slot_kind == "spur" then sink.step = cur_si end
 		if compact then
 			sink.slot = slot_kind
 			sink.blk = blk or blk_i
@@ -3967,6 +3986,7 @@ function layout.stamp(params)
 		externals = externals, loader = loader_name ~= nil,
 		pipe = params.pipe ~= nil, classic_extra = params.classic_extra,
 		heating = params.ctx and params.ctx.heating,
+		material = params.ctx and params.ctx.material,
 		targets = params.ctx and params.ctx.targets, edges = params.ctx and params.ctx.edges }
 	-- Keep the longer leads where pipes and belts share the routing grid.
 	local short_runout = not compact and not crowded and not geo_ctx.heating
@@ -4001,6 +4021,8 @@ function layout.stamp(params)
 		-- one, the third the side spur - must match solver effective_crafts)
 		-- (compact: G's own step geometry, the one its heights came from)
 		local geo = compact and G.geos[si] or step_geometry(step, geo_ctx)
+		local item_side = geo.material_row and geo.material_row.kind == "item" and geo.material_row
+		local liquid_row = geo.material_row and geo.material_row.kind == "fluid" and geo.material_row
 		local mw, mh = geo.mw, geo.mh
 		local two, spur, pitch = geo.two, geo.spur, geo.pitch
 		-- S10 (DESIGN 4.7): the lane2 flag is the stamp's packed-far-row
@@ -4023,6 +4045,7 @@ function layout.stamp(params)
 				end
 			end
 		end
+		if liquid_row then fluids_served = #geo.fluid_names end
 		if geo.header_manifold then
 			-- S8b margin manifold: every fluid is served by its own tap
 			-- column in the west margin band (tap cells stamped per row;
@@ -4056,6 +4079,20 @@ function layout.stamp(params)
 			end
 		end
 		local out_items = protos.item_output(recipe_proto, step_prod(step, recipe_proto))
+		local product_item = out_product and out_product.type == "item" and prototypes.item[out_product.name]
+		local sole_product = product_item and product_item.get_spoil_ticks() == 0
+			and #recipe_proto.products == 1 and out_product.amount and out_product.amount > 0
+			and protos.product_probability(out_product) == 1
+			and not geo.catalyst and not item_side and not step.seeder and not step.prime
+			and not step.fuel and not step.di and not step.loop_seeded and not raw_ext[out_key]
+			and out_key or nil
+		local internal_ingredient, internal_count = nil, 0
+		if sole_product then
+			for _, ing in ipairs(recipe_proto.ingredients) do
+				local key = ing.type .. "/" .. ing.name
+				if not externals[key] then internal_ingredient, internal_count = key, internal_count + 1 end
+			end
+		end
 
 		local per_row = math.max(1, math.min(
 			math.floor((width - 2 * margin) / pitch), geo.row_cap))
@@ -4211,6 +4248,7 @@ function layout.stamp(params)
 					plan.sinks[#plan.sinks + 1] = { item = item_key,
 						cells = cells, serve_x = serve_x,
 						headon = headon or nil,
+						product = internal_count == 1 and internal_ingredient == item_key and sole_product or nil,
 						order = sink_order(),
 						rate = row_crafts * (amount or 1) }
 					tag(plan.sinks[#plan.sinks], headon and "near" or "far")
@@ -4347,6 +4385,7 @@ function layout.stamp(params)
 				return nil
 			end
 			local function row_facing(geo)
+				if liquid_row then return liquid_row.facing end
 				if geo.fluid_out
 					and (geo.fluid_out.fout or geo.fluid_out.drop) then
 					-- outputs must meet the east riser (or drop south
@@ -5039,7 +5078,9 @@ function layout.stamp(params)
 						end
 					end
 				end
-				if geo.fluid_out then
+				if liquid_row then
+					material.connect_fluid_boxes(machine, liquid_row, left, r_mach, put, block, fluid_supply, plan)
+				elseif geo.fluid_out then
 					-- no output inserter: the product is a fluid. Per
 					-- machine, an east RISER of plain pipes connects every
 					-- output connection and dives to the export header on
@@ -5298,7 +5339,9 @@ function layout.stamp(params)
 				end
 			end
 
-			if geo.fluid_out then
+			if liquid_row then
+				-- Each actual box was registered separately as an output source.
+			elseif geo.fluid_out then
 				-- EXPORT HEADER instead of an output belt: plain pipes
 				-- along the output row join every machine's riser and run
 				-- into the margin. Never registered as a router flow:
@@ -5374,6 +5417,10 @@ function layout.stamp(params)
 			if head_x then
 				out_right = head_x
 			end
+			if item_side then
+				out_right = math.min(right + 1, x1 - (will_drain and 11 or 8))
+				assert(out_right >= last_drop, "material splitter has no clear run-out: " .. item_side.key)
+			end
 			-- catalyst blocks reserve the belt tail (west of the first drop)
 			-- as a SINK: seeder/priming flow enters there and rides east past
 			-- every re-pickup before the surplus continues to the consumers.
@@ -5421,6 +5468,11 @@ function layout.stamp(params)
 							port = (x <= last_drop) or nil }
 					end
 				end
+				if item_side then
+					cells = material.split_item_row(surface, force, area, plan, params.belt_set,
+						item_side, out_right + 1, r_out, row_crafts / step.crafts_per_sec, block, #row_sizes == 1)
+					out_right = cells[#cells].x
+				end
 			end
 			if geo.catalyst and first_src > bx
 				and primed["item/" .. geo.catalyst.name] then
@@ -5442,6 +5494,13 @@ function layout.stamp(params)
 				local reg_key, src_rate = out_key,
 					row_crafts * (out_items
 						- (geo.catalyst and geo.catalyst.repick or 0))
+				if item_side then
+					for i, p in ipairs(recipe_proto.products) do
+						if p.type == "item" and p.name == item_side.main then
+							src_rate = row_crafts * protos.product_amount(recipe_proto, i, p, step_prod(step, recipe_proto))
+						end
+					end
+				end
 				if geo.seeder and out_product and step.prime then
 					-- catalyst seeders trickle into the separate PRIMING
 					-- network (catalyst tails). FUEL seeders skip this:
@@ -5506,12 +5565,14 @@ function layout.stamp(params)
 						flow = { sources = {} }
 						plan.flows[reg_key] = flow
 					end
-					local cur = compact and layout.unlimited_cap_rate(step,
+					local cur = compact and not item_side and layout.unlimited_cap_rate(step,
 						recipe_proto, geo, { cand = true, externals = raw_ext })
 					local src = {
 						cells = cells,
 						head = { x = out_right, y = r_out },
 						rate = src_rate,
+						step = sole_product and reg_key == sole_product and cur_si or nil,
+						from_outside = sole_product and reg_key == sole_product and internal_count == 0 or nil,
 						-- the row's full-speed rate (V14 capacity)
 						cap_rate = (cur and reg_key == out_key) and (cur * n) or nil,
 						extfed = fed or nil,
@@ -5555,7 +5616,7 @@ function layout.stamp(params)
 			-- horizontal fluid header: a pipe run the width of the block,
 			-- T-ing into each machine's vertical drop, with ONE supply point
 			-- (infinity pipe when available) at the west end
-			local bottom = r_out + (geo.extended and 1 or 0)
+			local bottom = r_out + (geo.extended and 1 or item_side and 2 or 0)
 			-- the spur-drain collection belt is part of the block (its own
 			-- extra row): the channel's side-load row below stays free
 			if spur_drains[1] then bottom = r_out + 2 end

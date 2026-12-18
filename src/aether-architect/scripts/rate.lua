@@ -222,7 +222,8 @@ local function waste_outlets(args, surface, area, plan, belt_set)
 						outlets[key] = product.name
 					elseif step.rate_target and requested[key] and edges[key] then
 						outlets[key] = false
-					elseif mixed and edges[key] and not requested[key] then
+					elseif mixed and edges[key] and not requested[key]
+					and not (plan.material_items and plan.material_items[key]) then
 						local demand = 0
 						for _, amount in pairs(edges[key]) do demand = demand + amount end
 						local yield = protos.product_amount(recipe, i, product, step.productivity)
@@ -329,6 +330,9 @@ function rate.apply(args, surface, area, plan, belt_set, output_ports)
 	end
 
 	local warnings = waste_outlets(args, surface, area, plan, belt_set)
+	for _, port in ipairs(plan.material_item_exports or {}) do
+		plan.item_exports[#plan.item_exports + 1] = port
+	end
 	for _, port in ipairs(output_ports or {}) do
 		local e = surface.find_entities_filtered{
 			position = {port.x + 0.5, port.y + 0.5}, force = args.force,

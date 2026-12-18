@@ -54,6 +54,80 @@ function supply.decorate(args, bs, surface)
       end end
     end
   end
+  local function matches_connection(entity, target, kind)
+    if not entity then return false end
+    for _,c in ipairs(entity.get_fluid_box_pipe_connections(1)) do
+      if c.target == target and c.connection_type == kind then return true end
+    end
+    return false
+  end
+
+  -- A buried port can stay inside the factory when it retains the only
+  -- original connection and has a separate, verified underground partner.
+  local function inward_consumer(old, port, v)
+    local target
+    for _,c in ipairs(old.get_fluid_box_pipe_connections(1)) do
+      if c.target and c.target.valid then
+        local pos = c.target_position
+        if target or c.connection_type ~= "normal" or not pos
+          or math.floor(pos.x) ~= port.x-v.dx or math.floor(pos.y) ~= port.y-v.dy then
+          return nil
+        end
+        target=c.target
+      end
+    end
+    return target
+  end
+
+  local function extend(port, choices, interior)
+    local old=assert(surface.find_entity("pipe",{port.x+0.5,port.y+0.5}))
+    for _,c in ipairs(choices) do
+      local v=c.v
+      local consumer
+      local inward
+      if interior then
+        consumer=inward_consumer(old,port,v)
+      else
+        inward=surface.find_entities_filtered{position={port.x-v.dx+0.5,port.y-v.dy+0.5},type={"pipe","pipe-to-ground","assembling-machine"}}
+      end
+      if consumer or (inward and next(inward)) then
+        for span=2,10 do
+          local x,y=port.x+v.dx*span,port.y+v.dy*span
+          local direction=(v.direction+8)%16
+          if inside(x,y)==interior and not blocked[key(x,y)]
+            and surface.can_place_entity{name="pipe-to-ground",position={x+0.5,y+0.5},direction=interior and direction or nil,force=args.force}
+            and clear_fluid(x+v.dx,y+v.dy,port)
+            and clear_fluid(x+2*v.dx,y+2*v.dy,port) then
+            local from={x=port.x+0.5,y=port.y+0.5}
+            old.destroy()
+            local near=surface.create_entity{name="pipe-to-ground",position=from,direction=v.direction,force=args.force}
+            if not interior then assert(near) end
+            local far=surface.create_entity{name="pipe-to-ground",position={x+0.5,y+0.5},direction=direction,force=args.force}
+            if not interior then assert(far) end
+            if not interior or (near and far and matches_connection(near,consumer,"normal")
+              and matches_connection(near,far,"underground") and matches_connection(far,near,"underground")) then
+              plan.placed=plan.placed+1;block(x,y)
+              port.x,port.y,port.direction=x,y,v.direction
+              port.approach={x=x+v.dx,y=y+v.dy}
+              reserve_fluid(x+v.dx,y+v.dy,port.name)
+              reserve_fluid(x+2*v.dx,y+2*v.dy,port.name)
+              area.left_top={x=math.min(area.left_top.x,x),y=math.min(area.left_top.y,y)}
+              area.right_bottom={x=math.max(area.right_bottom.x,x+1),y=math.max(area.right_bottom.y,y+1)}
+              bs.width=area.right_bottom.x-area.left_top.x;bs.height=area.right_bottom.y-area.left_top.y
+              return true
+            end
+            -- Another underground endpoint may claim one of the new mouths.
+            -- Leave the original factory unchanged before trying another cell.
+            if near then near.destroy() end
+            if far then far.destroy() end
+            old=assert(surface.create_entity{name="pipe",position=from,force=args.force})
+          end
+        end
+      end
+    end
+  end
+
+  local deferred={}
   for _, port in ipairs(plan.supply_ports) do
     if port.type == "item" then
       assert(not port.rate or port.rate <= bs.belt_set.items_per_sec + 1e-7,
@@ -78,37 +152,16 @@ function supply.decorate(args, bs, surface)
           break
         end
       end
-      if not port.approach then
-        -- Close adjacent fluid headers off with a short underground connection.
-        -- Its remote mouth is staggered outside the existing bbox, not on another header.
-        local old=assert(surface.find_entity("pipe",{port.x+0.5,port.y+0.5}))
-        for _,c in ipairs(choices)do
-          if port.approach then break end
-          local inward=surface.find_entities_filtered{position={port.x-c.v.dx+0.5,port.y-c.v.dy+0.5},type={"pipe","pipe-to-ground","assembling-machine"}}
-          if next(inward)then for span=2,10 do
-            local x,y=port.x+c.v.dx*span,port.y+c.v.dy*span
-            if not inside(x,y) and not blocked[key(x,y)]
-              and surface.can_place_entity{name="pipe-to-ground",position={x+0.5,y+0.5},force=args.force}
-              and clear_fluid(x+c.v.dx,y+c.v.dy,port)
-              and clear_fluid(x+2*c.v.dx,y+2*c.v.dy,port)then
-              old.destroy()
-              assert(surface.create_entity{name="pipe-to-ground",position={port.x+0.5,port.y+0.5},direction=c.v.direction,force=args.force})
-              assert(surface.create_entity{name="pipe-to-ground",position={x+0.5,y+0.5},direction=(c.v.direction+8)%16,force=args.force})
-              plan.placed=plan.placed+1;block(x,y)
-              port.x,port.y,port.direction=x,y,c.v.direction
-              port.approach={x=x+c.v.dx,y=y+c.v.dy}
-              reserve_fluid(x+c.v.dx,y+c.v.dy,port.name)
-              reserve_fluid(x+2*c.v.dx,y+2*c.v.dy,port.name)
-              area.left_top={x=math.min(area.left_top.x,x),y=math.min(area.left_top.y,y)}
-              area.right_bottom={x=math.max(area.right_bottom.x,x+1),y=math.max(area.right_bottom.y,y+1)}
-              bs.width=area.right_bottom.x-area.left_top.x;bs.height=area.right_bottom.y-area.left_top.y
-              break
-            end
-          end end
-        end
+      if not port.approach and not extend(port,choices,false) then
+        deferred[#deferred+1]={port=port,choices=choices}
       end
-      assert(port.approach,"No free external pipe connection: " .. port.name)
     end
+  end
+  -- Reserve the normal ports first. A buried interior exit must not take
+  -- the only approach of an input on the next machine in the same row.
+  for _,entry in ipairs(deferred) do
+    assert(extend(entry.port,entry.choices,true),
+      "No free external pipe connection: " .. entry.port.name)
   end
 end
 
@@ -116,10 +169,17 @@ end
 function supply.displays(surface, force, area, plan, ru)
   local function key(x,y) return x .. ":" .. y end
   local ports, labels = {}, {}
-  local function collect(group, label)
+  local function collect(group, label, surplus)
     for _,p in ipairs(group or {})do
-      ports[#ports+1]=p
-      labels[p]=label
+      if surplus == nil or surplus == (p.role == "surplus") then
+        ports[#ports+1]=p
+        labels[p]=label
+        if p.role == "supplement" then
+          labels[p]=string.format(ru and "Доп. вход %.3g/мин" or "Supplement %.3g/min",p.rate*60)
+        elseif p.role == "surplus" then
+          labels[p]=string.format(ru and "Избыток: отвод %.3g/мин" or "Surplus: drain %.3g/min",p.rate*60)
+        end
+      end
     end
   end
   collect(plan.supply_ports, ru and "Вход" or "Input")
@@ -130,13 +190,15 @@ function supply.displays(surface, force, area, plan, ru)
       p.watts/1e6,p.temperature)
     ports[#ports+1]=p
   end
-  local required=#ports
   local output=ru and "Выход" or "Output"
-  collect(plan.item_exports,output)
   for _,port in ipairs(plan.fluid_exports or {})do
     port.name,port.type,port.direction=port.fluid,"fluid",defines.direction.south
   end
-  collect(plan.fluid_exports,output)
+  collect(plan.item_exports,output,true)
+  collect(plan.fluid_exports,output,true)
+  local required=#ports
+  collect(plan.item_exports,output,false)
+  collect(plan.fluid_exports,output,false)
   local outward,ends,lanes={},{},{}
   for _,v in ipairs(vectors)do outward[v.direction]=v;lanes[v.direction]={} end
   for _,p in ipairs(ports)do

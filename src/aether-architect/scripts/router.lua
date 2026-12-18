@@ -594,7 +594,7 @@ end
 -- updates the grid, so a failed routing pass can be thrown away and re-run in
 -- a different order (mini rip-up-and-reroute). The winning pass's ops are
 -- emitted at the very end.
-local function commit(g, net, pieces, ctx)
+local function commit(g, net, pieces, ctx, prefer_existing)
 	local bs = ctx.belt_set
 	local ops = ctx.ops
 	local last_ug_in
@@ -625,9 +625,11 @@ local function commit(g, net, pieces, ctx)
 			ops[#ops + 1] = { remove_belt = true, x = p.px, y = p.py }
 			ops[#ops + 1] = { remove_belt = true, x = p.sx, y = p.sy }
 			local priority
-			if p.cell and net.sparse then
+			if p.cell and (net.sparse or prefer_existing ~= nil) then
 				local branch_side = (p.sx - p.px) * DY[p.dir] - (p.sy - p.py) * DX[p.dir]
-				priority = branch_side < 0 and "left" or "right"
+				local left = branch_side < 0
+				if prefer_existing == false then left = not left end
+				priority = left and "left" or "right"
 			end
 			ops[#ops + 1] = { name = bs.splitter,
 				x = (p.px + p.sx) / 2, y = (p.py + p.sy) / 2,
@@ -1013,6 +1015,7 @@ function router.route_pass(params, rs, budget)
 				add_source(item, { cells = s.cells, head = s.head,
 					dir = (s.dir and GAME2D[s.dir]) or EAST,
 					is_row = true, rate = s.rate, lanes = s.lanes,
+					step = s.step, from_outside = s.from_outside,
 					extfed = s.extfed, cap_rate = s.cap_rate,
 					lane_seg = s.lane_seg })
 			end
@@ -1117,11 +1120,12 @@ function router.route_pass(params, rs, budget)
 			if params.count_h then g.hwork = 0 end
 			a = {g = g, sources = sources, nets = {}, pos = 1, target = 1,
 				ctx = {ops = {}, belt_set = params.belt_set}, failed = {},
-				reasons = {}, unmerged = {}, last_pos = {}, sink_lists = {},
+				reasons = {}, unmerged = {}, last_pos = {}, sink_lists = {}, passive_items = {},
 				result = {total = 0, passive = 0, routed = 0, unrouted = {},
 					merged = 0, unmerged = 0, passes = pass, chest_fed = 0}}
 			for i, sink in ipairs(plan.sinks) do
 				if sink.passive then
+					a.passive_items[sink.item] = true
 					a.result.passive = a.result.passive + 1
 				else
 					a.result.total = a.result.total + 1
@@ -1162,6 +1166,45 @@ function router.route_pass(params, rs, budget)
 			local isinks, total_demand, total_supply = a.sink_lists[item] or {}, 0, 0
 			for _, index in ipairs(isinks) do
 				total_demand = total_demand + (plan.sinks[index].rate or 0)
+			end
+			-- A consumer can depend on one of its competitor's outputs. Give
+			-- that prerequisite first draw from their shared belt, not a drain
+			-- or an unrelated parallel consumer with an independent demand.
+			local half = params.belt_set.items_per_sec / 2
+			local from_outside = #sources > 1
+			for _, source in ipairs(sources) do
+				if not source.from_outside then from_outside = false break end
+			end
+			if from_outside and #isinks == 2 and total_demand > half and a.passive_items
+				and not a.passive_items[item] then
+				local i1, i2 = isinks[1], isinks[2]
+				local s1, s2 = plan.sinks[i1], plan.sinks[i2]
+				local function feeds(first, second)
+					if not first.product or not first.step or not second.step
+						or first.step == second.step or first.product == item
+						or a.passive_items[first.product] then return false end
+					for _, target in ipairs(params.targets or {}) do
+						if target == first.product or target == item then return false end
+					end
+					local use = a.sink_lists[first.product]
+					local product_sources = sources_by_item[first.product]
+					if not use or not product_sources or #product_sources ~= 1 then return false end
+					local source = product_sources[1]
+					if source.step ~= first.step or not source.rate or source.rate <= 0 then return false end
+					local demand = 0
+					for _, idx in ipairs(use) do
+						local inlet = plan.sinks[idx]
+						if inlet.step ~= second.step or (second.blk and inlet.blk ~= second.blk)
+							or not inlet.rate or inlet.rate <= 0 then return false end
+						demand = demand + inlet.rate
+					end
+					return math.abs(demand - source.rate) < 1e-6
+				end
+				if s1.rate and s1.rate > 0 and s1.rate <= half and s2.rate and s2.rate > 0 and s2.rate <= half then
+					local p1, p2 = feeds(s1, s2), feeds(s2, s1)
+					if p1 and not p2 then net.preferred_sink = i1 end
+					if p2 and not p1 then net.preferred_sink = i2 end
+				end
 			end
 			-- Use the planner's consumer order for bins.
 			table.sort(isinks, function(first, second)
@@ -1736,7 +1779,17 @@ function router.route_pass(params, rs, budget)
 				end
 				a.input = nil
 				if pieces then
-					commit(g, net, pieces, ctx)
+					local prefer_existing
+					if net.preferred_sink and net.trunks == 1 then
+						local load = net.lane_load and net.lane_load[1]
+						local half = params.belt_set.items_per_sec / 2
+						if net.first_sink and seed and seed.cell and #net.heads == 0 and load
+							and load.L > 0 and load.R > 0 and load.L <= half and load.R <= half then
+							prefer_existing = net.preferred_sink == net.first_sink
+						end
+						net.first_sink = net.first_sink or si
+					end
+					commit(g, net, pieces, ctx, prefer_existing)
 					if seed.head then remove_head(g, net, seed.head) end
 					result.routed = result.routed + 1
 				else
