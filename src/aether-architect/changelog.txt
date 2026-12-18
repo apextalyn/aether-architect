@@ -1,4 +1,26 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.7.0
+Date: 2026-12-18
+  Features:
+    - Added blueprint books for mixed mining and manufacturing goals or multiple drill fields. Books identify each layout, show how many copies to place, and flag partial factories or Classic fallback.
+    - Added recovery for finished blueprints and books when the cursor and inventory cannot hold them. Take the saved result after making room, even after reloading the save.
+    - Added Standard, Use co-products, and Auto under Material routing. Standard remains the default. Auto can try a compatible alternative for an intermediate fluid without replacing a manual recipe, changing targets, or adding or increasing external inputs.
+    - Added internal routing for eligible item co-products and balanced shared fluid networks. Marked supplemental inputs for supported shortfalls and separate outlets for supported surplus.
+    - Added the Material flows view with planned demand, external supply, and surplus per copy. The production tree explains recipe choices when available.
+  Changes:
+    - Reserved requested output before allocating eligible co-products. Kept drill field output separate from the factory's external requirements in mixed books.
+    - Checked supported co-product connections before export. These checks do not measure throughput. The planner explains refusals and offers a reset when it identifies a single manual recipe.
+    - Avoided repeated equipment catalog scans during Compact searches when bulk inserters were already known to be unavailable.
+  Bugfixes:
+    - Fixed some external fluid inputs that could end up disconnected from their production pipes.
+    - Fixed a shared-belt bottleneck that could starve a prerequisite when one production branch supplies another in supported layouts.
+  Compatibility:
+    - Added job_start_bundle for remote book builds. Single-blueprint remote calls now reject plans that require a book.
+    - Kept planner targets and compatible settings when upgrading from v0.6.4. Unfinished builds are canceled and must be restarted manually.
+  Known limitations:
+    - Shared fluid routing requires a balanced internal segment with no outside feed or surplus outlet on that segment. General recirculation, using a shared co-product as a target, and draining shared item surplus from multiple producers are not supported.
+    - In one matched chemical science test at a target of 45 packs/min, Compact delivered 45.2 packs/min and Classic delivered 44 packs/min. These results are specific to the tested layouts and inputs.
+---------------------------------------------------------------------------------------------------
 Version: 0.6.4
 Date: 2026-12-12
   Features:

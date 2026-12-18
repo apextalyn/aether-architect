@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/apextalyn/aether-architect/actions/workflows/offline.yml"><img src="https://github.com/apextalyn/aether-architect/actions/workflows/offline.yml/badge.svg?branch=main&amp;event=push" alt="Offline CI on main"></a>
-  <a href="https://github.com/apextalyn/aether-architect/releases/latest"><img src="assets/release-badge.svg" alt="Latest release"></a>
+  <a href="https://github.com/apextalyn/aether-architect/releases/tag/v0.7.0"><img src="assets/release-badge.svg" alt="Release v0.7.0"></a>
   <a href="#install"><img src="assets/factorio-badge.svg" alt="Factorio 2.1"></a>
   <a href="LICENSE"><img src="assets/license-badge.svg" alt="Code license MIT"></a>
 </p>
@@ -35,16 +35,19 @@ finds no practical improvement.
 
 Requires **Factorio 2.1**. Space Age is optional.
 
+The [v0.7.0 release](docs/releases/0.7.0.md) adds optional co-product routing,
+books for mixed targets, and recovery when the cursor and inventory are full.
+
 In Factorio, open **Mods → Explore**, search for **Aether Architect**, and select
 **Install**. You can also find it on the [Factorio Mod Portal](https://mods.factorio.com/mod/aether-architect).
 
 To install manually, put the ZIP from the
-[latest GitHub release](https://github.com/apextalyn/aether-architect/releases/latest)
+[v0.7.0 GitHub release](https://github.com/apextalyn/aether-architect/releases/download/v0.7.0/aether-architect_0.7.0.zip)
 in your Factorio mods folder without extracting it. Then enable **Aether Architect**
 in the Mods menu.
 
-When updating from 0.6.0 through 0.6.3, restart any unfinished builds. Planner
-targets and settings carry over.
+When updating from v0.6.4, finish or cancel any running builds. See the
+[install and update instructions](docs/releases/0.7.0.md#install-and-update).
 
 ## Use
 
@@ -65,7 +68,12 @@ available.
 
 You can also create mining blueprints. The planner is available in English and Russian.
 
-[English guide](src/aether-architect/README.md) · [Руководство на русском](src/aether-architect/README_RU.md)
+In v0.7.0, **Settings → Material routing** leaves **Standard** on by default.
+Choose **Use co-products** or **Auto** to try internal routing. Auto can try
+a different recipe without replacing a manual choice. Use **Create blueprint
+book** for mixed mining and manufacturing goals; the layouts are placed separately.
+
+[v0.7.0 guide (English)](src/aether-architect/README.md) · [Руководство v0.7.0 (русский)](src/aether-architect/README_RU.md) · [Material routing details](docs/MATERIAL_ROUTING.md)
 
 ### Example factory
 

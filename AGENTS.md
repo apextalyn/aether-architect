@@ -6,9 +6,9 @@ This Factorio mod plans production chains for target output rates and generates 
 
 `data.lua` registers the planner shortcut. `control.lua` connects game events and the remote interface to the generator. The remaining modules are in [scripts/](src/aether-architect/scripts/).
 
-- `gui.lua` stores per-player settings and delivers blueprints. `jobs.lua` manages the queue and handles job cancellation.
+- `gui.lua` stores per-player settings and delivers blueprints. `jobs.lua` manages the queue and handles job cancellation. `book_presentation.lua` labels the finished book and its parts with goals, copies, and layout warnings.
 - `pipeline.lua` handles planning (`solve`) and construction (`build`) for both the GUI and remote callers. `miner.lua` builds mining drill fields.
-- `solver.lua` selects recipes and calculates machine counts and external input requirements. `anatomy.lua` models item flows within a production block. `protos.lua` provides prototype data.
+- `solver.lua` selects recipes and calculates machine counts and external input requirements. `material.lua` translates eligible planned co-product flows into physical item and fluid connections. `anatomy.lua` models item flows within a production block. `protos.lua` provides prototype data.
 - `layout.lua` places rows and defines connection points. `router.lua` routes belts, `piper.lua` routes pipes, and `heat.lua` handles heating.
 - `supply.lua` and `supply_belts.lua` set up external connections. `rate.lua` regulates output and reports limiting factors.
 - `compact.lua` searches for alternative layouts. `verify.lua` checks each candidate after construction. `metrics.lua` evaluates layout geometry and routing.
@@ -19,6 +19,9 @@ This Factorio mod plans production chains for target output rates and generates 
 - Read production conditions from `plan_surface`. Reserve an empty build area on `stamp_surface`. The generator clears the entire area.
 - Advance one job per tick with a deterministic work budget. Preserve the queue in `storage.compact_jobs` across saves and loads. Remove the temporary build on cancellation or failure.
 - Compact rebuilds and verifies the winning layout before export. If no candidate improves on Classic or final verification fails, fall back to the Classic reference layout if it is usable.
+- Derive production planning and blueprint generation from prototype data and game mechanics. Do not hardcode behavior for individual recipes, resources, machines, planets, or mods.
+- Fix root causes with general solutions that work across equivalent production scenarios, including modded prototypes within supported mechanics. Avoid speculative abstractions.
+- Use specific recipes as regression tests, not as special cases in production code. Verify that fixes generalize beyond the original failing scenario.
 
 ## Build and verification
 
