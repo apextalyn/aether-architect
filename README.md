@@ -26,7 +26,7 @@
 <p align="center">
   <img src="assets/screenshots/planner.png" width="610" alt="Planner for 120 electronic circuits per minute, with Settings open and Material routing set to Standard">
   <br>
-  <em>Planner in Aether Architect 0.7.1. <a href="assets/screenshots/planner.png">Full-size image</a> · <a href="assets/screenshots/planner-ru.png">Снимок на русском</a>.</em>
+  <em>Planner in Aether Architect 0.7.1. · <a href="assets/screenshots/planner-ru.png">Снимок на русском</a>.</em>
 </p>
 
 The planner uses the recipes and machines available on your current surface. Classic
@@ -40,12 +40,14 @@ Requires **Factorio 2.1**. Space Age is optional.
 In Factorio, open **Mods → Explore**, search for **Aether Architect**, and select
 **Install**. You can also find it on the [Factorio Mod Portal](https://mods.factorio.com/mod/aether-architect).
 
-To install manually, put the ZIP from the
-[v0.7.1 ZIP from GitHub](https://github.com/apextalyn/aether-architect/releases/download/v0.7.1/aether-architect_0.7.1.zip)
-in your Factorio mods folder without extracting it. Then enable **Aether Architect**
-in the Mods menu.
+For a manual install, download the
+[v0.7.1 mod ZIP](https://github.com/apextalyn/aether-architect/releases/download/v0.7.1/aether-architect_0.7.1.zip)
+from GitHub and place it in your Factorio mods folder without extracting it.
+Then enable **Aether Architect** in the Mods menu.
 
-When updating from v0.7.0, finish or cancel any running builds. See the
+Before updating from v0.7.0, finish or cancel running builds. The update
+cancels unfinished builds; restart them manually. Finished results already
+waiting for delivery stay in the planner. See the
 [install and update instructions](docs/releases/0.7.1.md#install-and-update).
 
 ## Use
@@ -58,12 +60,14 @@ When updating from v0.7.0, finish or cancel any running builds. See the
    the blueprint, supply power, connect the marked inputs, and keep the marked outputs
    clear. Check the description for heat requirements.
 
-If the planner reports a partial blueprint, check its description for connections
-that need attention before building.
+For a shifted label, follow the tile counts and arrows from the label to the
+connection. The directions are for the unrotated blueprint. If the planner
+reports a partial blueprint, check its description for connections that need
+attention before building.
 
 For a segmented blueprint, the title shows the total target and how many identical
-copies to place. The description shows the target per copy and an output estimate when
-available.
+copies to place. The description shows the target and estimated output per copy
+when available. The estimate is not a measurement from a placed factory.
 
 You can also create mining blueprints. The planner is available in English and Russian.
 
@@ -78,7 +82,7 @@ and place its layouts separately.
 <p align="center">
   <img src="assets/screenshots/factory.png" width="520" alt="Placed Classic factory for the electronic circuit plan above, with marked input and output belts">
   <br>
-  <em>The same 120-circuit-per-minute target, placed as a Classic factory in Factorio Sandbox. <a href="assets/screenshots/factory-ru.png">Снимок фабрики с русскими метками</a>.</em>
+  <em>The same 120-circuit-per-minute target, placed as a Classic factory in Factorio Sandbox. · <a href="assets/screenshots/factory-ru.png">Снимок на русском</a>.</em>
 </p>
 
 ## Development

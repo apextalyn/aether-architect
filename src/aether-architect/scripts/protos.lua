@@ -788,9 +788,8 @@ function protos.drill_choices(resource_name, surface, force)
 	return names
 end
 
--- Items/s one drill yields on `resource_name`: mining speed over the
--- resource's mining time, times (1 + research bonus + the drill's own
--- built-in productivity).
+-- Expected items/s before transport limits: mine cycles/s times expected
+-- items per cycle, with built-in productivity and any applicable force bonus.
 function protos.drill_rate(drill_name, resource_name, force)
 	local d = prototypes.entity[drill_name]
 	local res = prototypes.entity[resource_name]

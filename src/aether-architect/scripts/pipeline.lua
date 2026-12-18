@@ -1,6 +1,6 @@
 -- Solve production plans and build blueprints for the planner and remote callers.
 --
---   pipeline.solve{ plan_surface, force, targets, prefs }
+--   pipeline.solve{ plan_surface, force, targets, prefs, material_routing }
 --       -> solver result (+ global_power), or nil, error, detail
 --   pipeline.build{ plan_surface, stamp_surface, force, result, targets,
 --                   prefs, origin, keep, blueprint, mode, trace }
@@ -242,8 +242,8 @@ local function declared_imports(result, projection)
 	return inputs
 end
 
--- Compare the replacement's physical declarations against the original
--- material ledger, including keys known only to the material projection.
+-- A replacement may reduce imports, but may not add or increase any,
+-- including inputs declared only by the material projection.
 local function imports_unchanged(before, after)
 	for key, rate in pairs(after) do
 		local flow = before.material_flows and before.material_flows[key]

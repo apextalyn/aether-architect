@@ -2259,8 +2259,8 @@ end
 function B.flow(a, vs)
 	if a.u and a.built.belt_set then
 		local g_c = vs.groups.compact
-		-- Run the delivered-flow check for Compact candidates and the Classic
-		-- reference used by Compact. Standalone Classic builds skip it.
+		-- Check modelled flow for Compact candidates, the Classic reference,
+		-- and standalone Classic builds using full material verification.
 		local fd = flow_deliver(vs.b.belts, a.built.plan or {}, verify.FLOW_TOL,
 			(a.result or {}).missing)
 		g_c.flow_short = fd.short

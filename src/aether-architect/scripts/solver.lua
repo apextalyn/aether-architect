@@ -1,9 +1,9 @@
 -- Convert output targets into machine counts, recipes, and external inputs.
 --
 -- Recipe chains can loop, so process outstanding demand in a worklist.
--- Reuse by-products before adding ingredient demand or drawing from an
--- external input. Use expected yields for probabilistic recipes and stop
--- with a warning if the worklist does not converge.
+-- Honor declared outside feeds before reusing co-products. For other
+-- demand, use banked co-products first. Use expected yields for probabilistic
+-- recipes and report when the worklist does not converge.
 --
 -- Use unlocked recipes and machines that suit the current surface. The
 -- player can pick a recipe or machine, or mark an ingredient as external.
@@ -25,12 +25,8 @@ solver.key = key
 local conditions_ok = protos.conditions_ok
 local machine_speed = protos.machine_speed
 
--- Best crafting machine allowed on this surface, per crafting category.
--- Preference order: buildable by the force (has an unlocked recipe — keeps out
--- editor super-machines), non-burner before burner (no fuel logistics, and
--- burners are useless on platforms), then fastest. If a category has no
--- buildable machine at all, fall back to any allowed machine rather than
--- failing the solve.
+-- Within each buildability tier, prefer non-burners, then faster machines.
+-- Recipe selection applies this ranking only to eligible machines.
 local function better_machine(a, b)
 	if not b then return true end
 	local a_burns = a.burner_prototype ~= nil
@@ -125,8 +121,8 @@ local function recipe_machine(machines, recipe)
 	return machine
 end
 
--- product_key -> list of usable recipe prototypes (name-sorted, so recipe
--- choice never depends on table iteration order).
+-- Index enabled, visible, surface-legal recipes by product, in name order.
+-- Check machine compatibility later, when choosing a recipe.
 local function build_recipe_index(force, surface)
 	local by_product = {}
 	for name, recipe in pairs(force.recipes) do
@@ -273,11 +269,6 @@ local function choose_recipe(candidates, k, machines, prefer_nonburner,
 	return pick(false)
 end
 
--- params: { surface, force, targets = { {type, name, rate} },
---           provided = { [key] = true } }
--- returns: { steps = { {recipe, machine, count, crafts_per_sec} } (demand order),
---            raw = { [key] = rate }, missing = { [key] = rate },
---            surplus = { [key] = rate }, unconverged = bool }
 -- A missing ingredient can be imported, but a missing target needs an explanation.
 function solver.target_surface_blocker(force, surface, target)
 	local k = key(target.type, target.name)
@@ -747,8 +738,8 @@ local function solve(params, retry)
 	end
 
 	-- Player-pinned machine for a recipe, validated: still a buildable,
-	-- surface-legal crafting machine for the recipe's category. A stale name
-	-- (mod update, unresearched) silently falls back to the automatic pick.
+	-- surface-legal machine that accepts the recipe. A stale or incompatible
+	-- choice falls back to the automatic pick.
 	-- Cache the optional policy's result by recipe. It ranks automatic machine
 	-- choices by tiles per productivity-adjusted craft and keeps productivity
 	-- bonuses in the calculation.
@@ -1475,7 +1466,7 @@ local function solve(params, retry)
 						local ik = key(ing.type, ing.name)
 						pending[ik] = (pending[ik] or 0)
 							+ extra * ing.amount
-						-- Record the reserve machines' extra demand for the same recipe.
+						-- Record the extra demand from reserve capacity for the same recipe.
 						local ex = edges[ik]
 						if not ex then ex = {}; edges[ik] = ex end
 						ex[step.proto.name] = (ex[step.proto.name] or 0)
@@ -1688,8 +1679,7 @@ local function solve(params, retry)
 				rate_target = exported or nil,
 				rate_target_crafts = exported and math.min(crafts, target_crafts) or nil,
 				rate_perishable = perishable and not step.loop_seeded and not step.stack_target or nil,
-				-- one machine's full-speed crafts/s (compact credits
-				-- unlimited-fed rows at capacity, layout.lua cap_rate)
+				-- Crafts/s per machine after modeled transport limits, not nominal speed.
 				crafts_per_machine = crafts_per_machine,
 				item = step.item,
 				recipe_choice = step.recipe_choice,
@@ -1932,6 +1922,8 @@ local function solve(params, retry)
 	return result
 end
 
+-- Targets use rates per second for one copy. An eligible typed solve adds
+-- flow_v and material_flows to the usual steps and supply totals.
 function solver.solve(params)
 	return solve(params)
 end

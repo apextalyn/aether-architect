@@ -1,11 +1,13 @@
 """Build reproducible Aether Architect installation and development ZIPs."""
+import argparse
+import io
 import json
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 import struct
 import zipfile
 
 from common import (DEV, EVIDENCE, INSTALL, MOD, PACKAGE, ROOT, SOURCE, VERSION,
-                    check, check_locales, require, run, sha, sha_bytes)
+                    ToolError, check, check_locales, display, require, run, sha_bytes)
 
 ARTWORK = (
     ("thumbnail.png", 144),
@@ -33,17 +35,54 @@ def read_package_files():
     return files
 
 
-def write_zip(path, files, prefix=""):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(path, "w") as archive:
+def archive_bytes(files, prefix=""):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
         for name, data in sorted(files.items()):
             info = zipfile.ZipInfo(prefix + name)
             info.create_system = 3
             info.external_attr = 0o100644 << 16
             archive.writestr(info, data)
+    return buffer.getvalue()
+
+
+def write_outputs(out, files):
+    try:
+        # Reserve the whole destination before writing any member of the triplet.
+        out.mkdir()
+    except FileExistsError as error:
+        raise ToolError(f"output already exists: {display(out)}; use --out with a new directory") from error
+    except OSError as error:
+        raise ToolError(f"cannot create build directory {display(out)}: {error}") from error
+    created = []
+    try:
+        for name, data in files.items():
+            path = out / name
+            with path.open("xb") as file:
+                created.append(path)
+                file.write(data)
+    except OSError as error:
+        # Do not remove the destination if something else has written to it.
+        for path in created:
+            try:
+                path.unlink()
+            except OSError:
+                pass
+        try:
+            out.rmdir()
+        except OSError:
+            pass
+        raise ToolError(f"cannot write build outputs in {display(out)}: {error}") from error
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, help="new output directory (default: dist/aether-architect/<version>)")
+    args = parser.parse_args()
+    output = args.out.expanduser().absolute() if args.out else EVIDENCE
+    if args.out:
+        check(output.parent.is_dir(), "the parent of --out must already exist")
+
     dev_files = read_package_files()
     source_prefix = SOURCE.relative_to(ROOT).as_posix() + "/"
     files = {path.removeprefix(source_prefix): data for path, data in dev_files.items()
@@ -60,22 +99,24 @@ def main():
           "mod LICENSE differs from the repository LICENSE")
     locales = check_locales(files=files)
 
-    write_zip(INSTALL, files, PACKAGE + "/")
-    dev_files[INSTALL.relative_to(ROOT).as_posix()] = INSTALL.read_bytes()
-    write_zip(DEV, dev_files, DEV.stem + "/")
+    install = archive_bytes(files, PACKAGE + "/")
+    dev_files[INSTALL.relative_to(ROOT).as_posix()] = install
+    dev = archive_bytes(dev_files, DEV.stem + "/")
     manifest = {
         "mod": MOD,
         "version": VERSION,
-        "install_zip": {"name": INSTALL.name, "sha256": sha(INSTALL),
+        "install_zip": {"name": INSTALL.name, "sha256": sha_bytes(install),
                         "files": {name: sha_bytes(data) for name, data in sorted(files.items())}},
-        "dev_zip": {"name": DEV.name, "sha256": sha(DEV), "files": len(dev_files)},
+        "dev_zip": {"name": DEV.name, "sha256": sha_bytes(dev), "files": len(dev_files)},
         "upstream_sha256": upstream["sha256"],
         "locales": locales,
     }
-    (EVIDENCE / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n",
-                                            encoding="utf8", newline="\n")
-    for package in (INSTALL, DEV):
-        print(package, sha(package))
+    if args.out is None:
+        output.parent.mkdir(parents=True, exist_ok=True)
+    write_outputs(output, {INSTALL.name: install, DEV.name: dev,
+                           "manifest.json": (json.dumps(manifest, indent=2) + "\n").encode("utf8")})
+    for name, data in ((INSTALL.name, install), (DEV.name, dev)):
+        print(output / name, sha_bytes(data))
 
 
 if __name__ == "__main__":

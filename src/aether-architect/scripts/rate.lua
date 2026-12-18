@@ -378,6 +378,7 @@ function rate.apply(args, surface, area, plan, belt_set, output_ports)
 		if warning == "coupled-output" then backpressure = true end
 	end
 	local targets, internal_fuel_share = {}, {}
+	local uncertain_fuel_targets
 	local flows = args.result.material_flows or {}
 	for key, requested in pairs(args.result.requested or {}) do
 		targets[key] = { requested = requested, expected = 0, reasons = {} }
@@ -423,6 +424,8 @@ function rate.apply(args, surface, area, plan, belt_set, output_ports)
 						-- Legacy totals do not identify which fuel consumers
 						-- are covered by outside supply.
 						target.reasons["shared-output"] = true
+						uncertain_fuel_targets = uncertain_fuel_targets or {}
+						uncertain_fuel_targets[key] = { also_shared_output = warnings[key] == "shared-output" }
 					else
 						target.expected = target.expected - crafts * step.fuel.per_craft
 					end
@@ -439,6 +442,8 @@ function rate.apply(args, surface, area, plan, belt_set, output_ports)
 		end
 	end
 	plan.target_rates = targets
+	-- Keep the existing public reason codes; the more specific diagnosis is for blueprint text.
+	plan.uncertain_fuel_targets = uncertain_fuel_targets
 end
 
 return rate

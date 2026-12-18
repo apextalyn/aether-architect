@@ -212,19 +212,22 @@ function supply.displays(surface, force, area, plan, ru)
         ports[#ports+1]=p
         labels[p]=label
         if p.role == "supplement" then
-          labels[p]=string.format(ru and "Доп. вход %.3g/мин" or "Supplement %.3g/min",p.rate*60)
+          labels[p]=string.format(ru and "Доп. вход %s/мин" or "Supplement %s/min",
+            supply.blueprint_number(string.format("%.3g",p.rate*60),ru))
         elseif p.role == "surplus" then
-          labels[p]=string.format(ru and "Избыток: отвод %.3g/мин" or "Surplus: drain %.3g/min",p.rate*60)
+          labels[p]=string.format(ru and "Избыток: отвод %s/мин" or "Surplus: drain %s/min",
+            supply.blueprint_number(string.format("%.3g",p.rate*60),ru))
         end
       end
     end
   end
   collect(plan.supply_ports, ru and "Вход" or "Input")
   collect(plan.waste_ports, ru and "Порча и избыток" or "Spoilage and surplus")
-  for _,p in ipairs(plan.heat and plan.heat.ports or {})do
+  for i,p in ipairs(plan.heat and plan.heat.ports or {})do
     p.type="item"
-    labels[p]=string.format(ru and "Тепло ≥ %.3g МВт при ≥ %d °C" or "Heat ≥ %.3g MW at ≥ %d °C",
-      p.watts/1e6,p.temperature)
+    labels[p]=string.format(ru and "Вход тепла %d — ≥ %s МВт при ≥ %d °C"
+      or "Heat inlet %d — ≥ %s MW at ≥ %d °C",i,supply.blueprint_number(string.format("%.3g",p.watts/1e6),ru),
+      p.temperature)
     ports[#ports+1]=p
   end
   local output=ru and "Выход" or "Output"
@@ -335,8 +338,8 @@ function supply.displays(surface, force, area, plan, ru)
     if i>required then nearby(i,p) end
     if not spots[i] then
       if not offsets then
-        -- shortcut: don't leave a label farther than 8 tiles from its input;
-        -- report a placement error if the neighborhood has no safe cell.
+        -- shortcut: search within 8 tiles of the connector. Fail if a required
+        -- marker cannot fit; optional product outlets may remain unmarked.
         offsets={}
         for a=-8,8 do for b=-8,8 do
           local d=a*a+b*b
@@ -396,8 +399,9 @@ end
 local function heat_description(plan, ru)
   local lines={}
   for i,p in ipairs(plan and plan.heat and plan.heat.ports or {})do
-    lines[i]=string.format(ru and "\nВход тепла %d — ≥ %.3g МВт при ≥ %d °C."
-      or "\nHeat inlet %d — ≥ %.3g MW at ≥ %d °C.",i,p.watts/1e6,p.temperature)
+    lines[i]=string.format(ru and "\nВход тепла %d — ≥ %s МВт при ≥ %d °C."
+      or "\nHeat inlet %d — ≥ %s MW at ≥ %d °C.",i,
+      supply.blueprint_number(string.format("%.3g",p.watts/1e6),ru),p.temperature)
   end
   return table.concat(lines)
 end
@@ -407,7 +411,7 @@ local rate_explanations = {
   ["machine-count"] = {"the plan uses whole machines", "число машин округлено до целого"},
   ["transport"] = {"belts or inserters limit output", "конвейеры или манипуляторы ограничивают выпуск"},
   ["circuit"] = {"a circuit limits output", "выпуск регулирует сигнальная сеть"},
-  ["circuit-placement"] = {"no space for a powered timer", "нет места для таймера с питанием"},
+  ["circuit-placement"] = {"could not install all powered timers", "не удалось установить все таймеры с питанием"},
   ["circuit-unavailable"] = {"combinators unavailable here", "комбинаторы недоступны"},
   ["headroom"] = {"includes reserve capacity", "учтён резерв мощности"},
   ["mixed-outlet"] = {"clear spoilage from the output belt", "отводите порчу с выходного конвейера"},
@@ -521,15 +525,29 @@ function supply.blueprint_description(plan, ru)
   local outlet = (plan.rate_outlet_issues or 0) > 0 and (ru and "\nВыпуск может быть ниже цели. Проверьте выходы продукции и отходов."
     or "\nOutput may fall short. Check the product and waste outlets.") or ""
   text = text .. offsets .. waste .. outlet
-  local keys, short_rates = {}, {}
+  local keys, short_rates, fuel_notes = {}, {}, {}
   for key in pairs(plan.target_rates or {})do keys[#keys+1]=key end
   table.sort(keys)
   for _,key in ipairs(keys)do
     local target=plan.target_rates[key]
-    local reasons={}
-    for reason in pairs(target.reasons)do reasons[#reasons+1]=rate_explanations[reason][ru and 2 or 1] end
-    table.sort(reasons)
     local kind,name=key:match("^([^/]+)/(.+)$")
+    local fuel_uncertain=plan.uncertain_fuel_targets and plan.uncertain_fuel_targets[key]
+    local reasons={}
+    for reason in pairs(target.reasons)do
+      if reason ~= "shared-output" or not fuel_uncertain or fuel_uncertain.also_shared_output then
+        reasons[#reasons+1]=rate_explanations[reason][ru and 2 or 1]
+      end
+    end
+    if fuel_uncertain then
+      local explanation=ru and "не удалось разделить внутреннюю и внешнюю подачу топлива"
+        or "could not distinguish internal and external fuel supply"
+      if fuel_uncertain.also_shared_output then
+        fuel_notes[#fuel_notes+1]=string.format("\n[%s=%s] %s.",kind,name,explanation)
+      else
+        reasons[#reasons+1]=explanation
+      end
+    end
+    table.sort(reasons)
     local estimate=target.expected
       and string.format(ru and "Оценка на одну копию: %s/мин"
         or "Estimated per copy: %s/min",supply.blueprint_number(target.expected*60,ru))
@@ -544,7 +562,13 @@ function supply.blueprint_description(plan, ru)
     short_rates[#short_rates+1] = string.format(ru and "[%s=%s] На копию: цель %s/мин. %s"
       or "[%s=%s] Per copy: target %s/min. %s",kind,name,requested,short_estimate)
   end
-  if #text <= DESCRIPTION_BYTES then return text end
+  if #text <= DESCRIPTION_BYTES then
+    -- Extra explanations must not displace target rows near the byte limit.
+    for _, note in ipairs(fuel_notes) do
+      if #text + #note <= DESCRIPTION_BYTES then text = text .. note end
+    end
+    return text
+  end
   local compact = (ru and "Подключите входы и питание; держите выходы свободными."
     or "Connect inputs and power; keep outputs clear.") .. heat .. waste .. outlet
   if #warnings > 0 then compact = compact .. (ru and "\nПроверьте подключения." or "\nCheck connections.") end

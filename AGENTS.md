@@ -25,7 +25,7 @@ This Factorio mod plans production chains for target output rates and generates 
 
 ## Build and verification
 
-Use Python 3.11+ from the repository root. Run `python tools/build.py` to build the mod and `python -m unittest discover -s tests` to run offline checks in a temporary copy.
+Use Python 3.11+ from the repository root. Run `python tools/build.py --out ../aether-build` with a new output directory; the builder never replaces an existing directory. Run `python -m unittest discover -s tests` for offline checks in a temporary copy.
 
 After Lua changes, [compare LuaLS diagnostics](docs/BUILD_RU.md#проверка-lua) and run the relevant [Factorio test harnesses](docs/BUILD_RU.md#испытания-в-factorio). Use standard in-game production and transport mechanics when [measuring output](docs/BUILD_RU.md#внешнее-снабжение-и-выпуск).
 

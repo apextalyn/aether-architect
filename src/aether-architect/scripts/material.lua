@@ -264,8 +264,8 @@ function material.externals(result, projection)
 	local out = {}
 	for k, v in pairs(result.missing) do out[k] = v end
 	if projection then
-		-- A partly supplied item retains normal consumer sockets. Its rated
-		-- outside inlet is a second source, not a bypass around those sockets.
+		-- The rated inlet feeds the existing consumer sockets, whether it
+		-- supplements internal supply or provides the whole feed.
 		for key in pairs(projection.items) do out[key] = nil end
 	end
 	return out

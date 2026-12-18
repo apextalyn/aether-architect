@@ -65,8 +65,8 @@ local function state_of(player, create)
 	return st
 end
 
-local function fmt(n)
-	return string.format("%.4g", n)
+local function russian(player)
+	return player.locale:sub(1, 2) == "ru"
 end
 
 local function signal_of(kind, name)
@@ -118,7 +118,9 @@ end
 local function dropdown_items(names)
 	local items = {}
 	for i, name in ipairs(names) do
-		items[i] = { "", "[entity=" .. name .. "] ", { "entity-name." .. name } }
+		local proto = prototypes.entity[name]
+		local label = proto and { "?", proto.localised_name, name } or name
+		items[i] = { "", "[entity=" .. name .. "] ", label }
 	end
 	return items
 end
@@ -140,7 +142,7 @@ end
 local function hardware_dropdown(parent, choices, current, action)
 	if #choices == 0 then
 		return parent.add{ type = "drop-down", items = {}, enabled = false,
-			tags = { aether_action = action } }
+			tooltip = { "aether-architect.no-hardware-options" }, tags = { aether_action = action } }
 	end
 	return parent.add{ type = "drop-down", items = dropdown_items(choices),
 		selected_index = index_of(choices, current) or 1,
@@ -167,7 +169,7 @@ local function recipe_dropdown_items(names)
 		else
 			local proto = prototypes.recipe[name]
 			items[i] = { "", "[recipe=" .. name .. "] ",
-				proto and proto.localised_name or name }
+				proto and { "?", proto.localised_name, name } or name }
 		end
 	end
 	return items
@@ -180,12 +182,13 @@ local function wrapped(flow, caption, style)
 	return label
 end
 
-local function bundle_preview(flow, st)
+local function bundle_preview(flow, st, ru)
 	if pipeline.classify(st.result) ~= "bundle" then return end
 	local plan, reason = pipeline.partition{ result = st.result, targets = st.targets, prefs = st.prefs }
 	flow.add{ type = "label", caption = { "aether-architect.bundle-title" }, style = "heading_2_label" }
 	if not plan then
-		wrapped(flow, { "aether-architect.bundle-unavailable", tostring(reason) }, "red_label")
+		local warning = wrapped(flow, { "aether-architect.bundle-unavailable" }, "red_label")
+		if reason then warning.tooltip = { "aether-architect.bundle-error-detail", tostring(reason) } end
 		return
 	end
 	-- A mine-only book never implies that there is a factory to connect.
@@ -206,7 +209,8 @@ local function bundle_preview(flow, st)
 				break
 			end
 			if index > 1 then goals[#goals + 1] = " · " end
-			goals[#goals + 1] = row.rate and { "aether-architect.bundle-goal", row.icon, fmt(row.rate) } or row.icon
+			local rate = row.rate and supply.blueprint_number(row.rate, ru)
+			goals[#goals + 1] = rate and { "aether-architect.bundle-goal", row.icon, rate } or row.icon
 		end
 		local key = member.kind == "mine" and "aether-architect.bundle-mine" or "aether-architect.bundle-factory"
 		wrapped(flow, { key, member.order, goals })
@@ -218,7 +222,7 @@ local function bundle_preview(flow, st)
 		for _, member in ipairs(plan.members) do titles[member.id] = member.order end
 		for _, edge in ipairs(plan.transfers) do
 			wrapped(flow, { "aether-architect.bundle-transfer", titles[edge.from], titles[edge.to],
-				rich(edge.key), fmt(edge.rate), fmt(edge.total_rate) })
+				rich(edge.key), supply.blueprint_number(edge.rate, ru), supply.blueprint_number(edge.total_rate, ru) })
 		end
 	end
 end
@@ -271,7 +275,7 @@ local function recipe_other_products(result)
 	return products
 end
 
-local function render_material_flows(flow, result)
+local function render_material_flows(flow, result, ru)
 	-- Older plans know which recipes require a material, not reserved links.
 	local materials = result.flow_v == 1 and result.material_flows or legacy_material_flows(result)
 	local ports = result.material_routing == "enabled" and result.material_external or {}
@@ -306,7 +310,7 @@ local function render_material_flows(flow, result)
 			local rate = material[entry[1]]
 			if rate and rate > 0 then
 				caption[#caption + 1] = added == 0 and "  " or " · "
-				local rate_caption = { "aether-architect." .. entry[2], fmt(rate) }
+				local rate_caption = { "aether-architect." .. entry[2], supply.blueprint_number(rate, ru) }
 				caption[#caption + 1] = rate_caption
 				added = added + 1
 			end
@@ -322,7 +326,7 @@ local function render_material_flows(flow, result)
 				if #tooltip > 1 then tooltip[#tooltip + 1] = "\n" end
 				tooltip[#tooltip + 1] = line
 			end
-			if ports[key] then tip({ "aether-architect.flow-physical-input", fmt(ports[key]) }) end
+			if ports[key] then tip({ "aether-architect.flow-physical-input", supply.blueprint_number(ports[key], ru) }) end
 			local displayed = 0
 			for i, transfer in ipairs(material.transfers or {}) do
 				if i > 4 then break end
@@ -331,7 +335,7 @@ local function render_material_flows(flow, result)
 				local from = producer and source_name(producer.step)
 				local to = consumer and source_name(consumer.step)
 				if from and to then
-					tip({ "aether-architect.flow-allocation", from, to, fmt(transfer.rate) })
+					tip({ "aether-architect.flow-allocation", from, to, supply.blueprint_number(transfer.rate, ru) })
 					displayed = displayed + 1
 				end
 			end
@@ -353,7 +357,7 @@ local function render_material_flows(flow, result)
 			end
 			table.sort(recipes)
 			for _, recipe in ipairs(recipes) do
-				tip({ "aether-architect.flow-consumer", "[recipe=" .. recipe .. "]", fmt(edges[recipe]) })
+				tip({ "aether-architect.flow-consumer", "[recipe=" .. recipe .. "]", supply.blueprint_number(edges[recipe], ru) })
 			end
 			if #tooltip > 1 then label.tooltip = tooltip end
 		end
@@ -384,7 +388,7 @@ local function material_choice_caption(detail)
 end
 
 -- Overrides stay next to the step they affect. External inputs have their own section.
-local function render_result(flow, st)
+local function render_result(flow, st, ru)
 	flow.clear()
 	local result = st.result
 	if not result then
@@ -423,14 +427,14 @@ local function render_result(flow, st)
 	if machines > pipeline.MAX_PLAN_MACHINES then
 		wrapped(flow, { "aether-architect.bundle-limit", machines, pipeline.MAX_PLAN_MACHINES }, "red_label")
 	else
-		bundle_preview(flow, st)
+		bundle_preview(flow, st, ru)
 	end
 	if #result.steps > 0 or next(result.missing or {}) then
 		local expanded = st.material_flows_open == true
 		flow.add{ type = "button", caption = { "aether-architect.flow-details" },
 			toggled = expanded, tags = { aether_action = "material-flows" } }
 		local details = flow.add{ type = "flow", name = "material-flows", direction = "vertical", visible = expanded }
-		if expanded then render_material_flows(details, result) end
+		if expanded then render_material_flows(details, result, ru) end
 	end
 
 	local target_keys = {}
@@ -478,15 +482,15 @@ local function render_result(flow, st)
 		local tree = tree_table("aether-architect.production", { "tree-step", "tree-recipe", "tree-machine", "tree-external" })
 		for _, step in ipairs(result.steps) do
 			local machine = string.format("%d × [entity=%s]", step.count, step.machine)
+			local rate = supply.blueprint_number(step.crafts_per_sec, ru)
 			local caption
 			if step.kind == "mine" then
-				caption = { "aether-architect.tree-rate", machine, rich(step.item), fmt(step.crafts_per_sec) }
+				caption = { "aether-architect.tree-rate", machine, rich(step.item), rate }
 			elseif step.kind == "spoil" then
 				local products = "[item=" .. step.source_item .. "] → " .. rich(step.item)
-				caption = { "aether-architect.tree-rate", machine, products, fmt(step.crafts_per_sec) }
+				caption = { "aether-architect.tree-rate", machine, products, rate }
 			else
-				caption = { "aether-architect.tree-craft-rate", machine, "[recipe=" .. step.recipe .. "]",
-					fmt(step.crafts_per_sec) }
+				caption = { "aether-architect.tree-craft-rate", machine, "[recipe=" .. step.recipe .. "]", rate }
 			end
 			if step.seeder then
 				tree.add{ type = "label", caption = { "", caption, " ", { "aether-architect.tree-seeder" } },
@@ -537,7 +541,7 @@ local function render_result(flow, st)
 	for _, k in ipairs(mkeys) do
 		local item = k:find("^item/")
 		inputs.add{ type = "label", caption = { "", rich(k), " ",
-			{ "aether-architect.rate-second", fmt(external_rates[k]) }, " ",
+			{ "aether-architect.rate-second", supply.blueprint_number(external_rates[k], ru) }, " ",
 			{ item and "aether-architect.auto-chest" or "aether-architect.auto-pipe" } } }
 		recipe_picker(inputs, k, nil)
 		if st.prefs.external[k] then external_box(inputs, k, true)
@@ -621,7 +625,8 @@ function gui.open(player)
 	filler.style.horizontally_stretchable = true
 	filler.style.height = 24
 	titlebar.add{ type = "sprite-button", sprite = "utility/close",
-		style = "frame_action_button", tags = { aether_action = "close" } }
+		style = "frame_action_button", tooltip = { "aether-architect.close-planner" },
+		tags = { aether_action = "close" } }
 
 	local scroll = frame.add{ type = "scroll-pane", name = "planner-scroll",
 		vertical_scroll_policy = "auto", horizontal_scroll_policy = "auto" }
@@ -695,7 +700,7 @@ function gui.open(player)
 
 	body.add{ type = "line" }
 	local results = body.add{ type = "flow", name = "results", direction = "vertical" }
-	render_result(results, st)
+	render_result(results, st, russian(player))
 
 	local buttons = frame.add{ type = "flow", name = "buttons", direction = "horizontal" }
 	buttons.style.vertical_align = "center"
@@ -765,6 +770,8 @@ end
 
 local ROUTING_FAILURES = {
 	["unsupported-shared-item-allocation"] = "material-error-shared-item",
+	["unsupported-item-source"] = "material-error-item-source",
+	["unsupported-item-co-product"] = "material-error-item-coproduct",
 	["unsupported-item-inlet-capacity"] = "material-error-belt-capacity",
 	["unsupported-item-primary-surplus"] = "material-error-item-surplus",
 	["unsupported-shared-fluid-allocation"] = "material-error-shared-fluid",
@@ -859,10 +866,6 @@ function gui.remove_scratch(index)
 end
 
 -- Blueprint metadata is exported as plain strings.
-local function russian(player)
-	return player.locale:sub(1, 2) == "ru"
-end
-
 local BLUEPRINT_UNITS = { en = { "/s", "/min", "belts" }, ru = { "/с", "/мин", "конв." } }
 local function blueprint_label(player, st, built)
 	local ru = russian(player)
@@ -936,11 +939,16 @@ local function unpiped_details(entries)
 	for i, detail in ipairs(entries) do
 		local name = detail:match("^(.*) %(no source header%)$")
 		local fluid, x, y = detail:match("^(.*) to (-?%d+),(-?%d+)$")
+		local missing, mx, my = detail:match("^(.*) to (-?%d+),(-?%d+) %(missing pipe%)$")
 		if i > 1 then message[#message + 1] = ", " end
 		if name then
 			message[#message + 1] = { "aether-architect.pipe-no-source", "[fluid=" .. name .. "]" }
 		elseif fluid then
 			message[#message + 1] = { "aether-architect.pipe-destination", "[fluid=" .. fluid .. "]", x, y }
+		elseif missing then
+			local proto = prototypes.fluid[missing]
+			local label = proto and { "", "[fluid=" .. missing .. "] ", { "?", proto.localised_name, missing } } or missing
+			message[#message + 1] = { "aether-architect.pipe-missing", label, mx, my }
 		else
 			message[#message + 1] = detail
 		end
@@ -1108,10 +1116,15 @@ local function do_mine_blueprint(player, st, dbg)
 	local width, height, field = built.w, built.h, built.field
 	local step = built.step
 	local ru = russian(player)
+	local partial = field.failed > 0
 	local description = ru
 		and "Разместите чертёж на месторождении, подайте питание и забирайте добытые ресурсы с восточной стороны."
 		or "Place the blueprint over the deposit, supply power, and collect the mined resource on the east side."
-	if segments_of(st) > 1 then
+	if partial then
+		description = ru
+			and "Буровое поле неполное. Разместите его на месторождении, подайте питание и проверьте выходы перед использованием."
+			or "Incomplete drill field. Place it over the deposit, supply power, and check the outputs before use."
+	elseif segments_of(st) > 1 then
 		description = description .. string.format(
 			ru and "\nЦель на одну копию: %s/мин. Оценка на одну копию: %s/мин."
 				or "\nTarget per copy: %s/min. Estimated per copy: %s/min.",
@@ -1129,10 +1142,11 @@ local function do_mine_blueprint(player, st, dbg)
 	end
 	local delivered
 	if not dbg then
-		delivered = deliver_or_keep(player, bp, {{ "",
-			{ "aether-architect.blueprint-ready", entity_count, width, height }, " ",
-			{ "aether-architect.mine-report", field.drills, "[entity=" .. step.machine .. "]",
-				fmt(field.rate), #field.exits } }})
+		local ready = partial and "aether-architect.partial-blueprint" or "aether-architect.blueprint-ready"
+		local report = partial and { "aether-architect.mine-placement-warning", field.failed }
+			or { "aether-architect.mine-report", field.drills, "[entity=" .. step.machine .. "]",
+				supply.blueprint_number(field.rate, ru), #field.exits }
+		delivered = deliver_or_keep(player, bp, {{ "", { ready, entity_count, width, height }, " ", report }})
 	end
 	inventory.destroy()
 	if not dbg and not delivered then refresh(player) end
@@ -1292,7 +1306,7 @@ function gui.on_click(event)
 		st.material_flows_open = not details.visible
 		details.visible = st.material_flows_open
 		el.toggled = details.visible
-		if details.visible and #details.children == 0 then render_material_flows(details, result) end
+		if details.visible and #details.children == 0 then render_material_flows(details, result, russian(player)) end
 	elseif action == "reset-routing-recipe" then
 		local issue = st.solve_error and st.routing_issue
 		if issue and issue.item and issue.item == el.tags.item and issue.recipe == el.tags.recipe
@@ -1344,7 +1358,7 @@ function gui.on_elem_changed(event)
 		return
 	end
 	unit.caption = target_unit_caption(st, t)
-	render_result(parent.parent.results, st)
+	render_result(parent.parent.results, st, russian(player))
 	update_create(player.gui.screen[FRAME], st)
 end
 
@@ -1448,7 +1462,7 @@ function gui.on_text_changed(event)
 	if t then
 		t.rate = el.text
 		st.result, st.solve_error = nil, nil -- the previewed plan no longer matches the targets
-		render_result(el.parent.parent.results, st)
+		render_result(el.parent.parent.results, st, russian(player))
 		update_create(player.gui.screen[FRAME], st)
 	end
 end

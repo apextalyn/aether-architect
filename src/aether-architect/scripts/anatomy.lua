@@ -256,7 +256,7 @@ function anatomy.context(params)
 	}
 end
 
--- Return sustainable crafts per second for one machine using the slot model.
+-- Estimate one machine's sustainable crafts per second from the slot model.
 function anatomy.eff_crafts(proto, machine, anat)
 	local cap = protos.machine_speed(machine) / proto.energy
 	local ips = anat.ips

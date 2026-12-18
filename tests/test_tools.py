@@ -24,6 +24,7 @@ PYTHON = sys.executable
 sys.path.insert(0, str(TOOLS))
 import common  # noqa: E402
 from blueprint_check import gui_slice_stats  # noqa: E402
+from build import write_outputs
 from factorio import find_executable, fresh_profile, run_harness, write_report
 from supply_check import actual_output  # noqa: E402
 
@@ -345,6 +346,60 @@ class Build(unittest.TestCase):
                                                               link.partition("#")[0]))
                     self.assertIn(target, names, f"{document}: {link}")
 
+    def test_default_build_refuses_existing_triplet(self):
+        output = self.copy / common.EVIDENCE.relative_to(ROOT)
+        before = {p.name: p.read_bytes() for p in output.iterdir()}
+        self.assertEqual(set(before), {common.INSTALL.name, common.DEV.name, "manifest.json"})
+        result = run_tool(self.copy / "tools/build.py", cwd=self.temp.name)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("output already exists", result.stderr)
+        self.assertEqual({p.name: p.read_bytes() for p in output.iterdir()}, before)
+
+    def test_build_refuses_empty_or_partial_output_without_writing(self):
+        with tempfile.TemporaryDirectory() as temp:
+            for i, existing in enumerate(({}, {"manifest.json": b"private receipt"},
+                                          {common.INSTALL.name: b"existing installer",
+                                           "manifest.json": b"existing receipt"})):
+                with self.subTest(existing=tuple(existing)):
+                    output = Path(temp) / str(i)
+                    output.mkdir()
+                    for name, data in existing.items():
+                        (output / name).write_bytes(data)
+                    result = run_tool(self.copy / "tools/build.py", "--out", output, cwd=temp)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn("output already exists", result.stderr)
+                    self.assertEqual({p.name: p.read_bytes() for p in output.iterdir()}, existing)
+
+    def test_parallel_builds_reserve_the_output_as_one_triplet(self):
+        with tempfile.TemporaryDirectory() as temp, ThreadPoolExecutor(2) as pool:
+            output = Path(temp) / "concurrent"
+            calls = [pool.submit(run_tool, self.copy / "tools/build.py", "--out", output, cwd=temp)
+                     for _ in range(2)]
+            results = [call.result() for call in calls]
+            self.assertCountEqual([row.returncode for row in results], [0, 1])
+            refusal, = [row for row in results if row.returncode == 1]
+            self.assertIn("output already exists", refusal.stderr)
+            default = self.copy / common.EVIDENCE.relative_to(ROOT)
+            self.assertEqual({p.name: p.read_bytes() for p in output.iterdir()},
+                             {p.name: p.read_bytes() for p in default.iterdir()})
+
+    def test_failed_output_rolls_back_own_files_only(self):
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "new"
+            names = {"install.zip": b"first", "manifest.json": b"second", "dev.zip": b"third"}
+            real_open = Path.open
+
+            def collide(path, mode):
+                if path.name == "manifest.json":
+                    with real_open(path, "xb") as file:
+                        file.write(b"other process")
+                return real_open(path, mode)
+
+            with patch.object(Path, "open", collide), self.assertRaisesRegex(common.ToolError, "cannot write"):
+                write_outputs(output, names)
+            self.assertEqual({p.name: p.read_bytes() for p in output.iterdir()},
+                             {"manifest.json": b"other process"})
+
     def test_build_is_deterministic(self):
         before = (common.sha(self.copy / common.INSTALL.relative_to(ROOT)),
                   common.sha(self.copy / common.DEV.relative_to(ROOT)))
@@ -358,10 +413,10 @@ class Build(unittest.TestCase):
         ):
             scratch.write_bytes(raw)
             self.addCleanup(scratch.unlink)
-        again = run_tool(self.copy / "tools/build.py", cwd=self.temp.name)
+        output = self.copy / "rebuilt"
+        again = run_tool(self.copy / "tools/build.py", "--out", output, cwd=self.temp.name)
         self.assertEqual(again.returncode, 0, again.stderr)
-        after = (common.sha(self.copy / common.INSTALL.relative_to(ROOT)),
-                 common.sha(self.copy / common.DEV.relative_to(ROOT)))
+        after = (common.sha(output / common.INSTALL.name), common.sha(output / common.DEV.name))
         self.assertEqual(before, after)
 
     def test_version_bump_only_requires_editing_info(self):
@@ -385,11 +440,12 @@ class Build(unittest.TestCase):
             with zipfile.ZipFile(dev) as archive:
                 archive.extractall(clean)
             project = next(Path(clean).iterdir())
-            result = run_tool(project / "tools/build.py", cwd=clean)
+            output = Path(clean) / "rebuilt"
+            result = run_tool(project / "tools/build.py", "--out", output, cwd=clean)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(common.sha(project / common.INSTALL.relative_to(ROOT)),
+            self.assertEqual(common.sha(output / common.INSTALL.name),
                              common.sha(self.copy / common.INSTALL.relative_to(ROOT)))
-            self.assertEqual(common.sha(project / common.DEV.relative_to(ROOT)), common.sha(dev))
+            self.assertEqual(common.sha(output / common.DEV.name), common.sha(dev))
 
     def test_manifest_matches_archives(self):
         manifest = json.loads((self.copy / common.EVIDENCE.relative_to(ROOT) / "manifest.json")

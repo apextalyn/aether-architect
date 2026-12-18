@@ -3,9 +3,9 @@
 -- Inputs:
 --   surface       the surface the plan was stamped on
 --   area          the plan area (BoundingBox)
---   blocked       plan.blocked: { {x =, y =}, ... }, every tile the layout
---                 stamped. A belt or pipe entity on any OTHER tile was placed
---                 by the router or the piper: it is "routed"
+--   blocked       plan.blocked: { {x =, y =}, ... }. Belts and pipes outside
+--                 these tiles count as "routed" for this metric, regardless of
+--                 which pass placed them.
 --   routes        router result (routed, merged), optional
 --   pipes         piper result (piped), optional
 --   global_power  the plan surface has a global electric network

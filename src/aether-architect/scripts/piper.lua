@@ -13,9 +13,9 @@
 --     the current node facing back at it, exit before the landing node
 --     facing forward. Both connect only on their facing side, so they
 --     are immune to side contact — they need free cells but no
---     clearance. The buried span (up to 10 cells) crosses machines,
---     belts and foreign pipes freely; only a same-axis pipe-to-ground
---     in the span is forbidden (it would steal the pairing).
+--     clearance. The endpoints can be 10 tiles apart (9 tiles between
+--     them); only a same-axis pipe-to-ground in that span can steal the
+--     pairing. The search step also includes the two adjacent pipe nodes.
 --   * Routes grow sink-by-sink from the source header's network; each
 --     completed route joins the network, so later sinks may attach to
 --     earlier plumbing instead of walking back to the header.

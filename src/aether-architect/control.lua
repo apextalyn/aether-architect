@@ -13,14 +13,15 @@ local NEED_BUNDLE = pipeline.BUNDLE_REQUIRED
 --     -> solver result (+ global_power), or { error, detail }
 --     When solving targets, use material_routing=true for explicit routing
 --     or material_routing="auto" to opt in to automatic routing selection. Auto
---     can try an alternative to an automatically chosen recipe without adding
---     external requirements. Inspect result.material_reason for the decision.
+--     may try a compatible alternative for an intermediate fluid without
+--     replacing a manual recipe or adding or increasing external inputs.
+--     Inspect result.material_reason for the decision.
 --     An enabled plan has result.material_routing == "enabled" and can report
 --     planned per-copy input rates in result.material_external. Unsupported
 --     plans return material-routing-unsupported. Omit the option for standard
 --     routing; pass a previously solved result unchanged.
 --   remote.call("aether-architect", "build", { plan_surface, stamp_surface, force,
---       result, targets, prefs, origin = {x, y}, keep = true, mode, trace,
+--       result, targets, prefs, origin = {x = x, y = y}, keep = true, mode, trace,
 --       blueprint = <LuaItemStack, optional> })
 --     -> pipeline.summary(...): area, w, h, plan digest, routes, pipes, ...
 --        presentation.material_verified, when true, means the connections
@@ -55,17 +56,17 @@ remote.add_interface("aether-architect", {
 		return out
 	end,
 	-- Start a queued build with the same arguments as build, except the job
-	-- allocates its own blueprint stack when a blueprint is requested.
-	--   blueprint_out = true   the result carries the blueprint string
-	--   on_done = { interface, func }   remote.call(interface, func, id, out)
-	--       when the job ends: out = pipeline.summary(...) (+ blueprint,
-	--       entity_count) and out.job (slices, evaluations, ticks), or
-	--       { error } / { cancelled }
-	--   profile = "<label>"    every slice is logged as
-	--       AETHER-ARCHITECT-TIMING <label>#sNN-<phase>.<stage> Duration: <ms>ms
-	--   -> { id }, or { error, detail }
-	--      (surfaces/force not valid LuaObjects, origin not {x, y} numbers:
-	--      nothing is queued)
+	-- supplies its own blueprint stack. With blueprint_out = true, a successful
+	-- result includes blueprint and entity_count. Omit the option or set it to
+	-- false for a summary only.
+	--   on_done = { interface, func }: if still registered when the job ends,
+	--     remote.call(interface, func, id, out) receives a build summary,
+	--     { error }, or { cancelled }, plus out.job with slices and ticks.
+	--     Classic reports machines; Compact reports evals and expansion counts.
+	--   profile = "<label>" logs each timed build slice under AETHER-ARCHITECT-TIMING
+	--     as <label>#sNN-<stage> in Classic or with the Compact phase and stage.
+	--   -> { id }, or { error, detail }; invalid surfaces, force, or origin
+	--      coordinates are rejected before queueing.
 	job_start = function(args)
 		local bad = jobs.check_args(args)
 		if bad then return { error = bad } end
@@ -85,7 +86,8 @@ remote.add_interface("aether-architect", {
 		return { id = id }
 	end,
 	-- Explicit mixed placement. Same id/status/cancel and callback as job_start;
-	-- the callback gets .bundle and optional .blueprint_book, never a partial .blueprint.
+	-- the callback gets .bundle, and .blueprint_book only with blueprint_out = true.
+	-- Progress includes member_index and member_count. No partial blueprint is sent.
 	-- The book is a placement guide, not a kept stamp or automatic transport link.
 	-- Each member can include per-copy requested rates, structural verification
 	-- and warnings; its presence does not imply a measured output rate.
@@ -105,7 +107,7 @@ remote.add_interface("aether-architect", {
 		if not id then return { error = err or "job-start-failed", detail = detail } end
 		return { id = id }
 	end,
-	-- a running job's progress (phase, slices, evaluations), nil once ended
+	-- The running job's progress summary, or nil once it ends.
 	job_status = function(id) return jobs.status(id) end,
 	-- cancel a running job (its on_done gets { cancelled = "remote" })
 	job_cancel = function(id) return jobs.cancel(id, "remote") end,

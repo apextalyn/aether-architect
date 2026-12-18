@@ -1546,26 +1546,15 @@ local function flow_reason(geo, step, internal_demanded, tracked)
 	if geo.seeder then return "seeder" end
 	if step.kind == "spoil" then return "spoil" end
 	if geo.spur or geo.extended then return "spur" end
-	-- a lane2-packed block stays east too. Its junction (A/Z/B
-	-- and the near feeder n) fills the west margin bx-4..bx-1 on the
-	-- feed rows, so the feeds for B and n climb from the channel BELOW
-	-- through the margin beside the machines; a west output belt's
-	-- run-out (bx-2/bx-1, front bx-3) seals exactly that pocket (r022h
-	-- sweep: 1254 of 1306 lane2 arms failed route.unrouted, all fW)
+	-- Packed rows draw two feeds from below through the west margin.
+	-- A west-facing output would block those approaches.
 	if geo.lane2 then return "lane2" end
 	if step.fuel and step.fuel.per_craft > 0 then return "burner_fuel" end
 	if step.loop_seeded then return "loop_seeded" end
 	if step.stack_target then return "stack_target" end
-	-- S7b review (green-45 sandbox rate 0.976; g2 deficit growth):
-	-- a step whose product another step of the plan consumes (input rows
-	-- and the spur slot are east anatomy) would have to U-turn its belt
-	-- across the whole map with no track to ride; live delivery cannot
-	-- sustain it (copper-circuit chain 0.976 with the cable row west,
-	-- 1.000 east; nutrients -> burner fuel 0.53). S7c (DESIGN 4.5
-	-- Tracks): with cand.tracks on, exactly the internally-consumed
-	-- products whose every producer is west-eligible ride a west-margin
-	-- track column (head -> west -> own track -> east -> tail) and are
-	-- passed in `tracked`, lifting this clause for them.
+	-- Other rows consume these products from the east. A west-facing output
+	-- needs a dedicated west-margin track to reach them without a cross-map
+	-- U-turn. A product gets a track only if every producer can face west.
 	if internal_demanded and geo.out_names then
 		for _, nm in ipairs(geo.out_names) do
 			if internal_demanded[nm] and not (tracked and tracked[nm]) then

@@ -1,7 +1,6 @@
 # Сборка и проверки
 
-
-### Проверка маршрутизации сопродуктов
+## Проверка маршрутизации сопродуктов
 
 Разводка включается явно: `material_routing = true` для режима «Использовать
 сопродукты» или `material_routing = "auto"` для «Авто» в вызове, который
@@ -24,10 +23,14 @@
 `tests/game/material_ports.lua` и `tools/material_routing_check.py` повторно
 импортируют экспортированный чертёж, отмеряют вход по игровым тикам и
 замеряют внешний отбор. Пример для отдельного профиля и проверенного
-установочного ZIP (выходная папка уже должна существовать):
+установочного ZIP. Укажите каталог, в котором уже лежит проверенный ZIP:
 
 ```powershell
-python tools/material_routing_check.py --package <install.zip> --fixture-data tests/game/solver_material_data.lua --out <new-report.json> --case item-full --case item-partial --case oil --case oil-variant
+$releaseDir = 'D:\Factorio-dev\verified-install'
+$mod = Get-Content -Raw 'src/aether-architect/info.json' | ConvertFrom-Json
+$package = Join-Path $releaseDir "$($mod.name)_$($mod.version).zip"
+$report = Join-Path ([IO.Path]::GetTempPath()) "aether-material-$(New-Guid).json"
+python tools/material_routing_check.py --package $package --fixture-data tests/game/solver_material_data.lua --out $report --case item-full --case item-partial --case oil --case oil-variant
 ```
 
 В отчёте раздельны план/фактическая подача, производство и выданный объём
@@ -37,17 +40,26 @@ python tools/material_routing_check.py --package <install.zip> --fixture-data te
 
 ## Сборка
 
-Из корня проекта запустите `python tools/build.py` с Python 3.11+.
-Инструмент сверяет лицензию мода с лицензией проекта, проверяет размеры и
-формат PNG в `src/aether-architect/` и проверяет локализацию. Сборка берёт
-версию из `src/aether-architect/info.json`
-и создаёт воспроизводимые архивы. Поле `upstream_sha256` в манифесте
-берётся из [UPSTREAM.json](../src/aether-architect/UPSTREAM.json).
-Исторический архив AutoPrint Fixed доступен в Git.
+Из корня проекта с Python 3.11+ запустите сборку в новый каталог:
+
+```powershell
+$buildOut = Join-Path ([IO.Path]::GetTempPath()) "aether-build-$(New-Guid)"
+python tools/build.py --out $buildOut
+```
+
+Инструмент сверяет лицензию мода с лицензией проекта, заголовки и размеры
+PNG для значков мода и локализацию. Версию берёт из
+`src/aether-architect/info.json`. Поле `upstream_sha256` в манифесте берётся
+из [UPSTREAM.json](../src/aether-architect/UPSTREAM.json). Исходный архив
+AutoPrint Fixed хранится в Git: `v0.6.0:vendor/autoprint-fixed_0.2.2.zip`.
 
 Установочный ZIP, архив разработки и манифест SHA-256 сохраняются в
-`dist/aether-architect/<версия>/`. Git игнорирует этот каталог. В архивы
-попадают только файлы из [списка сборки](../tools/package-files.txt).
+`--out`, а без этого параметра — в `dist/aether-architect/<версия>/`.
+Каталог назначения не должен существовать, даже если он пуст; у `--out`
+должен существовать родительский каталог. Стенды с флагом `--package` без
+пути читают ZIP из стандартного каталога. Собирайте его в отдельной копии
+проекта, чтобы не использовать опубликованный ZIP как выход сборки.
+В архивы попадают исходные файлы из [списка сборки](../tools/package-files.txt).
 Обновляйте список, если добавляете или удаляете файл поставки.
 
 Для проверки релиза зафиксируйте пути и SHA-256 исходных файлов, затем
@@ -68,7 +80,10 @@ python -m unittest discover -s tests
 
 ## Испытания в Factorio
 
-Для игровых стендов нужен Space Age. Сам мод работает и без дополнения.
+Стенды чертежей, стабильности и выпуска по умолчанию включают Space Age.
+Для отдельного прогона без дополнения используйте `supply_check.py --base-only`.
+Стенды расчёта ресурсов и разводки сопродуктов также запускаются без Space Age.
+Сам мод работает с дополнением и без него.
 Если Factorio установлен вне Steam, укажите `--factorio <каталог>` или
 `FACTORIO_ROOT`. На Linux распакуйте официальный архив Factorio без
 графического интерфейса и укажите его корень. Стенды без `--locale`
@@ -169,16 +184,20 @@ python tools/supply_check.py --package --queued --base-only --case circuits --ca
 python tools/supply_check.py --package --queued --case god-module --god-module "D:\Factorio-dev\god-module_0.2.18.zip" --warmup-minutes 50 --measure-minutes 16 --accuracy --require-target
 ```
 
-Для оценки изменения без смены чертежа сравните два завершённых запуска
-`--queued` с одинаковыми сценариями и условиями:
+Для оценки изменения без смены чертежа сравните два успешных запуска
+`--queued` одной версии мода с одинаковыми стендом, сценариями и условиями.
+Сверьте сборку движка, подачу, параметры стенда и проверку точности отдельно:
 
 ```powershell
 python tools/perf_compare.py before.json after.json --require-same-outcome
 ```
 
 Этот флаг проверяет совпадение экспортированного чертежа, объёма работы
-маршрутизатора и измеренного выпуска. Без флага различия выводятся в
-`outcome_changes`. Сравнение не запускает Factorio.
+маршрутизатора и средних значений производства и отбора за весь замер.
+Он не сравнивает пять интервалов отбора и фактическую подачу сырья;
+если эти данные важны для вывода, сверяйте исходные отчёты. Без флага
+различия в проверяемых полях выводятся в `outcome_changes`.
+Сравнение не запускает Factorio.
 
 В режиме `--base-only` стенд явно отключает дополнения и сверяет
 `active_mods` с ожидаемым составом. В протоколе должно быть `"space_age": false`.

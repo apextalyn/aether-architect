@@ -72,7 +72,7 @@ end
 
 function presentation.verification_note(status, ru)
 	if not (status and status.material_verified) then return nil end
-	return ru and "Разводка прошла проверку подключений. Выпуск не измерялся."
+	return ru and "Подключения ресурсов прошли проверку. Выпуск не измерялся."
 		or "Material connections checked. Output was not measured."
 end
 
@@ -162,7 +162,7 @@ function presentation.book(stack, manifest, ru)
 	end
 	if manifest.segments > 1 then append(preferred, copy_note(ru, manifest.segments, true)) end
 	if partial then append(preferred, ru and "Неполная разводка: проверьте подключения." or "Incomplete routing: check connections.") end
-	if fallback then append(preferred, ru and "Classic вместо Compact." or "Classic used instead of Compact.") end
+	if fallback then append(preferred, ru and "Обычная схема." or "Classic used instead of Compact.") end
 	append(preferred, goal_text(rows, ru, 2))
 	stack.blueprint_description = supply.fit_blueprint_description(table.concat(lines, "\n"), ru, nil, table.concat(preferred, "\n"))
 end

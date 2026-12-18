@@ -224,7 +224,7 @@ function jobs.extent(job)
 	return compact.job_extent(job.engine)
 end
 
--- serialisable progress of a job
+-- Serializable progress of a job.
 local function digest(job)
 	if job.kind == "bundle" then
 		local member = job.bundle.members[job.member_index]

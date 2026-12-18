@@ -9,25 +9,40 @@ Keep pull requests focused and include the checks you ran. The Factorio mod live
 From the repository root with Python 3.11 or later:
 
 ```sh
-python tools/build.py
+python tools/build.py --out ../aether-build
 python -m unittest discover -s tests
 ```
 
-The build writes the install ZIP, development ZIP, and checksum manifest under
-`dist/aether-architect/<version>/`. It reads only
-[`tools/package-files.txt`](../tools/package-files.txt). Update the list when
-adding or removing a file that belongs in an archive. Unlisted local files
-are not packaged. The offline suite builds in a temporary copy without Factorio.
+The build writes the install ZIP, development ZIP, and checksum manifest to
+`--out`, or to `dist/aether-architect/<version>/` if you omit it. In either
+case the destination must not exist, even if it is empty; with `--out`, its
+parent must already exist. Choose a new name for each build. The standard
+`--package` game checks read the default install ZIP for the current version,
+so use a disposable checkout when building for those checks.
 
-For a release, pin an approved source manifest and its SHA-256. Run
-`python tools/release_check.py --manifest <source.json> --manifest-sha256 <sha256>
---version <version> --out <new-directory>` to verify the source and build
-twice. The output retains one verified install ZIP and its manifests.
-Keep published installers out of developer and test build directories.
+The build packages only source inputs listed in
+[`tools/package-files.txt`](../tools/package-files.txt). Update the list when
+adding or removing a file that belongs in an archive. The offline suite
+builds in a temporary copy without Factorio.
+
+For a release, pin an approved UTF-8 JSON source manifest with a `tree` array
+whose entries give `path`, Git `mode`, `bytes`, and `sha256`. Use the
+manifest's approved SHA-256 and the version already in `info.json`:
+
+```sh
+python tools/release_check.py --manifest ../source.json --manifest-sha256 "$APPROVED_SOURCE_SHA256" --version "$MOD_VERSION" --out ../verified-release
+```
+
+Set `APPROVED_SOURCE_SHA256` and `MOD_VERSION` before running the command.
+The destination must be new, outside the source tree, and have an existing
+parent. The command builds twice and retains one verified install ZIP and
+its manifests. Keep published installers out of developer and test build
+directories.
 
 The build checks that the mod and repository licenses match. The manifest
 reads the original archive checksum from [UPSTREAM.json](../src/aether-architect/UPSTREAM.json).
-The original AutoPrint Fixed archive is available in Git history.
+Retrieve the original AutoPrint Fixed archive from
+`v0.6.0:vendor/autoprint-fixed_0.2.2.zip` in Git history.
 
 Run all in-game checks in a separate Factorio profile. Use Sandbox or the
 map editor for visual checks and the supplied harnesses for automated checks.
@@ -38,6 +53,15 @@ An existing report is never replaced. After Lua
 changes, compare LuaLS diagnostics with the starting version of the affected
 code. Use the in-game checks that cover the changed behavior. Commands are
 in the [build and testing guide](BUILD_RU.md).
+
+## Remote interface
+
+See [the interface in control.lua](../src/aether-architect/control.lua) for
+arguments and result fields. Reserve an empty stamp area; generation can
+clear it. Use `job_start_bundle` for mixed placement. Queued calls return
+a job ID first. Set `blueprint_out = false` for results without an exported
+blueprint or book string. The job summary and any applicable bundle manifest
+remain available to the completion callback.
 
 ## Editorial style
 
