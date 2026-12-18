@@ -9,11 +9,9 @@ Requires Factorio 2.1. Space Age is optional.
 Place the ZIP in your Factorio mods folder without extracting it, then enable
 **Aether Architect** in the Mods menu.
 
-When upgrading to v0.7.0 from v0.6.4, unfinished builds are canceled, not
-restarted automatically. Reopen the planner to continue with your existing
-targets and preferences. If selected equipment is unavailable, the planner
-uses available equipment instead. A finished result already waiting in the
-planner can still be taken after updating from a build that supports recovery.
+Before updating from v0.7.0 to v0.7.1, finish or cancel any running builds.
+On first start after updating, reopen the planner and review your targets
+and settings before starting a new build.
 
 ## Plan production
 
@@ -29,8 +27,10 @@ planner can still be taken after updating from a build that supports recovery.
    You can cancel factory generation while it runs.
 
 Enter rates in units per second, units per minute, or full belts of the
-selected tier. In belt mode, enter fluid rates in units per second. The
-planner uses the recipes and machines available on your current surface.
+selected tier. Changing the unit keeps the number you entered but changes
+what it means: switching 120/min to /s makes the target 120/s, not 2/s.
+In belt mode, enter fluid rates in units per second. The planner uses the
+recipes and machines available on your current surface.
 
 ## Using the blueprint
 
@@ -41,9 +41,8 @@ If the blueprint cannot be restored, the planner offers **Discard saved
 blueprint** so you can create another.
 
 For a factory, supply power, connect the marked inputs, and keep the outputs
-clear. Use the
-separate spoilage and surplus outlets when present. On Aquilo, supply heat
-as specified in the blueprint description.
+clear. Use separate spoilage and surplus outlets when present. On Aquilo,
+supply heat as specified in the blueprint description.
 
 The icons show up to four distinct target products in order. Compact uses
 up to three products followed by the C signal. The percentage compares
@@ -73,8 +72,8 @@ titles and icons identify the goals. Each part keeps its copy instructions
 when taken out of the book. Check the description if the factory needs
 manual connections or the planner used Classic instead of Compact.
 
-**Material flows** shows planned rates per copy, including recipe demand,
-external supply and surplus. Point at a material to see its dependencies and,
+**Material flows** shows planned rates per copy in units per second,
+including recipe demand, external supply, and surplus. Point at a material to see its dependencies and,
 when available, planned allocations and supply through the layout inputs.
 Point at a recipe in the tree to see how it was picked when the planner
 reports a reason. Connection checks do not measure a placed factory’s output.
@@ -98,10 +97,9 @@ a mode:
 The preview says when it uses Standard or selects another recipe.
 Eligible co-products can feed multiple recipes. An exactly balanced shared
 fluid segment must stay internal; it does not accept an outside feed or
-drain surplus from that segment. If the
-requested routing is unsupported, the planner explains what needs to
-change and does not create that blueprint. When the error identifies a
-single manual recipe, you can explicitly clear that choice. You can also
+drain surplus from that segment. If the requested routing is unsupported,
+the planner explains what needs to change and does not create that blueprint. When the error identifies a
+recipe you chose manually, you can explicitly clear that choice. You can also
 change the targets or choose Standard yourself.
 
 For remote calls that solve their own targets, pass `material_routing = true`

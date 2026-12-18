@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/apextalyn/aether-architect/actions/workflows/offline.yml"><img src="https://github.com/apextalyn/aether-architect/actions/workflows/offline.yml/badge.svg?branch=main&amp;event=push" alt="Offline CI on main"></a>
-  <a href="https://github.com/apextalyn/aether-architect/releases/tag/v0.7.0"><img src="assets/release-badge.svg" alt="Release v0.7.0"></a>
+  <a href="https://github.com/apextalyn/aether-architect/releases/tag/v0.7.1"><img src="assets/release-badge.svg" alt="Release v0.7.1"></a>
   <a href="#install"><img src="assets/factorio-badge.svg" alt="Factorio 2.1"></a>
   <a href="LICENSE"><img src="assets/license-badge.svg" alt="Code license MIT"></a>
 </p>
@@ -18,13 +18,15 @@
 <p align="center">
   <a href="#install">Install</a> ·
   <a href="#use">Use</a> ·
-  <a href="src/aether-architect/changelog.txt">Changelog</a> ·
-  <a href="docs/CONTRIBUTING.md">Contributing</a> ·
-  <a href="#license">License</a>
+  <a href="src/aether-architect/README.md">English guide</a> ·
+  <a href="src/aether-architect/README_RU.md">Руководство на русском</a> ·
+  <a href="src/aether-architect/changelog.txt">Changelog</a>
 </p>
 
 <p align="center">
-  <img src="assets/screenshots/planner.png" width="610" alt="Planner set to 120 electronic circuits per minute, showing recipes, machines, and external inputs">
+  <img src="assets/screenshots/planner.png" width="610" alt="Planner for 120 electronic circuits per minute, with Settings open and Material routing set to Standard">
+  <br>
+  <em>Planner in Aether Architect 0.7.1. <a href="assets/screenshots/planner.png">Full-size image</a> · <a href="assets/screenshots/planner-ru.png">Снимок на русском</a>.</em>
 </p>
 
 The planner uses the recipes and machines available on your current surface. Classic
@@ -35,19 +37,16 @@ finds no practical improvement.
 
 Requires **Factorio 2.1**. Space Age is optional.
 
-The [v0.7.0 release](docs/releases/0.7.0.md) adds optional co-product routing,
-books for mixed targets, and recovery when the cursor and inventory are full.
-
 In Factorio, open **Mods → Explore**, search for **Aether Architect**, and select
 **Install**. You can also find it on the [Factorio Mod Portal](https://mods.factorio.com/mod/aether-architect).
 
 To install manually, put the ZIP from the
-[v0.7.0 GitHub release](https://github.com/apextalyn/aether-architect/releases/download/v0.7.0/aether-architect_0.7.0.zip)
+[v0.7.1 ZIP from GitHub](https://github.com/apextalyn/aether-architect/releases/download/v0.7.1/aether-architect_0.7.1.zip)
 in your Factorio mods folder without extracting it. Then enable **Aether Architect**
 in the Mods menu.
 
 When updating from v0.6.4, finish or cancel any running builds. See the
-[install and update instructions](docs/releases/0.7.0.md#install-and-update).
+[install and update instructions](docs/releases/0.7.1.md#install-and-update).
 
 ## Use
 
@@ -68,24 +67,25 @@ available.
 
 You can also create mining blueprints. The planner is available in English and Russian.
 
-In v0.7.0, **Settings → Material routing** leaves **Standard** on by default.
-Choose **Use co-products** or **Auto** to try internal routing. Auto can try
-a different recipe without replacing a manual choice. Use **Create blueprint
-book** for mixed mining and manufacturing goals; the layouts are placed separately.
-
-[v0.7.0 guide (English)](src/aether-architect/README.md) · [Руководство v0.7.0 (русский)](src/aether-architect/README_RU.md) · [Material routing details](docs/MATERIAL_ROUTING.md)
+Under **Settings → Material routing**, **Standard** is the default.
+Choose **Use co-products** or **Auto** to try eligible internal supplies.
+Auto can try a different recipe without replacing a manual choice.
+For mixed mining and manufacturing goals, choose **Create blueprint book**
+and place its layouts separately.
 
 ### Example factory
 
 <p align="center">
-  <img src="assets/screenshots/factory.png" width="520" alt="A placed Compact factory with four assembling machines and marked input and output belts">
+  <img src="assets/screenshots/factory.png" width="520" alt="Placed Classic factory for the electronic circuit plan above, with marked input and output belts">
   <br>
-  <em>Compact factory for a target of 45 automation science packs per minute, placed in Factorio Sandbox.</em>
+  <em>The same 120-circuit-per-minute target, placed as a Classic factory in Factorio Sandbox. <a href="assets/screenshots/factory-ru.png">Снимок фабрики с русскими метками</a>.</em>
 </p>
 
 ## Development
 
-[Contributing and tests](docs/CONTRIBUTING.md)
+[Report a bug](https://github.com/apextalyn/aether-architect/issues) ·
+[Contributing and tests](docs/CONTRIBUTING.md) ·
+[Material routing details](docs/MATERIAL_ROUTING.md)
 
 ## License
 
