@@ -1,6 +1,7 @@
 -- Check generation, cancellation, and cleanup in the isolated Factorio
 -- profile created by tools/stability_check.py.
 local P = require("__MOD__/scripts/pipeline")
+local Jobs = require("__MOD__/scripts/jobs")
 local Piper = require("__MOD__/scripts/piper")
 local Protos = require("__MOD__/scripts/protos")
 local Router = require("__MOD__/scripts/router")
@@ -9,7 +10,7 @@ local has_supply_belts, SupplyBelts = pcall(require, "__MOD__/scripts/supply_bel
 local report = { status = "running", checks = {}, stage = "setup" }
 local callbacks, stage = {}, "setup"
 local force, lab, args, small_id, cancel_id, cancel_tick, cancel_out
-local fluid_fixture
+local fluid_fixture, mixed
 local output_fixtures, output_started = {}, nil
 
 local function write()
@@ -156,6 +157,29 @@ local function check_supply_belts()
 	check("supply-restores-tails-on-extra-input", restored and #blocked.supply_ports==2)
 end
 
+local function check_cancel_all()
+	local calls = {}
+	Jobs.owners.stability_cancel_all = {
+		cancelled = function(job, why)
+			calls[#calls + 1] = { job.id, why }
+		end,
+	}
+	local spec = {owner = "stability_cancel_all", args = args}
+	local first = assert(Jobs.start(spec))
+	local second = assert(Jobs.start(spec))
+	-- Queue entries are only scheduling hints; configuration cancellation must
+	-- drain every live job, even when an ID is absent or repeated in the queue.
+	local queue = storage.compact_jobs.queue
+	assert(#queue == 2 and queue[1] == first and queue[2] == second)
+	queue[2] = first
+	Jobs.cancel_all("configuration")
+	Jobs.cancel_all("configuration")
+	check("configuration-cancel-registry-once", #calls == 2
+		and calls[1][1] == first and calls[1][2] == "configuration"
+		and calls[2][1] == second and calls[2][2] == "configuration"
+		and not Jobs.get(first) and not Jobs.get(second) and #queue == 0, #calls)
+end
+
 local function setup()
 	force = game.create_force("stability")
 	force.research_all_technologies()
@@ -186,6 +210,7 @@ local function setup()
 		error("solve did not return steps")
 	end
 	args.result = result
+	check_cancel_all()
 	report.factorio = script.active_mods.base
 	report.mod_version = script.active_mods["aether-architect"]
 	check("mod-version", remote.call("aether-architect", "version") == report.mod_version)
@@ -374,7 +399,7 @@ local function start_fallback()
 		check("compact-fallback-export", out.blueprint and out.routes
 			and out.routes.total > 0 and out.routes.routed == out.routes.total)
 		check("compact-fallback-clean", clean_area() == 0, clean_area())
-		stage = "belt-output"
+		stage = "mixed-start"
 	end
 	local job = shallow(args)
 	job.mode = "compact-p4fail"
@@ -388,6 +413,89 @@ local function start_fallback()
 	local started = remote.call("aether-architect", "job_start", job)
 	check("compact-fallback-start", started.id, started.error)
 	if not started.id then finish() end
+end
+
+-- Exercise the ordinary remote queue and import exactly what a caller gets.
+-- Run the cancellation only after the factory member has temporary entities.
+local function start_mixed(cancel)
+	stage = "mixed"
+	mixed = { calls = 0, cancel = cancel, started = game.tick }
+	callbacks.mixed = function(id, out)
+		mixed.calls = mixed.calls + 1
+		mixed.received, mixed.out, mixed.finished = id, out, game.tick
+	end
+	local job = shallow(args)
+	job.result = nil
+	job.targets = {
+		{ kind = "item", name = "iron-ore", rate = 60 },
+		{ kind = "item", name = "iron-plate", rate = 120 },
+	}
+	job.prefs = shallow(args.prefs)
+	job.prefs.segments = 2
+	job.blueprint_out = true
+	job.on_done = { interface = "stability", func = "done" }
+	local started = remote.call("aether-architect", "job_start_bundle", job)
+	check("mixed-start-" .. (cancel and "cancel" or "complete"), started.id, started.error)
+	mixed.id = started.id
+	if not mixed.id then finish() end
+end
+
+local function check_mixed()
+	local api, state = "aether-architect", mixed
+	local status = remote.call(api, "job_status", state.id)
+	if state.cancel and not state.cancelled and status and status.member_id == "factory" and clean_area() > 0 then
+		state.cancelled = true
+		check("mixed-cancel-called", remote.call(api, "job_cancel", state.id))
+	end
+	if not state.finished then
+		assert(game.tick - state.started < 1200, "queued mixed timeout")
+		return
+	end
+	if game.tick < state.finished + 3 then return end
+	local out = state.out
+	local suffix = state.cancel and "cancel" or "complete"
+	check("mixed-once-" .. suffix, state.calls == 1 and state.received == state.id and not status, state.calls)
+	check("mixed-clean-" .. suffix, clean_area() == 0, clean_area())
+	if state.cancel then
+		check("mixed-cancel-no-partial", state.cancelled and out.cancelled == "remote"
+			and not out.bundle and not out.blueprint and not out.blueprint_book, out.error)
+		stage = "belt-output"
+		return
+	end
+
+	local manifest = out.bundle
+	local valid = manifest and manifest.segments == 2 and #manifest.members == 2
+		and type(out.blueprint_book) == "string" and not out.blueprint and not out.error
+	check("mixed-one-complete-book", valid, out.error)
+	if valid then
+		local inv = game.create_inventory(1)
+		local book = inv[1]
+		local imported = book.import_stack(out.blueprint_book) == 0 and book.is_blueprint_book
+		local parts = imported and book.get_inventory(defines.inventory.item_main)
+		local book_icons = imported and book.preview_icons
+		check("mixed-roundtrip-book-metadata", parts and parts.get_item_count("blueprint") == 2
+			and book.label and book.label ~= ""
+			and book.blueprint_description:find("Place 2 copies", 1, true)
+			and book_icons and #book_icons == 2)
+		if parts then
+			for i, member in ipairs(manifest.members) do
+				local target = member.targets[1]
+				local rate = target.name == "iron-ore" and 0.5 or 1
+				local part = parts[i]
+				local part_icons = part.preview_icons
+				check("mixed-roundtrip-member-" .. i, member.order == i
+					and member.requested and member.requested["item/" .. target.name] == rate
+					and part.is_blueprint_setup() and part.get_blueprint_entity_count() == member.entity_count
+					and part.label and part.label:find("[item=" .. target.name .. "]", 1, true)
+					and part.blueprint_description:find("Planned targets per copy:", 1, true)
+					and part.blueprint_description:find("Place 2 copies", 1, true)
+					and part_icons and part_icons[1] and part_icons[1].signal.name == target.name
+					and book_icons and book_icons[i] and book_icons[i].signal.name == target.name)
+			end
+		end
+		inv.destroy()
+	end
+	start_mixed(true)
 end
 
 local function check_belt_output()
@@ -483,6 +591,10 @@ script.on_event(defines.events.on_tick, function()
 			run_cancel()
 		elseif stage == "fallback-start" then
 			start_fallback()
+		elseif stage == "mixed-start" then
+			start_mixed(false)
+		elseif stage == "mixed" then
+			check_mixed()
 		elseif stage == "belt-output" then
 			check_belt_output()
 		end

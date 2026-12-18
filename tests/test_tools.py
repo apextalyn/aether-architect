@@ -199,6 +199,46 @@ class CommandLine(unittest.TestCase):
             self.assertNotIn("Traceback", result.stderr)
 
 
+class ReleaseCheck(unittest.TestCase):
+    def test_exact_frozen_source_builds_twice_and_retains_one_zip(self):
+        with tempfile.TemporaryDirectory() as temp:
+            temp = Path(temp)
+            source = temp / "project"
+            source.mkdir()
+            copy_project(source)
+            rows = [{"path": p.relative_to(source).as_posix(), "mode": "100644", "bytes": p.stat().st_size,
+                     "sha256": common.sha(p)} for p in source.rglob("*") if p.is_file()]
+            manifest = temp / "frozen.json"
+            manifest.write_text(json.dumps({"tree": rows}), encoding="utf-8")
+            # This local scratch file is not part of the frozen tree.
+            (source / "src" / common.MOD / "scratch.txt").write_text("local only", encoding="utf-8")
+            out = temp / "release"
+            cli = (source / "tools/release_check.py", "--manifest", manifest,
+                   "--manifest-sha256", common.sha(manifest), "--version", common.VERSION)
+            result = run_tool(*cli, "--out", out, cwd=temp)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            archive = out / common.INSTALL.name
+            self.assertEqual({p.name for p in out.iterdir()},
+                             {archive.name, "manifest.json", "reproducibility.json"})
+            proof = json.loads((out / "reproducibility.json").read_bytes())
+            self.assertEqual(proof["builds"]["first"], proof["builds"]["second"])
+            self.assertEqual(proof["install"]["sha256"], common.sha(archive))
+            self.assertEqual(proof["install"]["bytes"], archive.stat().st_size)
+            self.assertEqual(proof["source_manifest_sha256"], common.sha(manifest))
+            self.assertFalse((source / "dist").exists())
+            with zipfile.ZipFile(archive) as package:
+                self.assertNotIn(common.PACKAGE + "/scratch.txt", package.namelist())
+
+            # A different byte in an allowlisted input must stop before making any output.
+            script = source / "tools/build.py"
+            script.write_bytes(script.read_bytes() + b"\n")
+            refused = temp / "refused"
+            result = run_tool(*cli, "--out", refused, cwd=temp)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("frozen input differs: tools/build.py", result.stderr)
+            self.assertFalse(refused.exists())
+
+
 class Build(unittest.TestCase):
     """One build in a temporary copy, then several checks on its output."""
 

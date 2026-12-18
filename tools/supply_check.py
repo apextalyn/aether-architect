@@ -9,6 +9,7 @@ import math
 from pathlib import Path
 import re
 import shutil
+from statistics import median
 import zipfile
 
 from common import EVIDENCE, INSTALL, MOD, PACKAGE, ROOT, SOURCE, VERSION, check, display, run, sha, sha_bytes
@@ -29,7 +30,7 @@ CASES = (
 def timing_stats(samples):
     ordered = sorted(samples)
     return {"slices": len(ordered), "total_ms": sum(ordered),
-            "p95_ms": ordered[math.ceil(0.95 * len(ordered)) - 1], "maximum_ms": ordered[-1]}
+            "p50_ms": median(ordered), "p95_ms": ordered[math.ceil(0.95 * len(ordered)) - 1], "maximum_ms": ordered[-1]}
 
 
 def main():
