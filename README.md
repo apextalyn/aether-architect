@@ -45,7 +45,7 @@ To install manually, put the ZIP from the
 in your Factorio mods folder without extracting it. Then enable **Aether Architect**
 in the Mods menu.
 
-When updating from v0.6.4, finish or cancel any running builds. See the
+When updating from v0.7.0, finish or cancel any running builds. See the
 [install and update instructions](docs/releases/0.7.1.md#install-and-update).
 
 ## Use
