@@ -3,10 +3,9 @@
 Requires Factorio 2.1.24 or later in the 2.1 series and Space Age.
 """
 import argparse
-import json
 
-from common import EVIDENCE, INSTALL, MOD, ROOT, VERSION, check, display, run, sha
-from factorio import add_factorio_option, find_executable, fresh_profile, install_mod, run_harness
+from common import INSTALL, MOD, ROOT, VERSION, check, display, run, sha
+from factorio import add_factorio_option, add_report_option, find_executable, fresh_profile, install_mod, run_harness, write_report
 
 TEST = ROOT / "tests/game/stability.lua"
 REPORT = "stability.json"
@@ -15,6 +14,7 @@ REPORT = "stability.json"
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     add_factorio_option(parser)
+    add_report_option(parser)
     parser.add_argument("--package", action="store_true",
                         help="test the built install ZIP instead of the source directory")
     args = parser.parse_args()
@@ -36,27 +36,16 @@ def main():
     for row in rows:
         if not row.get("ok"):
             print("FAIL", row.get("name"), row.get("detail") or "")
-    check(report.get("status") == "passed",
-          f"stability checks failed; report: {display(work / 'userdata/script-output' / REPORT)}")
-
-    check(unchanged, "disposable save was modified")
+    report["source_save_unchanged"] = unchanged
+    report["profile"] = display(work)
     if args.package:
-        EVIDENCE.mkdir(parents=True, exist_ok=True)
-        evidence = {
-            "package": INSTALL.name,
-            "package_sha256": sha(INSTALL),
-            "factorio": report.get("factorio"),
-            "mod_version": report.get("mod_version"),
-            "status": report.get("status"),
-            "source_save_unchanged": unchanged,
-            "profile": display(work),
-            "checks": report.get("checks"),
-        }
-        output = EVIDENCE / "stability-acceptance.json"
-        output.write_text(json.dumps(evidence, indent=2, ensure_ascii=False), encoding="utf8")
-    else:
-        output = work / "userdata/script-output" / REPORT
+        report["package"] = INSTALL.name
+        report["package_sha256"] = sha(mods / INSTALL.name)
+    output = args.out or work / "stability-acceptance.json"
+    write_report(output, report)
     print(f"Report: {display(output)}")
+    check(report.get("status") == "passed", f"stability checks failed; report: {display(output)}")
+    check(unchanged, "disposable save was modified")
 
 
 if __name__ == "__main__":

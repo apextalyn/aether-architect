@@ -12,8 +12,8 @@ import shutil
 from statistics import median
 import zipfile
 
-from common import EVIDENCE, INSTALL, MOD, PACKAGE, ROOT, SOURCE, VERSION, check, display, run, sha, sha_bytes
-from factorio import add_factorio_option, fresh_profile, install_mod, run_harness
+from common import INSTALL, MOD, PACKAGE, ROOT, SOURCE, VERSION, check, display, run, sha, sha_bytes
+from factorio import add_factorio_option, add_report_option, fresh_profile, install_mod, run_harness, write_report
 
 TEST = ROOT / "tests/game/external_supply.lua"
 REPORT = "supply-acceptance.json"
@@ -33,9 +33,43 @@ def timing_stats(samples):
             "p50_ms": median(ordered), "p95_ms": ordered[math.ceil(0.95 * len(ordered)) - 1], "maximum_ms": ordered[-1]}
 
 
+def actual_output(row):
+    """Gate the full window and five chronological delivery bins independently."""
+    target, produced, delivered, ticks, quantum = (row.get(key) for key in
+        ("requested", "produced_per_minute", "delivered_per_minute",
+         "measurement_ticks", "sample_count_tolerance"))
+    samples = row.get("delivered_per_minute_samples")
+    values = (target, produced, delivered, ticks, quantum)
+    if (row.get("blueprint_export_import") is not True or not isinstance(samples, list) or len(samples) != 5
+            or any(type(n) not in (int, float) or not math.isfinite(n) or n < 0 for n in (*values, *samples))
+            or not (target and ticks and quantum)):
+        return {"ok": False, "failures": ["incomplete physical measurements"]}
+    minutes = ticks / 3600
+    lower, upper = target * 0.95, target * 1.05
+    # A batch can cross a bin edge. It cannot excuse a deficient full
+    # window or substitute for measuring enough batches.
+    batch_fraction = quantum / (target * minutes)
+    minimum = max(0, math.floor(lower * minutes / 5) - quantum) * 5 / minutes
+    low_bins = [i for i, sample in enumerate(samples, 1) if sample + 1e-9 < minimum]
+    failures = []
+    if batch_fraction > 0.05 + 1e-9:
+        failures.append("measurement too short for 5% batch resolution")
+    if produced + 1e-9 < lower:
+        failures.append("underproduction")
+    if not lower - 1e-9 <= delivered <= upper + 1e-9:
+        failures.append("delivery outside target tolerance")
+    if not math.isclose(sum(samples) / 5, delivered, rel_tol=1e-9, abs_tol=1e-9):
+        failures.append("delivery bins disagree with full measurement")
+    if low_bins:
+        failures.append("low delivery bins")
+    return {"ok": not failures, "failures": failures, "batch_fraction": batch_fraction,
+            "minimum_per_bin_per_minute": minimum, "low_bins": low_bins}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     add_factorio_option(parser)
+    add_report_option(parser)
     parser.add_argument("--case", action="append", choices=CASES)
     parser.add_argument("--package", action="store_true", help="test the built install ZIP")
     parser.add_argument("--mode", choices=["classic", "compact"])
@@ -54,7 +88,7 @@ def main():
     parser.add_argument("--measure-minutes", type=int, default=10,
                         help="measurement duration after warm-up")
     parser.add_argument("--require-target", action="store_true", help="exit with an error if any scenario fails")
-    parser.add_argument("--accuracy", action="store_true", help="check that output is within 5%% of the target")
+    parser.add_argument("--accuracy", action="store_true", help="check 5%% delivery tolerance, actual production and five delivery bins")
     args = parser.parse_args()
     if not 1 <= args.warmup_minutes <= 60 or (args.quick and args.warmup_minutes != 20):
         parser.error("--warmup-minutes must be 1–60 and cannot be used with --quick")
@@ -125,6 +159,12 @@ def main():
                        if args.queued else r"NEXT_SLICE ([\w-]+) ([^ ]+) Duration: ([\d.]+)ms")
     logged_slices = re.findall(profile_pattern, engine_log)
     for row in report.get("scenarios", []):
+        if args.accuracy and row.get("outcome") != "expected_refusal":
+            row["actual_output"] = actual_output(row)
+            if not row["actual_output"]["ok"]:
+                row["ok"] = False
+                if report["status"] == "passed":
+                    report["status"] = "failed"
         if row.get("blueprint_export_import"):
             row["blueprint_sha256"] = sha(work / "userdata/script-output" / f"{row['name']}.txt")
         stages = {}
@@ -167,13 +207,14 @@ def main():
                 if isinstance(delivered, (int, float)) and isinstance(requested, (int, float))
                 else "")
         error = f" · {row['error']}" if row.get("error") else ""
+        problems = row.get("actual_output", {}).get("failures", ())
+        if not error and problems:
+            error = " — " + ", ".join(problems)
         print(f"{status} {row['name']}{rate}{error}")
     check(report.get("status") in ("passed", "failed"), report.get("error", "incomplete run"))
 
-    EVIDENCE.mkdir(parents=True, exist_ok=True)
-    output = EVIDENCE / f"supply-{suffix}.json"
-    output.write_text(
-        json.dumps(report, ensure_ascii=False, indent=2), encoding="utf8")
+    output = args.out or work / f"supply-{suffix}.json"
+    write_report(output, report)
     print(f"Report: {display(output)}")
     check(save_unchanged, "disposable save was modified")
     if not args.package:

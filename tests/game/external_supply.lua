@@ -573,7 +573,7 @@ script.on_event(defines.events.on_tick,function(ev)
     args.targets[#args.targets+1]={kind="item",name="iron-gear-wheel",rate=12}
     local mixed=remote.call("aether-architect","build",args)
     local row={name=spec[1].."-"..mode,mode=mode,surface=planet_name,target=spec[2],
-     error=reason,detail=detail,ok=reason=="target-surface-conditions" and mixed.error==reason
+     outcome="expected_refusal",error=reason,detail=detail,ok=reason=="target-surface-conditions" and mixed.error==reason
      and detail.property==spec.blocked and detail.machine==spec.machine
      and detail.value==planet_surface.get_property(spec.blocked)
      and ((detail.min and detail.value<detail.min) or (detail.max and detail.value>detail.max)) or false}
@@ -849,23 +849,20 @@ script.on_event(defines.events.on_tick,function(ev)
    local pass=row.verification.pass
    row.ok=row.ok and #row.missing_inputs==0 and pass.plan and pass.route and pass.belts and pass.feeds
     and pass.geometry and pass.power and pass.fluids and row.fluid_mismatch_count==0
-   if planet_name then
+   if accuracy then
     local quantum=1
-    if accuracy then
-     for _,step in ipairs(row.steps)do
-      local recipe=prototypes.recipe[step.recipe]
-      for _,product in ipairs(recipe and recipe.products or {})do
-       if product.name==row.target and product.type==(f.fluid_output and "fluid" or "item") then
-        local batch=(product.amount_max or product.amount or 1)*(1+math.ceil(step.productivity or 0))
-        quantum=math.max(quantum,batch)
-       end
+    for _,step in ipairs(row.steps)do
+     local recipe=prototypes.recipe[step.recipe]
+     for _,product in ipairs(recipe and recipe.products or {})do
+      if product.name==row.target and product.type==(f.fluid_output and "fluid" or "item") then
+       local batch=(product.amount_max or product.amount or 1)*(1+math.ceil(step.productivity or 0))
+       quantum=math.max(quantum,batch)
       end
      end
     end
-    -- A window boundary can move one whole batch; the run average still
-    -- has to satisfy the production tolerance.
-    row.sample_count_tolerance=accuracy and quantum or nil
-    local minimum=math.floor(lower*window/18000)-(accuracy and quantum or 0)
+    row.sample_count_tolerance=quantum
+   elseif planet_name then
+    local minimum=math.floor(lower*window/18000)
     for _,sample in ipairs(f.samples)do row.ok=row.ok and sample>=minimum end
    end
    if f.heat_ports then

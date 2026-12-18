@@ -1,4 +1,5 @@
 """Run a throw-away Factorio profile with a test mod (shared by the game checks)."""
+import argparse
 from pathlib import Path
 import json
 import os
@@ -7,7 +8,7 @@ import subprocess
 import time
 import tempfile
 
-from common import INSTALL, MOD, PACKAGE, SOURCE, check, require, sha
+from common import INSTALL, MOD, PACKAGE, SOURCE, ToolError, check, display, require, sha
 
 DEFAULT_INSTALL = (Path(r"C:\Program Files (x86)\Steam\steamapps\common\Factorio")
                    if os.name == "nt" else Path("/opt/factorio"))
@@ -19,6 +20,25 @@ def add_factorio_option(parser):
         "--factorio", type=Path,
         default=Path(os.environ.get("FACTORIO_ROOT", DEFAULT_INSTALL)),
         help="Factorio 2.1.24+ install directory (default: $FACTORIO_ROOT, Windows Steam or /opt/factorio)")
+
+
+def add_report_option(parser):
+    def new_path(value):
+        output = Path(value).expanduser().absolute()
+        if not output.parent.is_dir() or output.exists() or output.is_symlink():
+            raise argparse.ArgumentTypeError("use a new report path with an existing parent directory")
+        return output
+
+    parser.add_argument("--out", type=new_path, help="new report file (default: in this run's profile)")
+
+
+def write_report(output, report):
+    try:
+        with output.open("x", encoding="utf-8", newline="\n") as file:
+            json.dump(report, file, ensure_ascii=False, indent=2)
+            file.write("\n")
+    except FileExistsError as error:
+        raise ToolError(f"report already exists: {display(output)}") from error
 
 
 def find_executable(install):

@@ -3,6 +3,7 @@
 Standard library only; no Factorio. The build test runs in a temporary copy
 of the project so the real dist/ is never touched.
 """
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import json
 import os
@@ -23,7 +24,8 @@ PYTHON = sys.executable
 sys.path.insert(0, str(TOOLS))
 import common  # noqa: E402
 from blueprint_check import gui_slice_stats  # noqa: E402
-from factorio import find_executable, fresh_profile, run_harness  # noqa: E402
+from factorio import find_executable, fresh_profile, run_harness, write_report
+from supply_check import actual_output  # noqa: E402
 
 
 def run_tool(*args, cwd=None):
@@ -169,6 +171,25 @@ class CommandLine(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("--factorio", result.stdout)
 
+    def test_parallel_reports_are_create_only(self):
+        def write(path, value):
+            try:
+                write_report(path, {"value": value})
+                return value
+            except common.ToolError:
+                return None
+
+        with tempfile.TemporaryDirectory() as temp, ThreadPoolExecutor(2) as pool:
+            path = Path(temp) / "same-report.json"
+            results = list(pool.map(lambda value: write(path, value), (1, 2)))
+            saved = json.loads(path.read_bytes())["value"]
+            self.assertCountEqual(results, [saved, None])
+            for tool in ("supply_check.py", "stability_check.py", "blueprint_check.py"):
+                result = run_tool(TOOLS / tool, "--out", path)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("new report path", result.stderr)
+            self.assertEqual(json.loads(path.read_bytes()), {"value": saved})
+
     def test_unknown_option_is_rejected(self):
         result = run_tool(TOOLS / "supply_check.py", "--case", "nonsense")
         self.assertEqual(result.returncode, 2)
@@ -197,6 +218,27 @@ class CommandLine(unittest.TestCase):
             self.assertEqual(result.returncode, 1)
             self.assertIn("error: missing: LICENSE", result.stderr)
             self.assertNotIn("Traceback", result.stderr)
+
+
+class SupplyEvidence(unittest.TestCase):
+    def test_accuracy_uses_production_and_delivery_trajectory_not_only_average(self):
+        row = dict(requested=100, produced_per_minute=100, delivered_per_minute=100,
+                   sample_count_tolerance=1, measurement_ticks=36000, blueprint_export_import=True,
+                   delivered_per_minute_samples=[100] * 5)
+        self.assertTrue(actual_output(row)["ok"])
+        self.assertIn("underproduction", actual_output({**row, "produced_per_minute": 94})["failures"])
+        evidence = actual_output({**row, "delivered_per_minute_samples": [0, 125, 125, 125, 125]})
+        self.assertEqual(evidence["low_bins"], [1])
+        self.assertEqual(evidence["failures"], ["low delivery bins"])
+        self.assertFalse(actual_output({**row, "delivered_per_minute_samples": [100] * 4})["ok"])
+
+    def test_rare_products_need_resolution_but_a_batch_can_cross_bin_edge(self):
+        row = dict(requested=1, produced_per_minute=1, delivered_per_minute=1,
+                   sample_count_tolerance=1, measurement_ticks=72000, blueprint_export_import=True,
+                   delivered_per_minute_samples=[0.75, 1, 1.25, 1, 1])
+        self.assertTrue(actual_output(row)["ok"])
+        short = actual_output({**row, "measurement_ticks": 36000})
+        self.assertIn("measurement too short for 5% batch resolution", short["failures"])
 
 
 class ReleaseCheck(unittest.TestCase):
@@ -309,6 +351,13 @@ class Build(unittest.TestCase):
         local_instructions = self.copy / "AGENTS.md"
         local_instructions.write_text("Local instructions\n", encoding="utf8")
         self.addCleanup(local_instructions.unlink)
+        for scratch, raw in (
+            (self.copy / common.SOURCE.relative_to(ROOT) / "scratch.lua", b'log("aether-architect.unshipped-key")'),
+            (self.copy / common.SOURCE.relative_to(ROOT) / "locale/en/scratch.cfg", b"[temp]\na=b"),
+            (self.copy / "docs" / "scratch.md", b"internal draft"),
+        ):
+            scratch.write_bytes(raw)
+            self.addCleanup(scratch.unlink)
         again = run_tool(self.copy / "tools/build.py", cwd=self.temp.name)
         self.assertEqual(again.returncode, 0, again.stderr)
         after = (common.sha(self.copy / common.INSTALL.relative_to(ROOT)),

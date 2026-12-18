@@ -1,4 +1,4 @@
-"""Check Solver's optional material ledger with real Factorio prototypes, without building."""
+"""Check production planning, material rates and a small blueprint with real Factorio prototypes."""
 import argparse
 import json
 

@@ -13,7 +13,17 @@ python tools/build.py
 python -m unittest discover -s tests
 ```
 
-The build writes the install ZIP, development ZIP, and checksum manifest under `dist/aether-architect/<version>/`. The offline suite builds in a temporary copy and runs without Factorio.
+The build writes the install ZIP, development ZIP, and checksum manifest under
+`dist/aether-architect/<version>/`. It reads only
+[`tools/package-files.txt`](../tools/package-files.txt). Update the list when
+adding or removing a file that belongs in an archive. Unlisted local files
+are not packaged. The offline suite builds in a temporary copy without Factorio.
+
+For a release, pin an approved source manifest and its SHA-256. Run
+`python tools/release_check.py --manifest <source.json> --manifest-sha256 <sha256>
+--version <version> --out <new-directory>` to verify the source and build
+twice. The output retains one verified install ZIP and its manifests.
+Keep published installers out of developer and test build directories.
 
 The build checks that the mod and repository licenses match. The manifest
 reads the original archive checksum from [UPSTREAM.json](../src/aether-architect/UPSTREAM.json).
@@ -21,7 +31,10 @@ The original AutoPrint Fixed archive is available in Git history.
 
 Run all in-game checks in a separate Factorio profile. Use Sandbox or the
 map editor for visual checks and the supplied harnesses for automated checks.
-Keep the main profile, saves, and installed mods out of test runs. After Lua
+Keep the main profile, saves, and installed mods out of test runs. Game
+reports default to the run's disposable profile. Use `--out <new-report.json>`
+on the blueprint, stability, or supply harness to keep evidence elsewhere.
+An existing report is never replaced. After Lua
 changes, compare LuaLS diagnostics with the starting version of the affected
 code. Use the in-game checks that cover the changed behavior. Commands are
 in the [build and testing guide](BUILD_RU.md).

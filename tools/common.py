@@ -54,9 +54,9 @@ def sha(path):
     return sha_bytes(require(path).read_bytes())
 
 
-def parse_locale(path):
+def parse_locale(path, raw):
     data, section = {}, None
-    for line in require(path).read_text(encoding="utf8").splitlines():
+    for line in raw.decode("utf8").splitlines():
         line = line.strip()
         if not line or line.startswith("#"):
             continue
@@ -71,17 +71,22 @@ def parse_locale(path):
     return data
 
 
-def check_locales(source=SOURCE):
+def check_locales(source=SOURCE, *, files=None):
     """English and Russian dictionaries must have equal keys and placeholders."""
-    directories = [source / "locale" / language for language in ("en", "ru")]
+    if files is None:
+        files = {path.relative_to(source).as_posix(): path.read_bytes()
+                 for path in source.rglob("*") if path.is_file() and path.suffix in {".cfg", ".lua"}}
+    directories = ("locale/en", "locale/ru")
     for directory in directories:
-        require(directory / "strings.cfg")
-    en_files, ru_files = ({path.name for path in directory.glob("*.cfg")}
+        check(directory + "/strings.cfg" in files, f"missing: {display(source / directory / 'strings.cfg')}")
+    en_files, ru_files = ({Path(name).name for name in files
+                           if name.endswith(".cfg") and Path(name).parent.as_posix() == directory}
                           for directory in directories)
     check(en_files == ru_files, "locale files differ")
     keys = {}
     for name in sorted(en_files):
-        en, ru = (parse_locale(directory / name) for directory in directories)
+        en, ru = (parse_locale(source / path, files[path])
+                  for path in (directory + "/" + name for directory in directories))
         check(set(en) == set(ru), f"locale sections differ: {name}")
         for section in en:
             check(set(en[section]) == set(ru[section]), f"locale keys differ in [{section}]: {name}")
@@ -92,8 +97,9 @@ def check_locales(source=SOURCE):
                 check(keys[full] == Counter(re.findall(r"__\d+__", ru[section][key])),
                       f"locale placeholders differ: {full}")
 
-    for path in source.rglob("*.lua"):
-        text = path.read_text(encoding="utf8")
-        for key in re.findall(rf'"({MOD}\.[a-z][a-z0-9-]*)"', text):
-            check(key in keys, f"unknown locale key: {key} in {path.name}")
+    for path, raw in files.items():
+        if not path.endswith(".lua"):
+            continue
+        for key in re.findall(rf'"({MOD}\.[a-z][a-z0-9-]*)"', raw.decode("utf8")):
+            check(key in keys, f"unknown locale key: {key} in {Path(path).name}")
     return {"en_keys": len(keys), "ru_keys": len(keys)}
