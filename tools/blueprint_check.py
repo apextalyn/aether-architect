@@ -176,9 +176,27 @@ exercise=function(player, stage)
         assert(not st.prefs.external[acid],"fluid override could not be cleared")
         fire(player,"target-elem","on_gui_elem_changed",{"elem_value",{type="item",name="electronic-circuit"}})
         fire(player,"settings")
-        assert(find_action(frame_of(player),"debug").parent.visible,"settings did not open")
+        local settings=find_action(frame_of(player),"debug").parent
+        assert(settings.visible,"settings did not open")
+        local slot=settings["settings-groups"]
+        if slot then -- older release ZIPs use a flat settings pane
+            local groups=assert(slot.children[1],"no settings groups")
+            local equipment=assert(groups.equipment,"no Equipment group")
+            local plan=assert(groups["plan-options"],"no Plan options group")
+            assert(find_action(equipment,"pref-belt") and find_action(equipment,"pref-inserter"),
+                "missing equipment fields")
+            assert(find_action(plan,"material-routing") and find_action(plan,"pref-segments")
+                and find_action(plan,"pref-surplus"),"missing plan fields")
+            assert(not find_action(frame_of(player),"settings").toggled,"settings should not be highlighted")
+        end
+        fire(player,"settings")
+        assert(not settings.visible,"settings did not close")
+        fire(player,"settings")
+        assert(settings.visible,"settings did not reopen")
         fire(player,"pref-segments","on_gui_selection_state_changed",{"selected_index",2})
         assert(st.prefs.segments==2 and st.result==nil)
+        assert(find_action(frame_of(player),"pref-segments").selected_index==2
+            and find_action(frame_of(player),"debug").parent.visible,"settings changed across refresh")
         fire(player,"pref-segments","on_gui_selection_state_changed",{"selected_index",1})
         fire(player,"solve")
         inspect(player,frame_of(player))
@@ -190,6 +208,7 @@ exercise=function(player, stage)
         assert(not find_action(frame_of(player),"solve") and not find_action(frame_of(player),"blueprint"),
             "primary actions still visible while busy")
         assert(find_action(frame_of(player),"compact-cancel"),"missing compact cancellation")
+        assert(not find_action(frame_of(player),"debug").enabled,"diagnostics enabled while busy")
         inspect(player,frame_of(player).buttons)
         shot(player,"03-compact-progress")
     elseif stage==4 then
@@ -201,6 +220,7 @@ exercise=function(player, stage)
             "cancel did not restore planner")
         fire(player,"pref-layout","on_gui_selection_state_changed",{"selected_index",1})
         fire(player,"settings")
+        assert(find_action(frame_of(player),"debug").enabled,"diagnostics not restored after cancel")
         fire(player,"debug")
         assert(#remote.call("aether-architect","jobs")==1,"no diagnostic job")
     elseif stage==5 then
@@ -280,27 +300,32 @@ def validate_gui_locale(report, locale):
         "ru": ({"/с", "/мин", "конвейеры"}, "Планировщик Aether Architect",
                ("чертёж готов", "частичный чертёж", "Размещение машин", "Проверка вариантов…", "Добавьте продукт", "целевой выпуск больше нуля",
                 "цикл./с", "· труба", "Ресурс и расход", "Число копий для общей цели: 2",
-                "предел для диагностики — 10", "Предупреждений о выходах: 1", "генерация отменена", "диагностика сохранена")),
+                ("лимит пробной сборки на копию фабрики: 10 машин", "предел для диагностики — 10"),
+                "Предупреждений о выходах: 1", "генерация отменена", "диагностика сохранена")),
         "en": ({"/s", "/min", "belts"}, "Aether Architect planner",
                ("blueprint ready", "partial blueprint", "Placing machines", "Testing layouts…", "Add a product", "positive target rate",
                 "crafts/s", "· pipe", "Resource and consumption", "Copies for the total target: 2",
-                "diagnostics are limited to 10", "Outlet warnings: 1", "generation canceled", "diagnostics saved")),
+                ("test blueprints are limited to 10", "diagnostics are limited to 10"),
+                "Outlet warnings: 1", "generation canceled", "diagnostics saved")),
     }[locale]
     translated = {row["result"] for row in report.pop("translations")}
     check(units | {"Aether Architect", shortcut} <= translated,
           f"{locale}: missing unit labels or brand")
     for fragment in fragments:
-        check(any(fragment in text for text in translated if isinstance(text, str)),
+        alternatives = fragment if isinstance(fragment, tuple) else (fragment,)
+        check(any(any(part in text for part in alternatives) for text in translated if isinstance(text, str)),
               f"{locale}: missing translated text: {fragment}")
     ready = "чертёж готов" if locale == "ru" else "blueprint ready"
-    mining = "Выходов на востоке" if locale == "ru" else "East-side outputs"
-    compact = "Компактная компоновка занимает" if locale == "ru" else "Compact uses"
+    mining = (("Выходов на восточной стороне", "Выходов на востоке") if locale == "ru"
+              else ("Outputs on the east edge", "East-side outputs"))
+    compact = (("Площадь компактной схемы составляет", "Компактная компоновка занимает") if locale == "ru"
+               else ("Compact footprint:", "Compact uses"))
     percent = r"\d+,\d %" if locale == "ru" else r"\d+\.\d%"
-    check(any(compact in text and re.search(percent, text) and text.count("×") == 2
+    check(any(any(prefix in text for prefix in compact) and re.search(percent, text) and text.count("×") == 2
               for text in translated if isinstance(text, str)), f"{locale}: missing layout comparison")
     for detail in (mining, compact):
-        check(any(ready in text and detail in text and text.count("Aether Architect:") == 1
-                  for text in translated), f"{locale}: missing combined notification: {detail}")
+        check(any(ready in text and any(part in text for part in detail) and text.count("Aether Architect:") == 1
+                  for text in translated if isinstance(text, str)), f"{locale}: missing combined notification: {detail}")
     for row in report["cases"]:
         label, description = row["label"], row["description"]
         check(label.startswith("Aether Architect:") and ("/мин" if locale == "ru" else "/min") in label,

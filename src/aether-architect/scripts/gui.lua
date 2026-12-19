@@ -34,6 +34,7 @@ end
 
 local LAYOUTS = { { "aether-architect.layout-classic" }, { "aether-architect.layout-compact" } }
 local DEBUG_MAX_MACHINES = 200
+local SETTINGS_TWO_COLUMN_WIDTH = 736
 local ROUTING_OPTIONS = {
 	{ label = { "aether-architect.material-routing-standard" } },
 	{ label = { "aether-architect.material-routing-coproducts" }, value = true },
@@ -147,6 +148,76 @@ local function hardware_dropdown(parent, choices, current, action)
 	return parent.add{ type = "drop-down", items = dropdown_items(choices),
 		selected_index = index_of(choices, current) or 1,
 		tags = { aether_action = action } }
+end
+
+-- Keep the two settings groups aligned without capping localized drop-down text.
+local function settings_group(parent, name, caption)
+	local group = parent.add{ type = "flow", name = name, direction = "vertical" }
+	group.style.vertical_spacing = 4
+	group.add{ type = "label", caption = { caption }, style = "heading_2_label" }
+	local fields = group.add{ type = "table", name = "fields", column_count = 2 }
+	fields.style.horizontal_spacing = 8
+	fields.style.vertical_spacing = 4
+	return fields
+end
+
+local function render_settings_fields(slot, st, direction)
+	slot.clear()
+	local groups = slot.add{ type = "flow", direction = direction }
+	if direction == "horizontal" then
+		groups.style.horizontal_spacing = 16
+	else
+		groups.style.vertical_spacing = 12
+	end
+	local hardware = settings_group(groups, "equipment", "aether-architect.settings-equipment")
+	hardware.add{ type = "label", caption = { "aether-architect.belt-label" } }
+	hardware_dropdown(hardware, st.choices.belts, st.prefs.belt, "pref-belt")
+	hardware.add{ type = "label", caption = { "aether-architect.inserter-label" } }
+	hardware_dropdown(hardware, st.choices.inserters, st.prefs.inserter, "pref-inserter")
+
+	local plan = settings_group(groups, "plan-options", "aether-architect.settings-plan")
+	plan.add{ type = "label", caption = { "aether-architect.material-routing" } }
+	local routing_labels, selected = {}, 1
+	local selected_routing = material_routing_of(st)
+	for i, option in ipairs(ROUTING_OPTIONS) do
+		routing_labels[i] = option.label
+		if option.value == selected_routing then selected = i end
+	end
+	plan.add{ type = "drop-down", items = routing_labels, selected_index = selected,
+		tooltip = { "aether-architect.material-routing-tooltip" }, tags = { aether_action = "material-routing" } }
+
+	plan.add{ type = "label", caption = { "aether-architect.segments-label" },
+		tooltip = { "aether-architect.segments-tooltip" } }
+	local segment_labels = {}
+	for i, n in ipairs(SEGMENTS) do
+		segment_labels[i] = (n == 1) and { "aether-architect.segments-one" }
+			or { "aether-architect.segments-n", n }
+	end
+	plan.add{ type = "drop-down", items = segment_labels,
+		selected_index = segments_index(segments_of(st)),
+		tags = { aether_action = "pref-segments" } }
+
+	plan.add{ type = "label", caption = { "aether-architect.surplus-label" },
+		tooltip = { "aether-architect.surplus-tooltip" } }
+	local surplus_labels = {}
+	for i, o in ipairs(SURPLUS) do surplus_labels[i] = o.label end
+	plan.add{ type = "drop-down", items = surplus_labels,
+		selected_index = surplus_index(st.prefs.surplus),
+		tags = { aether_action = "pref-surplus" } }
+
+	for _, fields in ipairs{ hardware, plan } do
+		for _, field in ipairs(fields.children) do
+			if field.type == "drop-down" then
+				field.style.minimal_width = 216
+				field.style.horizontally_stretchable = true
+			end
+		end
+	end
+end
+
+local function update_settings_button(button, open)
+	button.caption = { "", { "aether-architect.settings" }, open and "  ▾" or "  ▸" }
+	button.tooltip = { open and "aether-architect.settings-collapse" or "aether-architect.settings-expand" }
 end
 
 -- drop-down whose first entry means "no override"
@@ -655,45 +726,13 @@ function gui.open(player)
 		selected_index = st.prefs.layout_mode == "compact" and 2 or 1,
 		tags = { aether_action = "pref-layout" } }
 	options.add{ type = "empty-widget" }.style.horizontally_stretchable = true
-	options.add{ type = "button", caption = { "aether-architect.settings" },
-		toggled = st.settings_open == true, tags = { aether_action = "settings" } }
+	local settings_button = options.add{ type = "button", tags = { aether_action = "settings" } }
+	update_settings_button(settings_button, st.settings_open)
 
 	local settings = body.add{ type = "flow", name = "settings", direction = "vertical" }
 	settings.visible = st.settings_open == true
-	local hw = settings.add{ type = "table", column_count = 4 }
-	hw.style.horizontal_spacing = 12
-	hw.add{ type = "label", caption = { "aether-architect.belt-label" } }
-	hardware_dropdown(hw, st.choices.belts, st.prefs.belt, "pref-belt")
-	hw.add{ type = "label", caption = { "aether-architect.inserter-label" } }
-	hardware_dropdown(hw, st.choices.inserters, st.prefs.inserter, "pref-inserter")
-	hw.add{ type = "label", caption = { "aether-architect.surplus-label" },
-		tooltip = { "aether-architect.surplus-tooltip" } }
-	local surplus_labels = {}
-	for i, o in ipairs(SURPLUS) do surplus_labels[i] = o.label end
-	hw.add{ type = "drop-down", items = surplus_labels,
-		selected_index = surplus_index(st.prefs.surplus),
-		tags = { aether_action = "pref-surplus" } }
-	hw.add{ type = "label", caption = { "aether-architect.segments-label" },
-		tooltip = { "aether-architect.segments-tooltip" } }
-	local segment_labels = {}
-	for i, n in ipairs(SEGMENTS) do
-		segment_labels[i] = (n == 1) and { "aether-architect.segments-one" }
-			or { "aether-architect.segments-n", n }
-	end
-	hw.add{ type = "drop-down", items = segment_labels,
-		selected_index = segments_index(segments_of(st)),
-		tags = { aether_action = "pref-segments" } }
-	local route = settings.add{ type = "flow", direction = "horizontal" }
-	route.style.vertical_align = "center"
-	route.add{ type = "label", caption = { "aether-architect.material-routing" } }
-	local routing_labels, selected = {}, 1
-	local selected_routing = material_routing_of(st)
-	for i, option in ipairs(ROUTING_OPTIONS) do
-		routing_labels[i] = option.label
-		if option.value == selected_routing then selected = i end
-	end
-	route.add{ type = "drop-down", items = routing_labels, selected_index = selected,
-		tooltip = { "aether-architect.material-routing-tooltip" }, tags = { aether_action = "material-routing" } }
+	settings.style.vertical_spacing = 8
+	settings.add{ type = "flow", name = "settings-groups", direction = "vertical" }
 	settings.add{ type = "button", caption = { "aether-architect.debug" },
 		enabled = jobs.of_player(player.index) == nil and not st.pending_delivery,
 		tooltip = { "aether-architect.debug-tooltip" }, tags = { aether_action = "debug" } }
@@ -744,7 +783,19 @@ function gui.resize(player)
 	if not scroll then return end
 	local resolution, scale = player.display_resolution, player.display_scale
 	scroll.style.maximal_height = math.max(120, math.floor(resolution.height / scale) - 132)
-	scroll.style.maximal_width = math.max(180, math.floor(resolution.width / scale) - 44)
+	local width = math.max(180, math.floor(resolution.width / scale) - 44)
+	scroll.style.maximal_width = width
+	local body = scroll.children[1]
+	local settings = body and body.settings
+	local slot = settings and settings["settings-groups"]
+	if slot then
+		local direction = width >= SETTINGS_TWO_COLUMN_WIDTH and "horizontal" or "vertical"
+		local groups = slot.children[1]
+		if not groups or groups.direction ~= direction then
+			local st = state_of(player)
+			if st and st.choices then render_settings_fields(slot, st, direction) end
+		end
+	end
 	frame.force_auto_center()
 end
 
@@ -1293,7 +1344,8 @@ function gui.on_click(event)
 		local body = options and options.parent
 		if not (frame and body and body.settings) then return end
 		st.settings_open = not st.settings_open
-		el.toggled = st.settings_open
+		el.toggled = false -- old saves can still have the previously toggled button open
+		update_settings_button(el, st.settings_open)
 		body.settings.visible = st.settings_open
 		frame.force_auto_center()
 	elseif action == "solve" then
