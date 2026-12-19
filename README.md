@@ -26,7 +26,7 @@
 <p align="center">
   <img src="assets/screenshots/planner.png" width="610" alt="Planner for 120 electronic circuits per minute, with Settings open and Material routing set to Standard">
   <br>
-  <em>Planner in Aether Architect 0.7.1. · <a href="assets/screenshots/planner-ru.png">Снимок на русском</a>.</em>
+  <em>Planner in Aether Architect 0.7.1 · <a href="assets/screenshots/planner-ru.png">Снимок на русском</a></em>
 </p>
 
 The planner uses the recipes and machines available on your current surface. Classic
@@ -50,12 +50,17 @@ cancels unfinished builds; restart them manually. Finished results already
 waiting for delivery stay in the planner. See the
 [install and update instructions](docs/releases/0.7.1.md#install-and-update).
 
+For remote builds in v0.7.1, always use a separate, disposable `stamp_surface`.
+An empty area on a live surface is not enough. See
+[remote builds](src/aether-architect/README.md#remote-builds).
+
 ## Use
 
 1. Open **Aether Architect planner** from the shortcut bar. Add a product and its target
    rate.
-2. Select **Calculate** to review recipes, machines, and external inputs. Use
-   **Settings** to choose belts and inserters or split the plan into segments.
+2. In **Settings**, choose belts and inserters or split the plan into segments.
+   Select **Calculate** to review recipes, machines, and external inputs.
+   If you change these settings, calculate again to see the updated plan.
 3. Choose **Classic** or **Compact**, then select **Create blueprint**. After placing
    the blueprint, supply power, connect the marked inputs, and keep the marked outputs
    clear. Check the description for heat requirements.
@@ -69,20 +74,27 @@ For a segmented blueprint, the title shows the total target and how many identic
 copies to place. The description shows the target and estimated output per copy
 when available. The estimate is not a measurement from a placed factory.
 
-You can also create mining blueprints. The planner is available in English and Russian.
+For a single mining target, place its drill field over the deposit. For
+multiple mining targets or a mix of mining and manufacturing, select
+**Calculate**, then **Create blueprint book**. Place the layouts separately
+and connect any marked factory inputs yourself. The book does not reserve
+the drill fields' output for the factory.
 
 Under **Settings → Material routing**, **Standard** is the default.
 Choose **Use co-products** or **Auto** to try eligible internal supplies.
-Auto can try a different recipe without replacing a manual choice.
-For mixed mining and manufacturing goals, choose **Create blueprint book**
-and place its layouts separately.
+If a machine's ports cannot support the planned fluid connections, Auto
+can try one compatible alternative to an automatically chosen recipe for
+an intermediate fluid. It keeps manual recipe choices and target rates
+without adding or increasing external inputs.
+
+The planner is available in English and Russian.
 
 ### Example factory
 
 <p align="center">
   <img src="assets/screenshots/factory.png" width="520" alt="Placed Classic factory for the electronic circuit plan above, with marked input and output belts">
   <br>
-  <em>The same 120-circuit-per-minute target, placed as a Classic factory in Factorio Sandbox. · <a href="assets/screenshots/factory-ru.png">Снимок на русском</a>.</em>
+  <em>The same 120-circuit-per-minute target, placed as a Classic factory in Factorio Sandbox · <a href="assets/screenshots/factory-ru.png">Снимок на русском</a></em>
 </p>
 
 ## Development

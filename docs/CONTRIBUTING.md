@@ -18,19 +18,30 @@ The build writes the install ZIP, development ZIP, and checksum manifest to
 case the destination must not exist, even if it is empty; with `--out`, its
 parent must already exist. Choose a new name for each build. To test an install
 ZIP, pass `--package <path-to-zip> --package-sha256 <expected-sha256>` to the game
-check. Use `install_zip.sha256` from that build's `manifest.json` (or from the
-published release's manifest when retesting it). A mismatch stops the check
-before it creates a game profile. Without these flags, the blueprint, stability,
-and supply checks use the current source; the co-product check requires a ZIP.
+check. Use `install_zip.sha256` from that exact build's `manifest.json`. The
+archive name and embedded version must match the checkout's `info.json`. A
+mismatch stops the check before it creates a game profile. To retest a
+published release, use a separate checkout at its tag and the original ZIP
+and build manifest. Current source can differ even when the version is the
+same. Use the harness options from the release checkout (`--help`) rather
+than assuming it accepts the flags above. If it does not take a SHA-256
+argument, compare the ZIP's checksum to the original manifest before running
+it. In the current checkout, omitting the ZIP and SHA-256 flags makes the
+blueprint, stability, and supply checks use the current source; the co-product
+check requires a ZIP.
 
 The build packages only source inputs listed in
 [`tools/package-files.txt`](../tools/package-files.txt). Update the list when
 adding or removing a file that belongs in an archive. The offline suite
 builds in a temporary copy without Factorio.
 
-For a release, pin an approved UTF-8 JSON source manifest with a `tree` array
-whose entries give `path`, Git `mode`, `bytes`, and `sha256`. Use the
-manifest's approved SHA-256 and the version already in `info.json`:
+For release verification, freeze the inputs in an approved checkout. See the
+[PowerShell manifest example](BUILD_RU.md#проверка-релиза). The UTF-8 JSON
+manifest must have no BOM and contain a `tree` array. Each entry gives the
+repository-relative `path` with forward slashes, `mode` as `"100644"`, the byte
+count in `bytes`, and the lowercase `sha256` of that file. Use the approved
+lowercase SHA-256 of the manifest itself. The version must match `info.json`
+and the first version in `changelog.txt`:
 
 ```sh
 python tools/release_check.py --manifest ../source.json --manifest-sha256 "$APPROVED_SOURCE_SHA256" --version "$MOD_VERSION" --out ../verified-release
@@ -38,9 +49,9 @@ python tools/release_check.py --manifest ../source.json --manifest-sha256 "$APPR
 
 Set `APPROVED_SOURCE_SHA256` and `MOD_VERSION` before running the command.
 The destination must be new, outside the source tree, and have an existing
-parent. The command builds twice and retains one verified install ZIP and
-its manifests. Keep published installers out of developer and test build
-directories.
+parent. The command builds twice and retains one verified install ZIP,
+`manifest.json`, and `reproducibility.json`. Keep published installers out of
+developer and test build directories.
 
 The build checks that the mod and repository licenses match. The manifest
 reads the original archive checksum from [UPSTREAM.json](../src/aether-architect/UPSTREAM.json).
@@ -54,8 +65,10 @@ reports default to the run's disposable profile. Use `--out <new-report.json>`
 on the blueprint, stability, or supply harness to keep evidence elsewhere.
 An existing report is never replaced. After Lua
 changes, compare LuaLS diagnostics with the starting version of the affected
-code. Use the in-game checks that cover the changed behavior. Commands are
-in the [build and testing guide](BUILD_RU.md).
+code. Use the in-game checks that cover the changed behavior. For queue timing
+comparisons, test each candidate from its corresponding source checkout:
+`perf_compare.py` rejects reports unless the tested Lua matches that checkout
+byte for byte. Commands are in the [build and testing guide](BUILD_RU.md).
 
 ## Remote interface
 

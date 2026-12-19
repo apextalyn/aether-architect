@@ -19,11 +19,12 @@ to take once, without regenerating it.
 
 1. Open **Aether Architect planner** from the shortcut bar. Add a product and
    its target rate. The planner uses normal quality.
-2. Select **Calculate** to review recipes, machines, and external inputs. In
-   the production tree, choose a recipe or machine, or mark a resource as
-   **External**. Choosing a specific recipe clears **External** for that resource;
-   marking it **External** clears the recipe choice. Use **Settings** to choose
-   the belt, inserter, reserve, and number of segments.
+2. In **Settings**, choose the belt, inserter, reserve, and number of segments.
+   Select **Calculate** to review recipes, machines, and external inputs.
+   If you change these settings, calculate again to see the updated plan.
+   In the production tree, you can choose a recipe or machine or mark a resource
+   as **External**. Choosing a specific recipe clears **External** for that
+   resource; marking it **External** clears the recipe choice.
 3. Under **Layout**, choose **Classic** or **Compact**, then select **Create blueprint**.
    Compact compares verified layouts by footprint, shape, equipment, and
    connections. If it finds no practical improvement, it uses Classic.
@@ -104,9 +105,9 @@ a mode:
   unsuitable fluid recipe while planning, but it does not try another recipe
   if the chosen recipe's routing fails.
 - **Auto** can try one compatible alternative to an automatically chosen
-  recipe for an intermediate fluid if the machine cannot support the planned
-  connections. It keeps manual recipe choices, targets, and external input
-  limits.
+  recipe for an intermediate fluid if the machine's ports cannot support the
+  planned connections. It keeps manual recipe choices and target rates
+  without adding or increasing external inputs.
 
 The preview says when it uses Standard or selects another recipe. Eligible
 co-products can feed multiple recipes. If you mark a resource **External**,
@@ -120,36 +121,38 @@ the planner explains why and does not create that blueprint. If the error
 identifies a recipe you chose manually, you can clear that choice. You can also
 change the targets or select **Standard** under **Settings → Material routing**.
 
-For remote calls that solve their own targets, pass `material_routing = true`
-for explicit routing, or `material_routing = "auto"` to opt in to automatic
-routing selection. Auto may try one alternative to an automatically chosen
-recipe if it can keep the requested targets without adding or increasing
-external inputs. It does not replace manually selected recipes. Omit the
-option for standard routing. If you already called `solve`, reuse that
-result unchanged.
-
-Enabled plans report `result.material_routing == "enabled"`. The
-`result.material_external` field gives planned input rates in units per second
-per copy. The optional
-`result.material_reason` explains when Auto uses standard routing or
-selects a different recipe. An unsupported request returns
-`material-routing-unsupported`. A build’s optional
-`presentation.material_verified` indicates structural verification, not
-measured output.
+## Remote builds
 
 Use a separate, disposable `stamp_surface` for remote builds. Factory builds
 copy properties from `plan_surface` across that surface, and generation clears
 the build area. Do not pass a live game surface, even if the area is empty.
 
-Use `job_start_bundle` for jobs that need a book. Set `blueprint_out = false` for
-a summary without an exported blueprint or book string. See the
+For remote calls that solve their own targets, pass `material_routing = true`
+for **Use co-products** or `material_routing = "auto"` for **Auto**.
+The same limits apply as in the planner. Omit the option for **Standard**.
+If you already called `solve`, reuse its result unchanged.
+
+Enabled plans report `result.material_routing == "enabled"` and include
+planned input rates per copy in `result.material_external` (units per
+second). The optional `result.material_reason` explains when Auto uses
+Standard or selects a different recipe. An unsupported request returns
+`material-routing-unsupported`. When `presentation.material_verified == true`,
+the material connections passed structural checks. This is not a measurement
+of output.
+
+Use `job_start` for a queued single layout and `job_start_bundle` for a book.
+With `blueprint_out = true`, the successful callback result includes
+`blueprint` for a single layout or `blueprint_book` for a book. Omit the option
+or set it to `false` for a summary without an exported string. See the
 [remote interface](https://github.com/apextalyn/aether-architect/blob/main/src/aether-architect/control.lua)
 for the arguments and results.
 
 ## Diagnostics
 
-**Settings → Save diagnostics** writes a report and, when available, a
-blueprint string to `script-output/aether-architect-debug.txt`.
+**Settings → Save diagnostics** writes a report to
+`script-output/aether-architect-debug.txt`. It includes a test blueprint
+string when available. For plans that need a blueprint book or factory plans
+with more than 200 machines per copy, it writes only the report.
 The report can contain your surface name, targets, and settings. Review it
 before sharing.
 
