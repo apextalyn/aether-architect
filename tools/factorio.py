@@ -3,12 +3,13 @@ import argparse
 from pathlib import Path
 import json
 import os
+import re
 import shutil
 import subprocess
 import time
 import tempfile
 
-from common import INSTALL, MOD, PACKAGE, SOURCE, ToolError, check, display, require, sha
+from common import INSTALL, MOD, PACKAGE, SOURCE, ToolError, check, display, sha, sha_bytes
 
 DEFAULT_INSTALL = (Path(r"C:\Program Files (x86)\Steam\steamapps\common\Factorio")
                    if os.name == "nt" else Path("/opt/factorio"))
@@ -20,6 +21,34 @@ def add_factorio_option(parser):
         "--factorio", type=Path,
         default=Path(os.environ.get("FACTORIO_ROOT", DEFAULT_INSTALL)),
         help="Factorio 2.1.24+ install directory (default: $FACTORIO_ROOT, Windows Steam or /opt/factorio)")
+
+
+def add_package_options(parser, *, required=False):
+    parser.add_argument("--package", type=Path, metavar="ZIP", required=required,
+                        help=f"explicit {INSTALL.name}" + ("" if required else " (omit to test current source)"))
+    parser.add_argument("--package-sha256", metavar="SHA256", required=required,
+                        help="expected SHA-256 from the selected build's manifest (required with --package)")
+
+
+def read_package(parser, args):
+    """Check the selected archive before creating a profile; return the bytes to test."""
+    path, expected = args.package, args.package_sha256
+    if path is None:
+        if expected is not None:
+            parser.error("--package-sha256 requires --package ZIP")
+        return None
+    if not re.fullmatch(r"[0-9a-fA-F]{64}", expected or ""):
+        parser.error("--package requires --package-sha256 with 64 hexadecimal digits")
+    if path.name != INSTALL.name:
+        parser.error(f"--package must name {INSTALL.name} (version from info.json)")
+    try:
+        data = path.read_bytes()
+    except OSError as error:
+        parser.error(f"cannot read --package {display(path)}: {error}")
+    actual = sha_bytes(data)
+    if actual != expected.lower():
+        parser.error(f"--package SHA-256 mismatch for {display(path)}: expected {expected.lower()}, got {actual}")
+    return data
 
 
 def add_report_option(parser):
@@ -61,9 +90,9 @@ def fresh_profile(name):
     return work, mods
 
 
-def install_mod(mods, package):
-    if package:
-        shutil.copy2(require(INSTALL), mods / INSTALL.name)
+def install_mod(mods, package=None):
+    if package is not None:
+        (mods / INSTALL.name).write_bytes(package)
     else:
         shutil.copytree(SOURCE, mods / PACKAGE)
 

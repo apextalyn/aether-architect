@@ -5,8 +5,8 @@ import json
 from pathlib import Path
 import zipfile
 
-from common import MOD, PACKAGE, ROOT, VERSION, check, sha, sha_bytes
-from factorio import add_factorio_option, fresh_profile, run_harness
+from common import INSTALL, MOD, ROOT, VERSION, check, sha, sha_bytes
+from factorio import add_factorio_option, add_package_options, fresh_profile, install_mod, read_package, run_harness
 
 
 ORIGINAL_CASES = ("item-full", "item-partial", "oil", "oil-variant")
@@ -21,7 +21,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     add_factorio_option(p)
     p.add_argument("--fixture-data", type=Path)
-    p.add_argument("--package", type=Path, required=True)
+    add_package_options(p, required=True)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--case", action="append", choices=CASES, required=True)
     p.add_argument("--mode", choices=("classic", "compact"))
@@ -31,13 +31,12 @@ def main():
     args = p.parse_args()
     if args.out.exists() or not args.out.parent.is_dir():
         p.error("--out must identify a new file under an existing evidence directory")
-    if args.package.name != f"{PACKAGE}.zip" or not args.package.is_file():
-        p.error(f"--package must be a curated {PACKAGE}.zip")
+    package = read_package(p, args)
     if any(c in ORIGINAL_CASES for c in args.case):
         check(args.fixture_data is not None and args.fixture_data.is_file(), "missing vetted data-stage fixture")
     work, mods = fresh_profile("material-ports")
-    package = mods / args.package.name
-    package.write_bytes(args.package.read_bytes())
+    install_mod(mods, package)
+    package = mods / INSTALL.name
     data_mod = "aether-test-material-data"
     data = mods / f"{data_mod}_0.1.0"
     data.mkdir()

@@ -5,8 +5,9 @@ import json
 import re
 import zipfile
 
-from common import INSTALL, MOD, PACKAGE, ROOT, VERSION, check, display, require, run, sha, sha_bytes
-from factorio import add_factorio_option, add_report_option, fresh_profile, install_mod, run_harness, write_report
+from common import INSTALL, MOD, PACKAGE, ROOT, VERSION, check, display, run, sha, sha_bytes
+from factorio import (add_factorio_option, add_package_options, add_report_option, fresh_profile,
+                      install_mod, read_package, run_harness, write_report)
 from supply_check import timing_stats
 
 REPORT = "blueprints.json"
@@ -20,16 +21,13 @@ def gui_slice_stats(engine_log, name):
 
 def run_check(install, package, locale):
     work, mods = fresh_profile(f"blueprints-{locale or 'geometry'}")
-    package_digest = None
     if locale:
         folder = mods / PACKAGE
-        if package:
-            data = require(INSTALL).read_bytes()
-            package_digest = sha_bytes(data)
-            with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        if package is not None:
+            with zipfile.ZipFile(io.BytesIO(package)) as archive:
                 archive.extractall(mods)
         else:
-            install_mod(mods, package=False)
+            install_mod(mods)
         # The real GUI handlers need their own mod's storage and job owners.
         gui_file = folder / "scripts/gui.lua"
         text = gui_file.read_text(encoding="utf8").replace('player.print(', 'test_print(player, ')
@@ -269,8 +267,8 @@ end})
             slices = gui_slice_stats(engine_log, row["name"])
             check(slices, f"missing GUI generation timings: {row['name']}")
             row["gui_generation_slices"] = slices
-    if package:
-        report["package_sha256"] = package_digest or sha(mods / INSTALL.name)
+    if package is not None:
+        report["package_sha256"] = sha_bytes(package) if locale else sha(mods / INSTALL.name)
     report["mod"] = MOD
     report["version"] = VERSION
     report["profile"] = display(work)
@@ -331,10 +329,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     add_factorio_option(parser)
     add_report_option(parser)
-    parser.add_argument("--package", action="store_true", help="test the built install ZIP")
+    add_package_options(parser)
     parser.add_argument("--locale", choices=("en", "ru"), help="exercise the planner in graphical Sandbox")
     args = parser.parse_args()
-    work, report = run_check(args.factorio, args.package, args.locale)
+    package = read_package(parser, args)
+    work, report = run_check(args.factorio, package, args.locale)
     name = f"gui-{args.locale}-acceptance.json" if args.locale else "blueprints-acceptance.json"
     output = args.out or work / name
     write_report(output, report)

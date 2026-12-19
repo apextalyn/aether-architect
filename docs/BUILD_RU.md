@@ -23,14 +23,15 @@
 `tests/game/material_ports.lua` и `tools/material_routing_check.py` повторно
 импортируют экспортированный чертёж, отмеряют вход по игровым тикам и
 замеряют внешний отбор. Пример для отдельного профиля и проверенного
-установочного ZIP. Укажите каталог, в котором уже лежит проверенный ZIP:
+установочного ZIP. Укажите каталог, в котором лежат ZIP и его манифест:
 
 ```powershell
 $releaseDir = 'D:\Factorio-dev\verified-install'
-$mod = Get-Content -Raw 'src/aether-architect/info.json' | ConvertFrom-Json
-$package = Join-Path $releaseDir "$($mod.name)_$($mod.version).zip"
+$manifest = Get-Content -Raw (Join-Path $releaseDir 'manifest.json') | ConvertFrom-Json
+$package = Join-Path $releaseDir $manifest.install_zip.name
+$packageSha256 = $manifest.install_zip.sha256
 $report = Join-Path ([IO.Path]::GetTempPath()) "aether-material-$(New-Guid).json"
-python tools/material_routing_check.py --package $package --fixture-data tests/game/solver_material_data.lua --out $report --case item-full --case item-partial --case oil --case oil-variant
+python tools/material_routing_check.py --package $package --package-sha256 $packageSha256 --fixture-data tests/game/solver_material_data.lua --out $report --case item-full --case item-partial --case oil --case oil-variant
 ```
 
 В отчёте раздельны план/фактическая подача, производство и выданный объём
@@ -56,9 +57,11 @@ AutoPrint Fixed хранится в Git: `v0.6.0:vendor/autoprint-fixed_0.2.2.zi
 Установочный ZIP, архив разработки и манифест SHA-256 сохраняются в
 `--out`, а без этого параметра — в `dist/aether-architect/<версия>/`.
 Каталог назначения не должен существовать, даже если он пуст; у `--out`
-должен существовать родительский каталог. Стенды с флагом `--package` без
-пути читают ZIP из стандартного каталога. Собирайте его в отдельной копии
-проекта, чтобы не использовать опубликованный ZIP как выход сборки.
+должен существовать родительский каталог. Для проверки ZIP передайте
+`--package <путь к ZIP> --package-sha256 <ожидаемый SHA-256>`. Возьмите
+`install_zip.sha256` из `manifest.json` выбранной сборки. При несовпадении
+стенд остановится до создания игрового профиля. Для повторной проверки
+релиза той же версии передайте его ZIP и SHA-256 из его манифеста.
 В архивы попадают исходные файлы из [списка сборки](../tools/package-files.txt).
 Обновляйте список, если добавляете или удаляете файл поставки.
 
@@ -103,10 +106,13 @@ $env:AETHER_RUNTIME = 'D:\Factorio-dev\aether-architect'
 ```
 
 ```powershell
-python tools/stability_check.py --package
-python tools/blueprint_check.py --package
-python tools/blueprint_check.py --package --locale ru
-python tools/blueprint_check.py --package --locale en
+$manifest = Get-Content -Raw (Join-Path $buildOut 'manifest.json') | ConvertFrom-Json
+$package = Join-Path $buildOut $manifest.install_zip.name
+$packageSha256 = $manifest.install_zip.sha256
+python tools/stability_check.py --package $package --package-sha256 $packageSha256
+python tools/blueprint_check.py --package $package --package-sha256 $packageSha256
+python tools/blueprint_check.py --package $package --package-sha256 $packageSha256 --locale ru
+python tools/blueprint_check.py --package $package --package-sha256 $packageSha256 --locale en
 ```
 
 Стенд стабильности проверяет ограничение размера, пошаговую сборку, отмену и
@@ -152,14 +158,16 @@ LuaLS пишет `check.json` в `dev-tools/luals-log/` и возвращает 
 
 ## Внешнее снабжение и выпуск
 
+Для проверки ZIP используйте `$package` и `$packageSha256` из примера выше.
+
 ```powershell
-python tools/supply_check.py --package --case battery-chain --measure-minutes 16 --accuracy --require-target
-python tools/supply_check.py --package --case chemical100 --mode classic --queued --measure-minutes 16 --accuracy --require-target
-python tools/supply_check.py --package --case chemical100 --mode compact --queued --measure-minutes 16 --accuracy --require-target
-python tools/supply_check.py --package --planet vulcanus --case molten-copper-export --case molten-iron-export-reuse --measure-minutes 40 --accuracy --require-target
+python tools/supply_check.py --package $package --package-sha256 $packageSha256 --case battery-chain --measure-minutes 16 --accuracy --require-target
+python tools/supply_check.py --package $package --package-sha256 $packageSha256 --case chemical100 --mode classic --queued --measure-minutes 16 --accuracy --require-target
+python tools/supply_check.py --package $package --package-sha256 $packageSha256 --case chemical100 --mode compact --queued --measure-minutes 16 --accuracy --require-target
+python tools/supply_check.py --package $package --package-sha256 $packageSha256 --planet vulcanus --case molten-copper-export --case molten-iron-export-reuse --measure-minutes 40 --accuracy --require-target
 ```
 
-Без `--package` стенд использует текущие исходники. Без `--mode` проверяются
+Без `--package` и `--package-sha256` стенд использует текущие исходники. Без `--mode` проверяются
 Classic и Compact. `--planet` запускает сценарии на выбранной планете.
 Сценарии есть для Наувиса, Вулкана, Фульгоры, Глебы и Аквило. Для замера
 сопутствующего выпуска каменного кирпича на Вулкане используйте
@@ -180,8 +188,8 @@ Classic и Compact. `--planet` запускает сценарии на выбр
 архиву мода.
 
 ```powershell
-python tools/supply_check.py --package --queued --base-only --case circuits --case chemical100 --accuracy --require-target
-python tools/supply_check.py --package --queued --case god-module --god-module "D:\Factorio-dev\god-module_0.2.18.zip" --warmup-minutes 50 --measure-minutes 16 --accuracy --require-target
+python tools/supply_check.py --package $package --package-sha256 $packageSha256 --queued --base-only --case circuits --case chemical100 --accuracy --require-target
+python tools/supply_check.py --package $package --package-sha256 $packageSha256 --queued --case god-module --god-module "D:\Factorio-dev\god-module_0.2.18.zip" --warmup-minutes 50 --measure-minutes 16 --accuracy --require-target
 ```
 
 Для оценки изменения без смены чертежа сравните два успешных запуска

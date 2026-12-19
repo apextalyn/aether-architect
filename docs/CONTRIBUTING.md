@@ -16,9 +16,12 @@ python -m unittest discover -s tests
 The build writes the install ZIP, development ZIP, and checksum manifest to
 `--out`, or to `dist/aether-architect/<version>/` if you omit it. In either
 case the destination must not exist, even if it is empty; with `--out`, its
-parent must already exist. Choose a new name for each build. The standard
-`--package` game checks read the default install ZIP for the current version,
-so use a disposable checkout when building for those checks.
+parent must already exist. Choose a new name for each build. To test an install
+ZIP, pass `--package <path-to-zip> --package-sha256 <expected-sha256>` to the game
+check. Use `install_zip.sha256` from that build's `manifest.json` (or from the
+published release's manifest when retesting it). A mismatch stops the check
+before it creates a game profile. Without these flags, the blueprint, stability,
+and supply checks use the current source; the co-product check requires a ZIP.
 
 The build packages only source inputs listed in
 [`tools/package-files.txt`](../tools/package-files.txt). Update the list when
@@ -57,8 +60,10 @@ in the [build and testing guide](BUILD_RU.md).
 ## Remote interface
 
 See [the interface in control.lua](../src/aether-architect/control.lua) for
-arguments and result fields. Reserve an empty stamp area; generation can
-clear it. Use `job_start_bundle` for mixed placement. Queued calls return
+arguments and result fields. Use a separate, disposable `stamp_surface`, not a
+live game surface. Factory builds copy surface-wide properties from
+`plan_surface`, and generation clears the build area. Use `job_start_bundle`
+for mixed placement. Queued calls return
 a job ID first. Set `blueprint_out = false` for results without an exported
 blueprint or book string. The job summary and any applicable bundle manifest
 remain available to the completion callback.

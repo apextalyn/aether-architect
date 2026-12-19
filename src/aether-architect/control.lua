@@ -1,7 +1,9 @@
 -- Load the planner and expose the same solve and build pipeline to remote callers.
 -- The planner saves targets and preferences per player. Factory generation uses
 -- a queue, with each player's temporary build on a separate surface.
--- Remote callers must reserve an empty build area on their stamp surface.
+-- Remote callers must use a separate, disposable stamp_surface, not a live
+-- game surface. Factory builds copy surface-wide properties from plan_surface,
+-- and generation clears the build area.
 
 local gui = require("scripts.gui")
 local pipeline = require("scripts.pipeline")

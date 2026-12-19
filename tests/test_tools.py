@@ -3,6 +3,7 @@
 Standard library only; no Factorio. The build test runs in a temporary copy
 of the project so the real dist/ is never touched.
 """
+import argparse
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import json
@@ -25,7 +26,8 @@ sys.path.insert(0, str(TOOLS))
 import common  # noqa: E402
 from blueprint_check import gui_slice_stats  # noqa: E402
 from build import write_outputs
-from factorio import find_executable, fresh_profile, run_harness, write_report
+from factorio import (add_package_options, find_executable, fresh_profile, install_mod,
+                      read_package, run_harness, write_report)
 from supply_check import actual_output  # noqa: E402
 
 
@@ -166,11 +168,61 @@ class CommandLine(unittest.TestCase):
             self.assertTrue(mods.is_dir())
 
     def test_game_tools_have_help_and_work_from_any_directory(self):
-        for tool in ("stability_check.py", "supply_check.py", "blueprint_check.py"):
+        for tool in ("stability_check.py", "supply_check.py", "blueprint_check.py", "material_routing_check.py"):
             with tempfile.TemporaryDirectory() as elsewhere:
                 result = run_tool(TOOLS / tool, "--help", cwd=elsewhere)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("--factorio", result.stdout)
+                self.assertIn("--package ZIP", result.stdout)
+                self.assertIn("--package-sha256 SHA256", result.stdout)
+
+    def test_explicit_package_installs_the_verified_bytes(self):
+        parser = argparse.ArgumentParser()
+        add_package_options(parser)
+        self.assertIsNone(read_package(parser, parser.parse_args([])))
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / common.INSTALL.name
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr(f"{common.PACKAGE}/control.lua", b"-- verified build")
+            original = path.read_bytes()
+            args = parser.parse_args(["--package", str(path),
+                                      "--package-sha256", common.sha_bytes(original).upper()])
+            package = read_package(parser, args)
+            path.write_bytes(b"file changed after verification")
+            mods = Path(temp) / "mods"
+            mods.mkdir()
+            install_mod(mods, package)
+            self.assertEqual((mods / common.INSTALL.name).read_bytes(), original)
+
+    def test_package_checks_stop_before_creating_a_game_profile(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            package = root / common.INSTALL.name
+            package.write_bytes(b"a different build with the same filename")
+            runtime = root / "no-profile"
+            report = root / "no-report.json"
+            tools = {
+                "stability_check.py": (),
+                "supply_check.py": (),
+                "blueprint_check.py": ("--locale", "ru"),
+                "material_routing_check.py": ("--out", report, "--case", "branches"),
+            }
+            with patch.dict(os.environ, {"AETHER_RUNTIME": str(runtime)}):
+                for tool, extra_args in tools.items():
+                    for given, message in (
+                        (("--package",), "expected one argument"),
+                        (("--package", package), "--package-sha256"),
+                        (("--package", package, "--package-sha256", "bad"), "64 hexadecimal digits"),
+                        (("--package", package, "--package-sha256", "0" * 64), "SHA-256 mismatch"),
+                        (("--package-sha256", "0" * 64), "--package"),
+                    ):
+                        with self.subTest(tool=tool, given=given):
+                            result = run_tool(TOOLS / tool, "--factorio", root / "missing",
+                                              *extra_args, *given)
+                            self.assertEqual(result.returncode, 2, result.stderr)
+                            self.assertIn(message, result.stderr)
+                            self.assertFalse(runtime.exists())
+                            self.assertFalse(report.exists())
 
     def test_parallel_reports_are_create_only(self):
         def write(path, value):

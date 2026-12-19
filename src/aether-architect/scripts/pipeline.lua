@@ -13,9 +13,9 @@
 --
 -- A nil candidate builds Classic. Compact evaluates candidates through
 -- build_one and exports the selected build or a Classic fallback.
--- The caller reserves a clear stamp area. Preparing a build clears everything
--- inside that area. The optional args.created list records the objects created
--- during evaluation so candidate cleanup can remove them.
+-- The caller supplies a separate, disposable stamp surface. Factory builds copy
+-- surface-wide properties from the plan surface and clear the build area.
+-- The optional args.created list records entities for candidate cleanup.
 
 local supply = require("scripts.supply")
 local heat = require("scripts.heat")

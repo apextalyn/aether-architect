@@ -16,7 +16,7 @@ This Factorio mod plans production chains for target output rates and generates 
 ## Generator invariants
 
 - Enforce the same `pipeline.MAX_PLAN_MACHINES` limit for the GUI and for both direct and queued remote calls.
-- Read production conditions from `plan_surface`. Reserve an empty build area on `stamp_surface`. The generator clears the entire area.
+- Read production conditions from `plan_surface`. Use a separate, disposable `stamp_surface`: factory builds copy surface-wide properties to it, and the generator clears the build area.
 - Advance one job per tick with a deterministic work budget. Preserve the queue in `storage.compact_jobs` across saves and loads. Remove the temporary build on cancellation or failure.
 - Compact rebuilds and verifies the winning layout before export. If no candidate improves on Classic or final verification fails, fall back to the Classic reference layout if it is usable.
 - Derive production planning and blueprint generation from prototype data and game mechanics. Do not hardcode behavior for individual recipes, resources, machines, planets, or mods.

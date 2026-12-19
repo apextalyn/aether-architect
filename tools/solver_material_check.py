@@ -15,7 +15,7 @@ def main():
     add_factorio_option(parser)
     args = parser.parse_args()
     work, mods = fresh_profile("solver-material")
-    install_mod(mods, False)
+    install_mod(mods)
     fixture_name = "aether-solver-fixtures"
     fixture = mods / f"{fixture_name}_0.1.0"
     fixture.mkdir()

@@ -5,7 +5,8 @@ Requires Factorio 2.1.24 or later in the 2.1 series and Space Age.
 import argparse
 
 from common import INSTALL, MOD, ROOT, VERSION, check, display, run, sha
-from factorio import add_factorio_option, add_report_option, find_executable, fresh_profile, install_mod, run_harness, write_report
+from factorio import (add_factorio_option, add_package_options, add_report_option, find_executable,
+                      fresh_profile, install_mod, read_package, run_harness, write_report)
 
 TEST = ROOT / "tests/game/stability.lua"
 REPORT = "stability.json"
@@ -15,13 +16,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     add_factorio_option(parser)
     add_report_option(parser)
-    parser.add_argument("--package", action="store_true",
-                        help="test the built install ZIP instead of the source directory")
+    add_package_options(parser)
     args = parser.parse_args()
 
+    package = read_package(parser, args)
     find_executable(args.factorio)
     work, mods = fresh_profile("stability")
-    install_mod(mods, args.package)
+    install_mod(mods, package)
     test = TEST.read_text(encoding="utf8").replace("__MOD__", f"__{MOD}__")
     report, _, seconds, unchanged = run_harness(
         args.factorio, work, mods,
@@ -38,7 +39,7 @@ def main():
             print("FAIL", row.get("name"), row.get("detail") or "")
     report["source_save_unchanged"] = unchanged
     report["profile"] = display(work)
-    if args.package:
+    if package is not None:
         report["package"] = INSTALL.name
         report["package_sha256"] = sha(mods / INSTALL.name)
     output = args.out or work / "stability-acceptance.json"

@@ -13,7 +13,8 @@ from statistics import median
 import zipfile
 
 from common import INSTALL, MOD, PACKAGE, ROOT, SOURCE, VERSION, check, display, run, sha, sha_bytes
-from factorio import add_factorio_option, add_report_option, fresh_profile, install_mod, run_harness, write_report
+from factorio import (add_factorio_option, add_package_options, add_report_option, fresh_profile,
+                      install_mod, read_package, run_harness, write_report)
 
 TEST = ROOT / "tests/game/external_supply.lua"
 REPORT = "supply-acceptance.json"
@@ -71,7 +72,7 @@ def main():
     add_factorio_option(parser)
     add_report_option(parser)
     parser.add_argument("--case", action="append", choices=CASES)
-    parser.add_argument("--package", action="store_true", help="test the built install ZIP")
+    add_package_options(parser)
     parser.add_argument("--mode", choices=["classic", "compact"])
     parser.add_argument("--planet", choices=["nauvis", "vulcanus", "fulgora", "gleba", "aquilo"],
                         help="run the Space Age cases on the actual planet in a new profile")
@@ -105,6 +106,7 @@ def main():
                             not re.fullmatch(r"god-module_\d+\.\d+\.\d+\.zip", args.god_module.name)):
         parser.error("--god-module needs a God Module install ZIP")
 
+    package = read_package(parser, args)
     duration = "quick" if args.quick else f"{args.measure_minutes}min"
     if args.warmup_minutes != 20:
         duration = f"warmup{args.warmup_minutes}-{duration}"
@@ -112,9 +114,9 @@ def main():
                                     "base" if args.base_only else None,
                                     "queued" if args.queued else None,
                                     "staged" if args.staged_classic else None, duration,
-                                    "package" if args.package else None]))
+                                    "package" if package is not None else None]))
     work, mods = fresh_profile(f"supply-{args.planet or 'lab'}")
-    install_mod(mods, args.package)
+    install_mod(mods, package)
     extra_mods = ()
     if args.god_module:
         shutil.copy2(args.god_module, mods)
@@ -180,7 +182,7 @@ def main():
     report["mod"] = MOD
     report["version"] = VERSION
     report["profile"] = display(work)
-    if args.package:
+    if package is not None:
         tested = mods / INSTALL.name
         report["package_sha256"] = sha(tested)
         with zipfile.ZipFile(tested) as archive:
@@ -217,7 +219,7 @@ def main():
     write_report(output, report)
     print(f"Report: {display(output)}")
     check(save_unchanged, "disposable save was modified")
-    if not args.package:
+    if package is None:
         check(report["source_matches_tested_lua"], "working Lua sources changed during the game run")
     if args.require_target:
         check(report["status"] == "passed", "one or more production scenarios failed (see the report above)")

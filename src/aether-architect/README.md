@@ -137,6 +137,10 @@ selects a different recipe. An unsupported request returns
 `presentation.material_verified` indicates structural verification, not
 measured output.
 
+Use a separate, disposable `stamp_surface` for remote builds. Factory builds
+copy properties from `plan_surface` across that surface, and generation clears
+the build area. Do not pass a live game surface, even if the area is empty.
+
 Use `job_start_bundle` for jobs that need a book. Set `blueprint_out = false` for
 a summary without an exported blueprint or book string. See the
 [remote interface](https://github.com/apextalyn/aether-architect/blob/main/src/aether-architect/control.lua)
