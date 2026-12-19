@@ -1,25 +1,67 @@
 # Material routing
 
-## English
+<a name="русский"></a>
 
-The planner defaults to **Standard** under **Settings → Material routing**. Choose **Use co-products** to request eligible co-product routing, or **Auto** to also consider automatic recipe alternatives. Remote calls that solve their own targets use the same choices: omit `material_routing` for Standard, pass `true` for Use co-products, or pass `"auto"`. If you already called `solve`, pass its result to the build unchanged.
+[Player guide](../src/aether-architect/README.md#material-routing) · [Русский](MATERIAL_ROUTING_RU.md)
 
-Eligible steady, nonspoilable item co-products can join a shared belt network and feed multiple recipes. A shortfall can be fed through a marked supplement inlet if its planned rate fits one lane of the selected belt. With one eligible co-product producer, an explicit outside feed can cover all demand through that inlet under the same lane limit. The producer's co-product then goes to a separate surplus outlet. A compatible, exactly balanced internal fluid can join several producers and consumers on one isolated segment. The build checks that every booked recipe uses that segment and that it is not overextended. Keep named outputs clear and connect the marked inputs at their planned rates.
+<a name="english"></a>
 
-General recirculation, a shared co-product that must also serve as a target, and surplus from several producers on a common item network are not supported. The shared fluid segment does not accept a temperature conflict, an outside feed, or a fluid that must feed consumers and an outlet at once. These limits prevent a blocked branch from silently reducing a target.
+This reference describes the current `main` branch.
 
-Use co-products can skip an unsuitable fluid recipe during planning, but does not retry the chosen recipe if the planned connections are rejected. Auto also considers compatible recipes for an intermediate fluid. During planning, it can try one replacement for an automatically chosen recipe if the machine geometry cannot support the required ports. It does not replace a manually selected recipe, change requested targets or rates, or add or increase external inputs in the replacement plan. Unsupported plans report an error. Shared and automatic material layouts are not delivered if they fail their structural checks. Compact can still deliver a checked Classic layout if it finds no better candidate.
+## Choose a mode
 
-When present, `material_external` lists how much of each material to supply per second for one copy. A build's `presentation.material_verified`, when true, means the connections passed structural checks; it does not report measured output. To check a factory in play, connect the declared feeds, keep every output separate and clear, and measure after the factory warms up. Factorio 2.1.25 checks after blueprint export and reimport cover shared item networks with full and partial supply, two fluid producers and two consumers (including renamed prototypes with rotated connections), and an automatic retry for an intermediate fluid. The two shared-fluid fixtures used checked Classic layouts when Compact found no practical improvement.
+Under **Settings → Material routing**, **Standard** is the default.
+Choose **Use co-products** to route eligible co-products, or **Auto** to also
+consider compatible recipe alternatives.
 
-## Русский
+Remote calls that solve their own targets use the same modes: omit
+`material_routing` for Standard, pass `true` for Use co-products, or pass
+`"auto"` for Auto. If you already called `solve`, pass its result to the build
+unchanged.
 
-По умолчанию в разделе **Настройки → Разводка ресурсов** выбран режим **Обычная**. Режим **Использовать сопродукты** использует подходящие сопродукты, а **Авто** также рассматривает альтернативные рецепты. В удалённом вызове, который сам рассчитывает цели, не передавайте `material_routing` для обычного режима, передайте `true` для разводки сопродуктов или `"auto"` для автоматического выбора. Если вы уже вызвали `solve`, передайте его результат в построение без изменений.
+## Supported networks
 
-Совместимые непортящиеся сопродукты со стабильным выходом могут объединяться на общем конвейере и питать несколько рецептов. Нехватку можно покрыть через отмеченный дополнительный вход, если расчётный поток помещается на одной полосе выбранного конвейера. Если у сопродукта один подходящий производитель, через этот вход можно подать весь требуемый объём извне при том же ограничении. Сам сопродукт выводится отдельно как излишек. Для совместимой жидкости с точно сбалансированной внутренней подачей несколько производителей и потребителей могут работать в одном изолированном сегменте труб. Генератор проверяет, что запланированные рецепты подключены к этому сегменту и что он не превышает допустимый размер. Не перекрывайте подписанные выходы и подавайте сырьё на отмеченные входы с расчётной скоростью.
+Eligible steady, nonspoilable item co-products can join a shared belt network
+and feed multiple recipes. A shortfall can be fed through a marked supplement
+inlet if its planned rate fits one lane of the selected belt. With one eligible
+co-product producer, an explicit outside feed can cover all demand through
+that inlet under the same lane limit. The producer's co-product then goes to a
+separate surplus outlet.
 
-Эта разводка не поддерживает произвольные циклы, общий сопродукт, который одновременно служит целью, или отвод излишка от нескольких производителей на общей предметной линии. Совместный жидкостный сегмент не поддерживает несовместимую температуру, внешнюю подачу или одновременную подачу жидкости потребителям и на выход. Эти ограничения не дают заблокированной ветви незаметно снизить целевой выпуск.
+A compatible, exactly balanced internal fluid can join several producers and
+consumers on one isolated segment. The build checks that every participating
+recipe uses that segment and that it is not overextended.
 
-Режим «Использовать сопродукты» может пропустить неподходящий рецепт жидкости при расчёте, но не заменяет выбранный рецепт, если запланированные подключения не проходят проверку. Режим «Авто» также рассматривает совместимые рецепты для промежуточной жидкости. При расчёте он может один раз заменить автоматически выбранный рецепт, если геометрия оборудования не позволяет подключить нужные порты. Он не заменяет рецепт, заданный вручную, не меняет цели и скорости выпуска и не добавляет или увеличивает внешнюю подачу в запасном плане. Если схема не поддерживается, планировщик выдаёт ошибку. Чертёж с общей или автоматически подобранной разводкой выдаётся только после проверки соединений. Compact может выдать проверенный вариант Classic, если не найдёт более удачного.
+General recirculation, a shared co-product that must also serve as a target,
+and surplus from several producers on a common item network are not supported.
+A shared fluid segment does not accept a temperature conflict, an outside
+feed, or a fluid that must feed consumers and an outlet at once. These limits
+prevent a blocked branch from silently reducing a target.
 
-Если в результате есть `material_external`, в нём указано, сколько каждого материала подавать в секунду на одну копию. Значение `presentation.material_verified = true` означает, что соединения прошли проверку; это не измерение выпуска. Чтобы проверить фабрику в игре, подключите заявленные входы, оставьте выходы раздельными и свободными и дайте фабрике выйти на рабочий режим. В Factorio 2.1.25 с экспортом и повторным импортом чертежа проверены предметные сети с полной и частичной подачей, две схемы с двумя производителями и двумя потребителями одной жидкости, в том числе с переименованными прототипами и повёрнутыми портами, и повторный выбор рецепта промежуточной жидкости. В обеих схемах с общим жидкостным сегментом Compact не нашёл улучшения и выдал проверенный Classic.
+## When Auto retries
+
+Use co-products can skip an unsuitable fluid recipe during planning, but does
+not retry the chosen recipe if the planned connections are rejected. Auto can
+try one compatible replacement for an automatically chosen intermediate fluid
+recipe if the machine geometry cannot support the required ports. Auto does
+not replace a manually selected recipe, change targets or rates, or add or
+increase external inputs in the replacement plan.
+
+Unsupported plans report an error. Shared and automatic material layouts are
+not delivered if they fail their structural checks. Compact can still deliver
+a checked Classic layout if it finds no better candidate.
+
+## Check the result
+
+When present, `material_external` lists how much of each material to supply per
+second for one copy. `presentation.material_verified == true` means the
+connections passed structural checks; it does not report measured output.
+Connect the marked inputs at their planned rates, keep each output separate
+and clear, and measure after the factory warms up.
+
+Factorio 2.1.25 checks after blueprint export and reimport covered shared
+item networks with full and partial supply, shared fluid networks with two
+producers and two consumers (including renamed prototypes with rotated
+connections), and an automatic retry for an intermediate fluid. Both
+shared-fluid fixtures used checked Classic layouts when Compact found no
+practical improvement.

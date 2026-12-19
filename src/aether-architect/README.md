@@ -1,6 +1,13 @@
 # Aether Architect
 
+**English** · [Русский](README_RU.md)
+
 Plan production in Factorio and generate factory blueprints from target rates.
+See the [project overview on GitHub](https://github.com/apextalyn/aether-architect).
+
+[Install](#install) · [Plan production](#plan-production) ·
+[Use a blueprint](#using-the-blueprint) · [Material routing](#material-routing) ·
+[Remote builds](#remote-builds) · [Diagnostics](#diagnostics)
 
 ## Install
 
@@ -36,6 +43,16 @@ what it means: switching 120/min to /s makes the target 120/s, not 2/s.
 In belt mode, enter fluid rates in units per second. The planner uses the
 recipes and machines available on your current surface.
 
+### Material flows
+
+**Material flows** shows planned rates per copy in units per second, including
+recipe demand, external supply, and surplus. It stays expanded or collapsed
+after **Calculate**, and the rates update. Point at a material to see its
+dependencies and, when available, planned allocations and supply through the
+layout inputs. Point at a recipe to see why it was chosen, when the planner
+reports a reason. The plan and connection checks do not measure the output
+of a placed factory.
+
 ## Using the blueprint
 
 The blueprint goes into your cursor or inventory. If neither can hold it,
@@ -43,6 +60,8 @@ free a slot or clear your cursor, then choose **Take blueprint** in the
 planner. You can reopen the planner without losing the saved blueprint.
 If the blueprint cannot be restored, the planner offers **Discard saved
 blueprint** so you can create another.
+
+### Place and connect the factory
 
 For a factory, supply power, connect the marked inputs, and keep the outputs
 clear. Use separate outlets for spoilage and surplus when present. On Aquilo,
@@ -71,6 +90,8 @@ Let belts and machines fill before measuring output. Measure over several
 complete cycles and use a longer window for low rates, large batches, or
 random yields.
 
+### Mining and blueprint books
+
 For a single mining target, place its drill field over a deposit. For several
 mining targets, or mining and manufacturing together, select **Calculate**,
 review the separate layouts, then select **Create blueprint book**. Place each
@@ -81,14 +102,6 @@ each layout. The book is delivered only when every layout is assembled. The
 titles and icons identify the goals. Each part keeps its copy instructions
 when taken out of the book. Check the description if the factory needs
 manual connections or the planner used Classic instead of Compact.
-
-**Material flows** shows planned rates per copy in units per second, including
-recipe demand, external supply, and surplus. It stays expanded or collapsed
-after **Calculate**, and the rates update. Point at a material to see its
-dependencies and, when available, planned allocations and supply through the
-layout inputs. Point at a recipe to see why it was chosen, when the planner
-reports a reason. The plan and connection checks do not measure the output
-of a placed factory.
 
 If you cannot hold the finished book, reopen the planner after freeing an
 inventory slot or clearing your cursor and choose **Take blueprint book**.
@@ -121,6 +134,9 @@ the planner explains why and does not create that blueprint. If the error
 identifies a recipe you chose manually, you can clear that choice. You can also
 change the targets or select **Standard** under **Settings → Material routing**.
 
+For implementation details in the current repository, see
+[Material routing on `main`](https://github.com/apextalyn/aether-architect/blob/main/docs/MATERIAL_ROUTING.md).
+
 ## Remote builds
 
 Use a separate, disposable `stamp_surface` for remote builds. Factory builds
@@ -144,7 +160,7 @@ Use `job_start` for a queued single layout and `job_start_bundle` for a book.
 With `blueprint_out = true`, the successful callback result includes
 `blueprint` for a single layout or `blueprint_book` for a book. Omit the option
 or set it to `false` for a summary without an exported string. See the
-[remote interface](https://github.com/apextalyn/aether-architect/blob/main/src/aether-architect/control.lua)
+[remote interface in `control.lua`](control.lua)
 for the arguments and results.
 
 ## Diagnostics
