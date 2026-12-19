@@ -38,7 +38,7 @@ def run_tool(*args, cwd=None):
 
 
 def copy_project(destination):
-    for name in ("README.md", "LICENSE", ".gitignore", ".gitattributes"):
+    for name in ("README.md", "README_RU.md", "LICENSE", ".gitignore", ".gitattributes"):
         shutil.copy2(ROOT / name, destination / name)
     for folder in ("src", "tools", "tests", "docs", "assets"):
         shutil.copytree(ROOT / folder, destination / folder,
