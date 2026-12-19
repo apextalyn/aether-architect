@@ -1,13 +1,13 @@
 # Contributing
 
-**English** · [Русский](CONTRIBUTING_RU.md)
+**English** · [Русский](https://github.com/apextalyn/aether-architect/blob/main/docs/CONTRIBUTING_RU.md)
 
 Open an [issue](https://github.com/apextalyn/aether-architect/issues) for a
 bug or feature request. For a planner bug, include the mod and Factorio
 versions, enabled mods, the surface, and the target products and rates.
 A small blueprint string or the report from **Settings → Save diagnostics**
 helps when it illustrates the problem. Review attachments before sharing.
-Send security reports [privately](SECURITY.md).
+Send security reports [privately](https://github.com/apextalyn/aether-architect/blob/main/docs/SECURITY.md).
 
 Keep pull requests focused and include the checks you ran. The Factorio
 mod lives in `src/aether-architect/`, the Python tooling in `tools/`, and
@@ -15,17 +15,17 @@ the tests in `tests/`.
 
 ## Build and test
 
-Start with the [build guide](BUILD.md#build) and run its offline checks.
-It also covers [release verification](BUILD.md#verify-a-release),
-[isolated Factorio profiles](BUILD.md#test-in-factorio),
-[LuaLS diagnostics](BUILD.md#check-lua), and
-[queue timing comparisons](BUILD.md#compare-queue-timings). Use the
-[test harness inventory](../tests/README.md) to choose checks for the
+Start with the [build guide](https://github.com/apextalyn/aether-architect/blob/main/docs/BUILD.md#build) and run its offline checks.
+It also covers [release verification](https://github.com/apextalyn/aether-architect/blob/main/docs/BUILD.md#verify-a-release),
+[isolated Factorio profiles](https://github.com/apextalyn/aether-architect/blob/main/docs/BUILD.md#test-in-factorio),
+[LuaLS diagnostics](https://github.com/apextalyn/aether-architect/blob/main/docs/BUILD.md#check-lua), and
+[queue timing comparisons](https://github.com/apextalyn/aether-architect/blob/main/docs/BUILD.md#compare-queue-timings). Use the
+[test harness inventory](https://github.com/apextalyn/aether-architect/blob/main/tests/README.md) to choose checks for the
 behavior you changed.
 
 ## Remote interface
 
-See [Remote builds](../src/aether-architect/README.md#remote-builds)
+See [Remote builds](https://github.com/apextalyn/aether-architect/blob/main/src/aether-architect/README.md#remote-builds)
 for arguments, job types, and result fields. Always use a separate,
 disposable `stamp_surface`. Factory builds copy properties from
 `plan_surface` to the whole `stamp_surface` and clear the build area. Do not
@@ -110,7 +110,7 @@ For the latest version, install or update Aether Architect through the in-game m
 
 ### Factorio changelog
 
-Use the English [changelog.txt](../src/aether-architect/changelog.txt) as the
+Use the English [changelog.txt](https://github.com/apextalyn/aether-architect/blob/main/src/aether-architect/changelog.txt) as the
 single changelog for the repository, the game, and the Mod Portal. Follow the
 [Factorio changelog format](https://lua-api.factorio.com/latest/auxiliary/changelog-format.html)
 and date each entry as `YYYY-MM-DD`. Keep the order **Features**, **Changes**,
