@@ -1,6 +1,7 @@
 """Run a throw-away Factorio profile with a test mod (shared by the game checks)."""
 import argparse
 from pathlib import Path
+import io
 import json
 import os
 import re
@@ -8,8 +9,9 @@ import shutil
 import subprocess
 import time
 import tempfile
+import zipfile
 
-from common import INSTALL, MOD, PACKAGE, SOURCE, ToolError, check, display, sha, sha_bytes
+from common import INSTALL, MOD, PACKAGE, SOURCE, VERSION, ToolError, check, display, sha, sha_bytes
 
 DEFAULT_INSTALL = (Path(r"C:\Program Files (x86)\Steam\steamapps\common\Factorio")
                    if os.name == "nt" else Path("/opt/factorio"))
@@ -48,6 +50,25 @@ def read_package(parser, args):
     actual = sha_bytes(data)
     if actual != expected.lower():
         parser.error(f"--package SHA-256 mismatch for {display(path)}: expected {expected.lower()}, got {actual}")
+
+    info_path = f"{PACKAGE}/info.json"
+    limit = 64 * 1024
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            entries = [entry for entry in archive.infolist() if entry.filename == info_path]
+            if len(entries) != 1:
+                parser.error(f"--package ZIP must contain exactly one {info_path}")
+            if entries[0].file_size > limit:
+                parser.error(f"--package ZIP has an oversized {info_path}")
+            with archive.open(entries[0]) as member:
+                info = json.loads(member.read(limit))
+    except zipfile.BadZipFile:
+        parser.error(f"--package is not a valid ZIP archive: {display(path)}")
+    except Exception as error:
+        # Invalid metadata can fail in the decompressor as well as the JSON parser.
+        parser.error(f"--package ZIP has unreadable {info_path}: {display(path)} ({error})")
+    if not isinstance(info, dict) or info.get("name") != MOD or info.get("version") != VERSION:
+        parser.error(f"--package {info_path} must declare {MOD} version {VERSION}")
     return data
 
 

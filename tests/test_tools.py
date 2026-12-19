@@ -183,6 +183,8 @@ class CommandLine(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / common.INSTALL.name
             with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr(f"{common.PACKAGE}/info.json",
+                                 json.dumps({"name": common.MOD, "version": common.VERSION}))
                 archive.writestr(f"{common.PACKAGE}/control.lua", b"-- verified build")
             original = path.read_bytes()
             args = parser.parse_args(["--package", str(path),
@@ -198,7 +200,16 @@ class CommandLine(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             package = root / common.INSTALL.name
-            package.write_bytes(b"a different build with the same filename")
+            package.write_bytes(b"not an archive")
+            no_mod = root / "no-mod" / common.INSTALL.name
+            no_mod.parent.mkdir()
+            with zipfile.ZipFile(no_mod, "w") as archive:
+                archive.writestr("readme.txt", "not a mod")
+            wrong_mod = root / "wrong-mod" / common.INSTALL.name
+            wrong_mod.parent.mkdir()
+            with zipfile.ZipFile(wrong_mod, "w") as archive:
+                archive.writestr(f"{common.PACKAGE}/info.json",
+                                 json.dumps({"name": "another-mod", "version": common.VERSION}))
             runtime = root / "no-profile"
             report = root / "no-report.json"
             tools = {
@@ -214,6 +225,9 @@ class CommandLine(unittest.TestCase):
                         (("--package", package), "--package-sha256"),
                         (("--package", package, "--package-sha256", "bad"), "64 hexadecimal digits"),
                         (("--package", package, "--package-sha256", "0" * 64), "SHA-256 mismatch"),
+                        (("--package", package, "--package-sha256", common.sha(package)), "not a valid ZIP"),
+                        (("--package", no_mod, "--package-sha256", common.sha(no_mod)), "must contain exactly one"),
+                        (("--package", wrong_mod, "--package-sha256", common.sha(wrong_mod)), f"must declare {common.MOD}"),
                         (("--package-sha256", "0" * 64), "--package"),
                     ):
                         with self.subTest(tool=tool, given=given):
