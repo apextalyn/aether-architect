@@ -112,10 +112,11 @@ ZIP другой сборкой с тем же номером версии.
 **What's changed** используйте **What's included**. Начинайте каждый пункт
 в списке изменений с английского глагола в прошедшем времени, например
 **Added**, **Fixed** или **Updated**. В **Install and update** используйте
-общие формулировки совместимости и установки. Шаги обновления добавляйте
-только для версий, которых они касаются. Название оставляйте в поле
-заголовка релиза. В заметках выделяйте важное для игроков, а подробности
-сохраняйте в журнале изменений.
+общие формулировки совместимости и установки. Ссылайтесь на ZIP, прикреплённый
+к этому релизу. После общих инструкций добавляйте шаги обновления только для
+затронутых версий, затем предупреждения об удалённом API, если они нужны.
+Название оставляйте в поле заголовка релиза. В заметках выделяйте важное для
+игроков, а подробности сохраняйте в журнале изменений.
 
 ```markdown
 This update makes factory connections easier to identify.
@@ -128,9 +129,9 @@ This update makes factory connections easier to identify.
 
 Requires Factorio 2.1. Space Age is optional.
 
-To install this version manually, place the release ZIP in your Factorio mods folder without extracting it. Enable Aether Architect in the Mods menu and open the planner from the shortcut bar.
+To install this version manually, download the [vX.Y.Z mod ZIP](https://github.com/apextalyn/aether-architect/releases/download/vX.Y.Z/aether-architect_X.Y.Z.zip), place it in your Factorio mods folder without extracting it, and enable **Aether Architect** in the Mods menu. Then open the planner from the shortcut bar.
 
-For the latest version, install or update Aether Architect through the in-game mod manager.
+For the latest published version, install or update Aether Architect through the in-game mod manager.
 ```
 
 ### Журнал изменений Factorio

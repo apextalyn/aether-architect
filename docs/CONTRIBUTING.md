@@ -102,8 +102,10 @@ sentence about the player benefit, then use **What's changed** and
 every bullet in the change or inclusion list with a past-tense verb, such as **Added**,
 **Fixed**, or **Updated**. Under **Install and update**, use the shared
 compatibility and install copy. Add update steps only for the versions they
-affect. Keep the title in the release title field. Use the notes to highlight
-what matters to players and the changelog to keep the detailed record.
+affect. Link the ZIP attached to that release. Place version-specific update
+notes after the shared install copy, followed by any remote API cautions.
+Keep the title in the release title field. Use the notes to highlight what
+matters to players and the changelog to keep the detailed record.
 
 ```markdown
 This update makes factory connections easier to identify.
@@ -116,9 +118,9 @@ This update makes factory connections easier to identify.
 
 Requires Factorio 2.1. Space Age is optional.
 
-To install this version manually, place the release ZIP in your Factorio mods folder without extracting it. Enable Aether Architect in the Mods menu and open the planner from the shortcut bar.
+To install this version manually, download the [vX.Y.Z mod ZIP](https://github.com/apextalyn/aether-architect/releases/download/vX.Y.Z/aether-architect_X.Y.Z.zip), place it in your Factorio mods folder without extracting it, and enable **Aether Architect** in the Mods menu. Then open the planner from the shortcut bar.
 
-For the latest version, install or update Aether Architect through the in-game mod manager.
+For the latest published version, install or update Aether Architect through the in-game mod manager.
 ```
 
 ### Factorio changelog

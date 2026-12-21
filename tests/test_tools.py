@@ -550,5 +550,22 @@ class Build(unittest.TestCase):
             self.assertIn("thumbnail.png must be a 144×144 RGBA PNG", result.stderr)
 
 
+class ReleaseNotes(unittest.TestCase):
+    def test_release_notes_link_their_own_zip_and_use_the_shared_sections(self):
+        notes = [path for path in (ROOT / "docs/releases").glob("*.md")
+                 if re.fullmatch(r"\d+\.\d+\.\d+", path.stem)]
+        self.assertTrue(notes)
+        for path in notes:
+            with self.subTest(version=path.stem):
+                version = path.stem
+                text = path.read_text(encoding="utf8")
+                headings = re.findall(r"^## (.+)$", text, re.MULTILINE)
+                self.assertIn(headings[0] if headings else None, ("What's changed", "What's included"))
+                self.assertEqual(headings[1:], ["Install and update"])
+                url = (f"https://github.com/apextalyn/aether-architect/releases/download/"
+                       f"v{version}/aether-architect_{version}.zip")
+                self.assertIn(f"[v{version} mod ZIP]({url})", text)
+
+
 if __name__ == "__main__":
     unittest.main()
