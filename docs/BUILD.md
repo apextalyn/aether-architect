@@ -163,6 +163,13 @@ They check goal entry, unit and machine changes, external supply, segments,
 cancellation, diagnostics, and blueprint delivery. The English run uses
 1280 × 900 at 100% scale, and the Russian run uses 1024 × 768 at 125%.
 Screenshots go to `userdata/script-output/` under the profile in the report.
+For matching public screenshots, run
+`python tools/blueprint_check.py --locale en --screenshot-profile` and repeat with
+`--locale ru`. The profile uses a 1100 × 1000 viewport at 100% scale, a fast
+transport belt, and a fast inserter. The electronic-circuit example uses
+assembling machine 2 and writes `factory-example.png` with the game HUD hidden.
+Crop planner captures to the outer border of the Aether Architect window before
+publishing. Exclude the Factorio HUD and surrounding map.
 See the [test harness inventory](../tests/README.md) for the other checks.
 
 ### Verify an upgrade

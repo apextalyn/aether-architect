@@ -27,9 +27,9 @@
 </p>
 
 <p align="center">
-  <img src="assets/screenshots/planner.png" width="700" alt="Planner for 120 electronic circuits per minute, with Settings open and Material routing set to Standard">
+  <img src="assets/screenshots/planner.png" width="610" alt="Planner for 120 electronic circuits per minute, with Settings open and Material routing set to Standard">
   <br>
-  <em>Planner on main</em>
+  <em>In-game planner</em>
 </p>
 
 The planner uses recipes and machines available on your current surface. Classic
@@ -77,9 +77,9 @@ for routing modes and their limits.
 ### Example factory
 
 <p align="center">
-  <img src="assets/screenshots/factory.png" width="520" alt="Placed Classic factory for the electronic circuit plan above, with marked input and output belts">
+  <img src="assets/screenshots/factory.png" width="520" alt="Classic factory with marked input and output belts">
   <br>
-  <em>The same 120-circuit-per-minute target, placed as a Classic factory in Factorio Sandbox</em>
+  <em>Classic factory in Factorio Sandbox with a target of 120 electronic circuits per minute</em>
 </p>
 
 ## Development

@@ -120,7 +120,7 @@ def install_mod(mods, package=None):
 
 def run_harness(install, work, mods, *, harness_name, harness_title,
                 harness_dependency, test_source, report_name, ticks, timeout=None, locale=None,
-                space_age=True, extra_mods=()):
+                space_age=True, extra_mods=(), display=None):
     """Create a save, run the harness in benchmark mode and return its JSON report.
 
     Returns (report, engine_log, wall_seconds, save_unchanged).
@@ -143,7 +143,7 @@ def run_harness(install, work, mods, *, harness_name, harness_title,
     if not space_age:
         entries.extend({"name": name, "enabled": False} for name in (*BASE_MODS[1:], "recycler"))
     (mods / "mod-list.json").write_text(json.dumps({"mods": entries}))
-    window_size, ui_scale = ("1024x768", 1.25) if locale == "ru" else ("1280x900", 1)
+    window_size, ui_scale = display or (("1024x768", 1.25) if locale == "ru" else ("1280x900", 1))
     config = work / "config.ini"
     config.write_text(
         f"[path]\nread-data={install.as_posix()}/data\n"

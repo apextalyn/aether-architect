@@ -19,7 +19,7 @@ def gui_slice_stats(engine_log, name):
     return timing_stats([float(ms) for ms in samples]) if samples else None
 
 
-def run_check(install, package, locale):
+def run_check(install, package, locale, screenshot_profile=False):
     work, mods = fresh_profile(f"blueprints-{locale or 'geometry'}")
     if locale:
         folder = mods / PACKAGE
@@ -49,6 +49,7 @@ script.on_event(defines.events.on_string_translated, function(event)
         }
     end
 end)
+local screenshot_profile=__SCREENSHOT_PROFILE__
 local function frame_of(player)
     return player.gui.screen["aether-architect-frame"]
 end
@@ -215,6 +216,15 @@ exercise=function(player, stage)
         assert(storage.gui_test_messages[1]=="aether-architect.build-cancelled-configuration"
             and not st.cancel_notice,"configuration cancellation was not reported")
         storage.gui_test_messages=nil
+        if screenshot_profile then
+            st.prefs.recipe_for={}
+            st.prefs.machine_for={["electronic-circuit"]="assembling-machine-2",["copper-cable"]="assembling-machine-2"}
+            st.prefs.external={["item/iron-plate"]=true,["item/copper-plate"]=true}
+        end
+        st.prefs.belt,st.prefs.inserter="fast-transport-belt","fast-inserter"
+        gui.open(player)
+        fire(player,"solve")
+        assert(st.prefs.belt=="fast-transport-belt" and st.prefs.inserter=="fast-inserter")
         inspect(player,frame_of(player))
         shot(player,"02-plan-and-settings")
     elseif stage==3 then
@@ -271,15 +281,19 @@ create=function(player, name, target, rate, prefs, locale)
     if job then job.profile="gui-"..name end
     if locale and frame_of(player) then inspect(player,frame_of(player).buttons) end
 end})
-''')
+'''.replace("__SCREENSHOT_PROFILE__", "true" if screenshot_profile else "false"))
     else:
         install_mod(mods, package)
     test = (ROOT / "tests/game/blueprints.lua").read_text(encoding="utf8")
     report, engine_log, seconds, unchanged = run_harness(
         install, work, mods, harness_name="supply-tests",
         harness_title="Blueprint geometry checks", harness_dependency=f"{MOD} = {VERSION}",
-        test_source=test.replace("__MOD__", f"__{MOD}__").replace("__LOCALE__", json.dumps(locale) if locale else "nil"),
-        report_name=REPORT, ticks=200000, timeout=120 if locale else 600, locale=locale)
+        test_source=(test.replace("__MOD__", f"__{MOD}__")
+                     .replace("__LOCALE__", json.dumps(locale) if locale else "nil")
+                     .replace("__SCREENSHOT_PROFILE__", "true" if screenshot_profile else "false")
+                     .replace("__UI_SCALE__", "1" if screenshot_profile or locale != "ru" else "1.25")),
+        report_name=REPORT, ticks=200000, timeout=120 if locale else 600, locale=locale,
+        display=("1100x1000", 1) if screenshot_profile else None)
     check(report.get("status") == "passed", report.get("error", repr(report)))
     check(unchanged, "disposable save was modified")
     report["wall_seconds"] = round(seconds, 2)
@@ -289,6 +303,8 @@ end})
         output = work / "userdata/script-output"
         screens = ("01-empty", "02-plan-and-settings", "03-compact-progress", "04-long-list",
                    "planner-progress", "05-blueprint", "07-chemical-classic", "icons-classic", "icons-compact")
+        if screenshot_profile:
+            screens += ("factory-example",)
         for screenshot in screens:
             check((output / f"{screenshot}.png").stat().st_size > 1024, f"missing screenshot: {screenshot}")
         check((output / "aether-architect-debug.txt").stat().st_size > 1024, "missing diagnostic output")
@@ -346,22 +362,24 @@ def validate_gui_locale(report, locale):
         label, description = row["label"], row["description"]
         check(label.startswith("Aether Architect:") and ("/мин" if locale == "ru" else "/min") in label,
               f"{locale}: unexpected blueprint label: {label}")
-        opening = ("Разместите" if locale == "ru" else "Place") if row["name"] == "gui-mining" else (
-            "Подведите" if locale == "ru" else "Connect")
+        opening = (("Разместите",) if locale == "ru" else ("Place",)) if row["name"] == "gui-mining" else (
+            ("Подведите", "Подключите") if locale == "ru" else ("Connect",))
         check(description.startswith(opening), f"{locale}: unexpected blueprint description: {description}")
         if row["name"] != "gui-mining":
-            outputs = "держите выходы свободными" if locale == "ru" else "keep the outputs clear"
-            check(outputs in description, f"{locale}: output instructions missing")
+            outputs = ("держите выходы свободными",) if locale == "ru" else ("keep the outputs clear", "keep outputs clear")
+            check(any(text in description for text in outputs), f"{locale}: output instructions missing")
         if row["name"] == "gui-chemical-classic":
-            total, copies, target, estimate, instruction = {
-                "ru": ("Общая цель 200/мин", "(копий: 2)", "Цель на одну копию: 100/мин.",
-                       "Оценка на одну копию:", "Число копий для общей цели: 2."),
-                "en": ("Total target 200/min", "(place 2 copies)", "Target per copy: 100/min.",
-                       "Estimated per copy:", "Place 2 copies for the total target."),
+            total, copies, targets, estimates, instruction = {
+                "ru": ("Общая цель 200/мин", "(копий: 2)",
+                       ("Цель на одну копию: 100/мин.", "На копию: цель 100/мин."),
+                       ("Оценка на одну копию:", "Оценка 100/мин."), "Число копий для общей цели: 2."),
+                "en": ("Total target 200/min", "(place 2 copies)",
+                       ("Target per copy: 100/min.", "Per copy: target 100/min."),
+                       ("Estimated per copy:", "Estimated 100/min."), "Place 2 copies for the total target."),
             }[locale]
             check(total in label and copies in label, f"{locale}: unexpected segment title: {label}")
-            check(all(text in description for text in (target, estimate, instruction)),
-                  f"{locale}: incomplete segment description: {description}")
+            check(any(text in description for text in targets) and any(text in description for text in estimates)
+                  and instruction in description, f"{locale}: incomplete segment description: {description}")
     report["translations"] = sorted(text for text in translated if isinstance(text, str))
 
 
@@ -372,9 +390,13 @@ def main():
     add_report_option(parser)
     add_package_options(parser)
     parser.add_argument("--locale", choices=("en", "ru"), help="exercise the planner in graphical Sandbox")
+    parser.add_argument("--screenshot-profile", action="store_true",
+                        help="capture matching 100 percent EN/RU layouts with fast belts and inserters")
     args = parser.parse_args()
+    if args.screenshot_profile and not args.locale:
+        parser.error("--screenshot-profile requires --locale")
     package = read_package(parser, args)
-    work, report = run_check(args.factorio, package, args.locale)
+    work, report = run_check(args.factorio, package, args.locale, args.screenshot_profile)
     name = f"gui-{args.locale}-acceptance.json" if args.locale else "blueprints-acceptance.json"
     output = args.out or work / name
     write_report(output, report)

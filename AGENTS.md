@@ -29,4 +29,19 @@ Use Python 3.11+ from the repository root. Run `python tools/build.py --out ../a
 
 After Lua changes, [compare LuaLS diagnostics](docs/BUILD_RU.md#проверка-lua) and run the relevant [Factorio test harnesses](docs/BUILD_RU.md#испытания-в-factorio). Use standard in-game production and transport mechanics when [measuring output](docs/BUILD_RU.md#внешнее-снабжение-и-выпуск).
 
+English is the source of truth for all documentation. Update the English
+version first, then translate its sections, facts, examples, links, captions, and
+limits without adding information absent from the English version.
+
+Keep the interface visually balanced. Align corresponding controls and use
+consistent spacing, typography, and emphasis in every locale. Check the
+rendered layout in both English and Russian.
+
+For published planner screenshots, show only the Aether Architect window. Crop
+at the window's outer border and exclude the Factorio HUD, shortcut bar, minimap,
+chat, and surrounding map. Capture English and Russian at the same scale and
+size. Use fast transport belts and fast inserters for all public screenshots.
+Factory examples may show the factory and its labels with the game HUD hidden.
+Use the screenshot profile described in the build guide.
+
 [CONTRIBUTING](docs/CONTRIBUTING.md) covers test isolation and editorial style. [changelog.txt](src/aether-architect/changelog.txt) tracks version history.

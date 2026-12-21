@@ -38,10 +38,11 @@ Keep technical detail where it helps the reader. Use descriptive names for
 modules, functions, and variables. Keep identifiers that saves, interfaces,
 or diagnostics rely on. Use comments to explain a constraint or decision.
 
-English is the source for paired documentation. Keep the Russian mirror on
-a separate page with the same sections, facts, commands, and limits. Link to
-pages in the same language except for the language switch or shared
-English-language references and publication artifacts.
+English is the source of truth for all documentation. Update the English page
+first, then translate it into Russian. Keep the same sections, facts, commands,
+examples, links, captions, and limits. Do not add information absent from the
+English version. Link to pages in the same language except for the language
+switch or shared English-language references and publication artifacts.
 
 Use the repository as the source of truth for public materials. Keep GitHub
 and the Factorio Mod Portal consistent in descriptions, features, terminology,
@@ -69,8 +70,14 @@ Keep install, use, and example sections easy to scan. Use descriptive link
 text and bold for visible controls. Keep the logo, social preview, and
 existing badge row. When publishing a new version, update the release badge,
 the pinned ZIP link, and the guide link for that version on both landing pages.
-Use real gameplay screenshots with useful alt text and short captions. Update
-images when what they show changes. Check rendered pages and badges in
+Use real gameplay screenshots with useful alt text and short captions. Crop
+planner screenshots to the outer border of the Aether Architect window. Exclude
+the Factorio HUD, shortcut bar, minimap, chat, and surrounding map. Factory
+examples can show the factory and its labels with the game HUD hidden. Capture
+both languages at the same scale and use a fast transport belt and fast
+inserter. The screenshot profile is documented in the build guide. Keep
+controls aligned and use consistent spacing, typography, and emphasis. Check
+both English and Russian layouts. Update images when what they show changes. Check rendered pages and badges in
 GitHub's light and dark themes. Keep credits and upstream attribution with
 the work they describe.
 

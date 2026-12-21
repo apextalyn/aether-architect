@@ -35,6 +35,7 @@ end
 local LAYOUTS = { { "aether-architect.layout-classic" }, { "aether-architect.layout-compact" } }
 local DEBUG_MAX_MACHINES = 200
 local SETTINGS_TWO_COLUMN_WIDTH = 736
+local PLANNER_MIN_WIDTH = 740
 local ROUTING_OPTIONS = {
 	{ label = { "aether-architect.material-routing-standard" } },
 	{ label = { "aether-architect.material-routing-coproducts" }, value = true },
@@ -170,13 +171,13 @@ local function render_settings_fields(slot, st, direction)
 		groups.style.vertical_spacing = 12
 	end
 	local hardware = settings_group(groups, "equipment", "aether-architect.settings-equipment")
-	hardware.add{ type = "label", caption = { "aether-architect.belt-label" } }
+	hardware.add{ type = "label", caption = { "aether-architect.belt-label" }, style = "semibold_label" }
 	hardware_dropdown(hardware, st.choices.belts, st.prefs.belt, "pref-belt")
-	hardware.add{ type = "label", caption = { "aether-architect.inserter-label" } }
+	hardware.add{ type = "label", caption = { "aether-architect.inserter-label" }, style = "semibold_label" }
 	hardware_dropdown(hardware, st.choices.inserters, st.prefs.inserter, "pref-inserter")
 
 	local plan = settings_group(groups, "plan-options", "aether-architect.settings-plan")
-	plan.add{ type = "label", caption = { "aether-architect.material-routing" } }
+	plan.add{ type = "label", caption = { "aether-architect.material-routing" }, style = "semibold_label" }
 	local routing_labels, selected = {}, 1
 	local selected_routing = material_routing_of(st)
 	for i, option in ipairs(ROUTING_OPTIONS) do
@@ -186,7 +187,7 @@ local function render_settings_fields(slot, st, direction)
 	plan.add{ type = "drop-down", items = routing_labels, selected_index = selected,
 		tooltip = { "aether-architect.material-routing-tooltip" }, tags = { aether_action = "material-routing" } }
 
-	plan.add{ type = "label", caption = { "aether-architect.segments-label" },
+	plan.add{ type = "label", caption = { "aether-architect.segments-label" }, style = "semibold_label",
 		tooltip = { "aether-architect.segments-tooltip" } }
 	local segment_labels = {}
 	for i, n in ipairs(SEGMENTS) do
@@ -197,7 +198,7 @@ local function render_settings_fields(slot, st, direction)
 		selected_index = segments_index(segments_of(st)),
 		tags = { aether_action = "pref-segments" } }
 
-	plan.add{ type = "label", caption = { "aether-architect.surplus-label" },
+	plan.add{ type = "label", caption = { "aether-architect.surplus-label" }, style = "semibold_label",
 		tooltip = { "aether-architect.surplus-tooltip" } }
 	local surplus_labels = {}
 	for i, o in ipairs(SURPLUS) do surplus_labels[i] = o.label end
@@ -731,7 +732,7 @@ function gui.open(player)
 	body.add{ type = "line" }
 	local options = body.add{ type = "flow", direction = "horizontal" }
 	options.style.vertical_align = "center"
-	options.add{ type = "label", caption = { "aether-architect.layout-label" } }
+	options.add{ type = "label", caption = { "aether-architect.layout-label" }, style = "semibold_label" }
 	options.add{ type = "drop-down", items = LAYOUTS,
 		tooltip = { "aether-architect.layout-compact-tooltip" },
 		selected_index = st.prefs.layout_mode == "compact" and 2 or 1,
@@ -797,6 +798,8 @@ function gui.resize(player)
 	local width = math.max(180, math.floor(resolution.width / scale) - 44)
 	scroll.style.maximal_width = width
 	local body = scroll.children[1]
+	-- Keep the planner width consistent across locales on wide displays.
+	if body then body.style.minimal_width = math.min(PLANNER_MIN_WIDTH, width) end
 	local settings = body and body.settings
 	local slot = settings and settings["settings-groups"]
 	if slot then

@@ -2,6 +2,8 @@ local P=require("__MOD__/scripts/pipeline")
 local Layout=require("__MOD__/scripts/layout")
 local Supply=require("__MOD__/scripts/supply")
 local locale=__LOCALE__
+local screenshot_profile=__SCREENSHOT_PROFILE__
+local expected_ui_scale=__UI_SCALE__
 local graphical=locale~=nil
 local report={status="running",engine=script.active_mods.base,cases={},space_age=script.active_mods["space-age"]}
 local function write() helpers.write_file("blueprints.json",helpers.table_to_json(report),false) end
@@ -15,6 +17,9 @@ local gui_cases={{"mining","classic","iron-ore",60},
   {"items-compact","compact","automation-science-pack",45},
   {"large-classic","classic","chemical-science-pack",220},
   {"partial","classic","automation-science-pack",45}}
+if screenshot_profile then
+  gui_cases[#gui_cases+1]={"factory-example","classic","electronic-circuit",120}
+end
 local force,current,index,gui_started,fixture_state
 local exercise_stage=1
 local function lab(name)
@@ -213,7 +218,8 @@ local function finish(c)
 end
 
 local function prefs(mode)
-  return {unit="min",belt="transport-belt",inserter="fast-inserter",surplus="off",layout_mode=mode,
+  return {unit="min",belt=screenshot_profile and "fast-transport-belt" or "transport-belt",
+    inserter="fast-inserter",surplus="off",layout_mode=mode,
     external={ ["item/iron-plate"]=true,["item/copper-plate"]=true,["item/steel-plate"]=true,
       ["item/stone-brick"]=true,["item/plastic-bar"]=true,["fluid/water"]=true,["fluid/petroleum-gas"]=true }}
 end
@@ -246,6 +252,9 @@ local function build_gui(spec,player)
   if not gui_started then
     gui_started=game.tick
     local options=prefs(mode)
+    if screenshot_profile and name=="factory-example" then
+      options.machine_for={["electronic-circuit"]="assembling-machine-2",["copper-cable"]="assembling-machine-2"}
+    end
     options.segments=segments
     remote.call("aether-architect-gui-test","create",player,name,target,rate,options,locale)
     if name~="mining" then
@@ -302,6 +311,33 @@ local function build_gui(spec,player)
         blueprint_export_import=true,icons=check_icons(bp,icons),drills=drills,belts=belts,label=bp.label,description=bp.blueprint_description}
       inv.destroy();gui_started=nil;index=index+1;write()
       return
+    end
+    if screenshot_profile and name=="factory-example" then
+      local view=lab("screenshot-factory-example")
+      view.request_to_generate_chunks({0,0},3);view.force_generate_chunk_requests()
+      local ghosts=bp.build_blueprint{surface=view,force=force,position={0,0},build_mode=defines.build_mode.forced}
+      local left,top,right,bottom=math.huge,math.huge,-math.huge,-math.huge
+      local fast_belt,fast_inserter=false,false
+      for _,ghost in ipairs(ghosts) do
+        local _,entity=ghost.revive();assert(entity,"example blueprint did not revive")
+        local box=entity.bounding_box
+        left=math.min(left,box.left_top.x);top=math.min(top,box.left_top.y)
+        right=math.max(right,box.right_bottom.x);bottom=math.max(bottom,box.right_bottom.y)
+        fast_belt=fast_belt or entity.name=="fast-transport-belt"
+        fast_inserter=fast_inserter or entity.name=="fast-inserter"
+      end
+      assert(fast_belt and fast_inserter,"example must use fast belts and inserters")
+      local tiles={}
+      for x=math.floor(left)-3,math.ceil(right)+3 do
+        for y=math.floor(top)-3,math.ceil(bottom)+3 do
+          tiles[#tiles+1]={name="concrete",position={x,y}}
+        end
+      end
+      view.set_tiles(tiles,true,false,false)
+      local zoom=1.3
+      game.take_screenshot{player=player,surface=view,position={(left+right)/2,(top+bottom)/2},
+        resolution={math.ceil((right-left+2)*32*zoom),math.ceil((bottom-top+2)*32*zoom)},
+        show_gui=false,show_entity_info=true,zoom=zoom,force_render=true,daytime=0,path="factory-example.png"}
     end
     if name=="items-compact" or name=="chemical-classic" then
       -- Frame the actual placed entities. Blueprint coordinates may be far from their anchor.
@@ -404,7 +440,7 @@ script.on_event(defines.events.on_tick,function()
         report.locale=player.locale
         report.display={width=player.display_resolution.width,height=player.display_resolution.height,
           scale=player.display_scale}
-        assert(math.abs(player.display_scale-(locale=="ru" and 1.25 or 1))<0.01,
+        assert(math.abs(player.display_scale-expected_ui_scale)<0.01,
           "unexpected UI scale: "..player.display_scale)
       end
       if player and player.controller_type==defines.controllers.cutscene then player.exit_cutscene() end
