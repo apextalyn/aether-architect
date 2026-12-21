@@ -27,9 +27,9 @@
 </p>
 
 <p align="center">
-  <img src="assets/screenshots/planner.png" width="610" alt="Planner for 120 electronic circuits per minute, with Settings open and Material routing set to Standard">
+  <img src="assets/screenshots/planner.png" width="700" alt="Planner for 120 electronic circuits per minute, with Settings open and Material routing set to Standard">
   <br>
-  <em>Planner in Aether Architect 0.7.1</em>
+  <em>Planner on main</em>
 </p>
 
 The planner uses recipes and machines available on your current surface. Classic

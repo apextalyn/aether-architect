@@ -199,6 +199,22 @@ exercise=function(player, stage)
             and find_action(frame_of(player),"debug").parent.visible,"settings changed across refresh")
         fire(player,"pref-segments","on_gui_selection_state_changed",{"selected_index",1})
         fire(player,"solve")
+        assert(st.result,"preview missing before invalidation")
+        script.get_event_handler(defines.events.on_player_changed_surface){player_index=player.index}
+        assert(not st.result and st.preview_stale,"surface change kept a stale preview")
+        fire(player,"solve")
+        script.get_event_handler(defines.events.on_research_finished){research=player.force.technologies["automation"]}
+        assert(not st.result and st.preview_stale,"research kept a stale preview")
+        fire(player,"solve")
+        st.preview_surface=-1
+        gui.open(player)
+        assert(not st.result and st.preview_stale,"reopened a preview for another surface")
+        fire(player,"solve")
+        storage.gui_test_messages={}
+        jobs.owners.gui.cancelled({player_index=player.index},"configuration")
+        assert(storage.gui_test_messages[1]=="aether-architect.build-cancelled-configuration"
+            and not st.cancel_notice,"configuration cancellation was not reported")
+        storage.gui_test_messages=nil
         inspect(player,frame_of(player))
         shot(player,"02-plan-and-settings")
     elseif stage==3 then

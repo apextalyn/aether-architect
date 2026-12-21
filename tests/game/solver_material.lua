@@ -1,4 +1,5 @@
 local Solver = require("__MOD__/scripts/solver")
+local Pipeline = require("__MOD__/scripts/pipeline")
 local protos = require("__MOD__/scripts/protos")
 local Rate = require("__MOD__/scripts/rate")
 local report = { status = "running", checks = {} }
@@ -595,6 +596,23 @@ local function run()
 		near(split.nominal_per_drill, 12); near(split.per_drill, 7.5)
 		near(split.count, 4); near(split.crafts_per_sec, 24)
 		return "24/s goal preserved; 7.5/s conservative lane limit, 12/s nominal"
+	end)
+
+	check("unconverged_loop_is_refused_by_pipeline", function()
+		local a, b = "aether-solver-loop-a", "aether-solver-loop-b"
+		local overrides = {["item/" .. a] = a, ["item/" .. b] = b}
+		local raw = Solver.solve{surface = surface, force = force,
+			targets = {target("item", a, 1e-6)}, recipe_overrides = overrides}
+		assert(raw.unconverged, "fixture did not produce an unbalanced loop")
+		local result, err = Pipeline.solve{plan_surface = surface, force = force,
+			targets = {{kind = "item", name = a, rate = 0.00006}},
+			prefs = {unit = "min", recipe_for = overrides}}
+		assert(not result and err == "plan-unconverged", tostring(err))
+		local stamp = game.create_surface("solver-loop-stamp")
+		local built, why = pcall(Pipeline.build, {plan_surface = surface,
+			stamp_surface = stamp, result = raw})
+		game.delete_surface(stamp)
+		assert(not built and tostring(why):find("plan-unconverged", 1, true), tostring(why))
 	end)
 
 	check("mine_target_reserved_not_factory_feed", function()

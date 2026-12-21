@@ -10,6 +10,16 @@ local pipeline = require("scripts.pipeline")
 local jobs = require("scripts.jobs")
 local NEED_BUNDLE = pipeline.BUNDLE_REQUIRED
 
+-- Only the production layouts are part of the remote interface. Diagnostic
+-- candidates remain available to the isolated test harnesses.
+local function public_build_error(args)
+	local bad = jobs.check_args(args)
+	if bad then return bad end
+	if args.mode ~= nil and args.mode ~= "classic" and args.mode ~= "compact" then
+		return "bad-args: mode must be classic or compact"
+	end
+end
+
 -- Remote callers use the same pipeline as the planner and receive plain data.
 --   remote.call("aether-architect", "solve", { plan_surface, force, targets, prefs, material_routing })
 --     -> solver result (+ global_power), or { error, detail }
@@ -32,13 +42,14 @@ local NEED_BUNDLE = pipeline.BUNDLE_REQUIRED
 remote.add_interface("aether-architect", {
 	version = function() return script.active_mods[script.mod_name] end,
 	solve = function(args)
+		if type(args) ~= "table" then return { error = "bad-args: args must be a table" } end
 		local result, err, detail = pipeline.solve(args)
 		return result or { error = err, detail = detail }
 	end,
 	build = function(args)
-		if type(args) ~= "table" then
-			return { error = "bad-args: args must be a table" }
-		end
+		local bad = public_build_error(args)
+		if bad then return { error = bad } end
+		if jobs.stamp_busy(args.stamp_surface.index, nil, true) then return { error = "stamp-surface-busy" } end
 		local solved
 		if not args.result then
 			local err, detail
@@ -46,8 +57,8 @@ remote.add_interface("aether-architect", {
 			if not solved then return { error = err, detail = detail } end
 			args.result = solved
 		end
-		local too_big = pipeline.plan_limit_error(args.result)
-		if too_big then return { error = too_big } end
+		local plan_error = pipeline.plan_error(args.result)
+		if plan_error then return { error = plan_error } end
 		if pipeline.classify(args.result) == "bundle" then return { error = NEED_BUNDLE } end
 		local ok, built = pcall(pipeline.build, args)
 		if not ok then return { error = tostring(built) } end
@@ -70,15 +81,15 @@ remote.add_interface("aether-architect", {
 	--   -> { id }, or { error, detail }; invalid surfaces, force, or origin
 	--      coordinates are rejected before queueing.
 	job_start = function(args)
-		local bad = jobs.check_args(args)
+		local bad = public_build_error(args)
 		if bad then return { error = bad } end
 		if not args.result then
 			local solved, err, detail = pipeline.solve(args)
 			if not solved then return { error = err, detail = detail } end
 			args.result = solved
 		end
-		local too_big = pipeline.plan_limit_error(args.result)
-		if too_big then return { error = too_big } end
+		local plan_error = pipeline.plan_error(args.result)
+		if plan_error then return { error = plan_error } end
 		if pipeline.classify(args.result) == "bundle" then return { error = NEED_BUNDLE } end
 		local ok, id, err = pcall(jobs.start, { owner = "remote", args = args,
 			on_done = args.on_done, profile = args.profile,
@@ -94,15 +105,15 @@ remote.add_interface("aether-architect", {
 	-- Each member can include per-copy requested rates, structural verification
 	-- and warnings; its presence does not imply a measured output rate.
 	job_start_bundle = function(args)
-		local bad = jobs.check_args(args)
+		local bad = public_build_error(args)
 		if bad then return { error = bad } end
 		if not args.result then
 			local solved, err, detail = pipeline.solve(args)
 			if not solved then return { error = err, detail = detail } end
 			args.result = solved
 		end
-		local too_big = pipeline.plan_limit_error(args.result)
-		if too_big then return { error = too_big } end
+		local plan_error = pipeline.plan_error(args.result)
+		if plan_error then return { error = plan_error } end
 		local ok, id, err, detail = pcall(jobs.start_bundle, { owner = "remote", args = args,
 			on_done = args.on_done, profile = args.profile, blueprint_out = args.blueprint_out })
 		if not ok then return { error = "job-start: " .. tostring(id) } end
@@ -147,6 +158,16 @@ end)
 
 -- One generation slice per tick while the queue has work.
 script.on_event(defines.events.on_tick, jobs.on_tick)
+
+-- A preview depends on the player's surface, force, and researched recipes.
+script.on_event(defines.events.on_player_changed_surface,
+	function(event) gui.invalidate(game.get_player(event.player_index)) end)
+script.on_event(defines.events.on_player_changed_force,
+	function(event) gui.invalidate(game.get_player(event.player_index)) end)
+script.on_event(defines.events.on_research_finished,
+	function(event) gui.invalidate_force(event.research.force) end)
+script.on_event(defines.events.on_research_reversed,
+	function(event) gui.invalidate_force(event.research.force) end)
 
 -- Cancel pending work when the player leaves or is removed.
 script.on_event(defines.events.on_player_left_game, function(event)

@@ -22,6 +22,19 @@ local function lab(name)
 end
 local function point(e,x,y) return {x=e.position.x+x,y=e.position.y+y} end
 local function key(p) return table.concat({p.x,p.y,p.direction,p.type,p.name},":") end
+-- Offset markers include directions from the marker to the connector.
+local function check_label(panel, port, label)
+  local expected=label
+  if port.display and port.display.fallback then
+    local dx,dy=port.x-port.display.x,port.y-port.display.y
+    local parts={}
+    if dx~=0 then parts[#parts+1]=math.abs(dx)..(dx>0 and " →" or " ←") end
+    if dy~=0 then parts[#parts+1]=math.abs(dy)..(dy>0 and " ↓" or " ↑") end
+    expected=expected..(locale=="ru" and "\nДо подключения, кл. (без поворота): "
+      or "\nTiles to connection (unrotated): ")..table.concat(parts,", ")
+  end
+  assert(panel.display_panel_text==expected,"wrong "..label.." label "..key(port))
+end
 local function contains(list,entity)
   for _,e in pairs(list) do if e==entity then return true end end
   return false
@@ -77,7 +90,7 @@ local function inspect(name,bp,expected,icons)
     if p.display then
       local panel=assert(s.find_entity("display-panel",point(e,p.display.x-p.x,p.display.y-p.y)),
         "missing product display "..key(p))
-      assert(panel.display_panel_text==(locale=="ru" and "Выход" or "Output"),"wrong output label")
+      check_label(panel,p,locale=="ru" and "Выход" or "Output")
       local icon=panel.display_panel_icon
       assert(icon and icon.name==p.name and (icon.type or "item")==p.type,"wrong output icon")
       assert(not matched[panel.unit_number],"shared product display")
@@ -98,7 +111,7 @@ local function inspect(name,bp,expected,icons)
     assert(sx==offset_x and sy==offset_y,"tag on wrong endpoint "..id)
     local panel=assert(s.find_entity("display-panel",point(e,x,y)),"missing matching panel "..id)
     assert(not matched[panel.unit_number],"shared display "..id);matched[panel.unit_number]=true
-    assert(panel.display_panel_text==(locale=="ru" and "Вход" or "Input"),"wrong input label")
+    check_label(panel,p,locale=="ru" and "Вход" or "Input")
     local icon=panel.display_panel_icon
     assert(icon and icon.name==p.name and (icon.type or "item")==p.type,"wrong icon "..id)
     local distance=x*x+y*y
@@ -337,7 +350,8 @@ local function fixture()
     Supply.set_icons(bp,targets,false)
     current=inspect("fixture",bp,plan.supply_ports,{"fluid/molten-iron","item/calcite","item/iron-plate","item/copper-plate"})
     assert(current.row.fallbacks==1,"fixture must have exactly one fallback")
-    assert(bp.blueprint_description:find("offset"),"no fallback disclosure")
+    assert(bp.blueprint_description:find("Shifted markers (",1,true) and
+      bp.blueprint_description:find("Tiles from the marker to the connection",1,true),"no fallback disclosure")
     inv.destroy();game.delete_surface(s)
     return
   end

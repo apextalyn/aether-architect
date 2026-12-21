@@ -32,6 +32,12 @@ for _, variant in ipairs{"early", "late"} do
 	effects[#effects + 1] = {type = "change-recipe-productivity", recipe = shared, change = 0.25}
 end
 
+-- A deliberately non-converging pair for public pipeline rejection tests.
+local loop_a, loop_b = "aether-solver-loop-a", "aether-solver-loop-b"
+item(loop_a); item(loop_b)
+recipe(loop_a, {slot(loop_b, 1)}, {slot(loop_a, 1)})
+recipe(loop_b, {slot(loop_a, 1)}, {slot(loop_b, 1)})
+
 local cycle = "aether-solver-cycle-"
 local ca, cb, cd, cz = cycle .. "a-consumer", cycle .. "b-side",
 	cycle .. "d-prerequisite", cycle .. "z-main"

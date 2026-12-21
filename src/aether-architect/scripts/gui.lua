@@ -463,7 +463,8 @@ local function render_result(flow, st, ru)
 	flow.clear()
 	local result = st.result
 	if not result then
-		local hint_key = #st.targets == 0 and "aether-architect.empty-hint" or "aether-architect.preview-hint"
+		local hint_key = st.preview_stale and "aether-architect.preview-stale"
+			or (#st.targets == 0 and "aether-architect.empty-hint" or "aether-architect.preview-hint")
 		local hint = flow.add{ type = "label", caption = st.solve_error or { hint_key },
 			style = st.solve_error and "red_label" or "label" }
 		hint.style.single_line = false
@@ -635,6 +636,7 @@ local CLASSIC_PHASE_NAMES = {
 }
 
 local function progress_caption(job)
+	if job.waiting_stamp then return { "aether-architect.waiting-surface" } end
 	if job.debug then return { "aether-architect.debug-progress" } end
 	if job.kind == "bundle" then
 		local total = #job.bundle.members
@@ -662,6 +664,15 @@ end
 function gui.open(player)
 	gui.destroy(player)
 	local st = state_of(player, true)
+	-- A saved preview belongs to the surface and force used for its solve.
+	if (st.result or st.solve_error) and (st.preview_surface ~= player.surface.index
+			or st.preview_force ~= player.force.name) then
+		st.result, st.solve_error, st.routing_issue, st.preview_stale = nil, nil, nil, true
+	end
+	if st.cancel_notice and player.connected then
+		player.print({ "aether-architect.build-cancelled-configuration" })
+		st.cancel_notice = nil
+	end
 
 	-- hardware choices: default to the fastest of each; keep a previous
 	-- choice only while it's still valid for this force
@@ -817,6 +828,22 @@ local function refresh(player, show_results)
 	end
 end
 
+-- Surface and research changes invalidate the preview. Keep the user's goals
+-- and preferences so they can calculate again.
+function gui.invalidate(player)
+	if not (player and player.valid) then return end
+	local st = storage.ui and storage.ui[player.index]
+	if not st then return end
+	if st.result or st.solve_error then st.preview_stale = true end
+	st.result, st.solve_error, st.routing_issue = nil, nil, nil
+	if player.connected and player.gui.screen[FRAME] then gui.open(player) end
+end
+
+function gui.invalidate_force(force)
+	if not (force and force.valid) then return end
+	for _, player in pairs(force.players) do gui.invalidate(player) end
+end
+
 ------------------------------------------------------------------------ logic
 
 local ROUTING_FAILURES = {
@@ -862,6 +889,7 @@ local function do_solve(player, st)
 		material_routing = material_routing_of(st),
 	}
 	st.result = result
+	st.preview_surface, st.preview_force, st.preview_stale = player.surface.index, player.force.name, nil
 	st.solve_error, st.routing_issue = nil, nil
 	if detail and err == "target-surface-conditions" then
 		local subject = detail.machine and "[entity=" .. detail.machine .. "]"
@@ -873,6 +901,8 @@ local function do_solve(player, st)
 		st.solve_error = { "aether-architect.err-target-unavailable", "[" .. detail.type .. "=" .. detail.name .. "]" }
 	elseif err == "invalid-target-rate" then
 		st.solve_error = { "aether-architect.err-invalid-target-rate", detail }
+	elseif err == "plan-unconverged" then
+		st.solve_error = { "aether-architect.unconverged" }
 	elseif err == "no-targets" then
 		st.solve_error = { "aether-architect.err-no-targets" }
 	elseif err == "material-routing-unsupported" then
@@ -913,7 +943,12 @@ end
 
 function gui.remove_scratch(index)
 	local surface = game.surfaces[SCRATCH .. "-" .. index]
-	if surface then game.delete_surface(surface) end
+	if not surface or jobs.stamp_busy(surface.index, nil, true) then return end
+	-- A player may have entered the surface through another mod or a command.
+	for _, player in pairs(game.players) do
+		if player.surface == surface or player.physical_surface == surface then return end
+	end
+	game.delete_surface(surface)
 end
 
 -- Blueprint metadata is exported as plain strings.
@@ -1152,6 +1187,11 @@ end
 
 -- Export a drill field that the player can place over a deposit.
 local function do_mine_blueprint(player, st, dbg)
+	if jobs.stamp_busy(scratch_surface(player).index, nil, true) then
+		player.print({ "aether-architect.surface-busy" })
+		if dbg then dbg.stopped = "stamp-surface-busy" end
+		return
+	end
 	local inventory = game.create_inventory(1)
 	local bp = inventory[1]
 	bp.set_stack("blueprint")
@@ -1548,8 +1588,8 @@ jobs.owners.gui = {
 		local row = frame and frame["buttons"]
 		local label = row and row["compact-progress"]
 		if label then
-			if job.kind == "classic" then
-				local phase = CLASSIC_PHASES[job.bs.stage]
+			if job.kind == "classic" and not job.waiting_stamp then
+				local phase = CLASSIC_PHASES[job.bs and job.bs.stage or "gen"]
 				if phase == job.display_phase then return end
 				job.display_phase = phase
 			end
@@ -1644,9 +1684,15 @@ jobs.owners.gui = {
 		refresh(player)
 	end,
 	cancelled = function(job, why)
+		local state = storage.ui and storage.ui[job.player_index]
+		if why == "configuration" and state then state.cancel_notice = true end
 		local player = job_player(job)
 		if not player then return end
 		if why == "user" then player.print({ "aether-architect.build-cancelled" }) end
+		if why == "configuration" then
+			player.print({ "aether-architect.build-cancelled-configuration" })
+			if state then state.cancel_notice = nil end
+		end
 		refresh(player)
 	end,
 }

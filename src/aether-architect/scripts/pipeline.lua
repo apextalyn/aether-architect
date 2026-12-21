@@ -56,6 +56,18 @@ function pipeline.plan_limit_error(result)
 	end
 end
 
+-- A build mutates the entire stamp surface's properties and clears its area.
+function pipeline.surface_error(args)
+	if args and args.plan_surface and args.plan_surface == args.stamp_surface then
+		return "bad-args: stamp_surface must differ from plan_surface"
+	end
+end
+
+function pipeline.plan_error(result)
+	if type(result) == "table" and result.unconverged then return "plan-unconverged" end
+	return pipeline.plan_limit_error(result)
+end
+
 -- surplus headroom choices: solver params.headroom values by key
 pipeline.SURPLUS = {
 	{ key = "off", value = 0, label = { "aether-architect.surplus-off" } },
@@ -110,7 +122,7 @@ end
 function pipeline.partition(args)
 	local result = args.result
 	if pipeline.classify(result) ~= "bundle" then return nil, "not-a-bundle" end
-	local limit = pipeline.plan_limit_error(result)
+	local limit = pipeline.plan_error(result)
 	if limit then return nil, limit end
 	local out = { kind = "bundle", segments = pipeline.segments_of(args.prefs),
 		members = {}, transfers = {} }
@@ -382,6 +394,7 @@ function pipeline.solve(args)
 			end
 		end
 	end
+	if result.unconverged then return nil, "plan-unconverged" end
 	local mine_target = {}
 	for _, step in ipairs(result.steps) do
 		if step.kind == "mine" then mine_target[step.item] = step.crafts_per_sec end
@@ -582,9 +595,9 @@ local function build_mine(args, step, mode, stage)
 end
 
 function pipeline.build(args)
+	local bad = pipeline.surface_error(args) or pipeline.plan_error(args.result)
+	if bad then error(bad, 0) end
 	if pipeline.classify(args.result) == "bundle" then error(pipeline.BUNDLE_REQUIRED, 0) end
-	local too_big = pipeline.plan_limit_error(args.result)
-	if too_big then error(too_big, 0) end
 	local mode = args.mode or pipeline.DEFAULT_MODE
 	if compact.MODES[mode] then
 		return compact.run_sync(args, pipeline)
@@ -713,6 +726,8 @@ end
 -- deact (a list: inserters are built disabled and listed), count_h (the
 -- router counts what an unmemoised heuristic computes: built.route_hwork).
 function pipeline.build_one(args, cand)
+	local bad = pipeline.surface_error(args) or pipeline.plan_error(args.result)
+	if bad then error(bad, 0) end
 	local mode = args.mode or pipeline.DEFAULT_MODE
 	local kind = pipeline.classify(args.result)
 	if kind == "bundle" then error(pipeline.BUNDLE_REQUIRED, 0) end
@@ -725,6 +740,8 @@ function pipeline.build_one(args, cand)
 end
 
 function pipeline.build_begin(args, cand)
+	local bad = pipeline.surface_error(args) or pipeline.plan_error(args.result)
+	if bad then error(bad, 0) end
 	local kind = pipeline.classify(args.result)
 	if kind == "bundle" then error(pipeline.BUNDLE_REQUIRED, 0) end
 	local mode = args.mode or pipeline.DEFAULT_MODE

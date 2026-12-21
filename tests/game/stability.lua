@@ -10,7 +10,7 @@ local has_supply_belts, SupplyBelts = pcall(require, "__MOD__/scripts/supply_bel
 local report = { status = "running", checks = {}, stage = "setup" }
 local callbacks, stage = {}, "setup"
 local force, lab, args, small_id, cancel_id, cancel_tick, cancel_out
-local fluid_fixture, mixed, summary_job
+local fluid_fixture, mixed, summary_job, overlap
 local output_fixtures, output_started = {}, nil
 
 local function write()
@@ -277,6 +277,31 @@ local function setup()
 		and started.error:find("plan%-too%-big"), started.error)
 	check("limit-no-job", #remote.call("aether-architect", "jobs") == 0)
 
+	local unsafe = shallow(args)
+	unsafe.plan_surface, unsafe.stamp_surface = lab, lab
+	local sentinel = assert(lab.create_entity{name="steel-chest", position={0.5, 0.5}, force=force})
+	for _, method in ipairs{"build", "job_start", "job_start_bundle"} do
+		local out = remote.call("aether-architect", method, unsafe)
+		check("same-surface-" .. method, out.error and out.error:find("stamp_surface", 1, true) and sentinel.valid)
+	end
+	-- A pre-existing unsafe save must never clear the planning surface on cancel.
+	local legacy_id = assert(Jobs.start{owner = "stability_legacy", args = args})
+	local legacy = Jobs.get(legacy_id)
+	legacy.args.plan_surface = legacy.args.stamp_surface
+	legacy.bs = {stage = "route", area = {left_top = {x = 0, y = 0}, right_bottom = {x = 1, y = 1}}}
+	Jobs.cancel(legacy_id, "configuration")
+	check("legacy-unsafe-cancel-preserves-surface", sentinel.valid)
+	sentinel.destroy()
+	local diagnostic = shallow(args); diagnostic.mode = "compact-identity"
+	local unconverged = shallow(args); unconverged.result = shallow(args.result)
+	unconverged.result.unconverged = true
+	for _, method in ipairs{"build", "job_start", "job_start_bundle"} do
+		local out = remote.call("aether-architect", method, diagnostic)
+		check("public-diagnostic-" .. method, out.error and out.error:find("mode", 1, true))
+		out = remote.call("aether-architect", method, unconverged)
+		check("unconverged-" .. method, out.error == "plan-unconverged", out.error)
+	end
+
 	local item = "item/iron-plate"
 	local head = { x = 5, y = 5 }
 	local blocked = Router.route{
@@ -363,7 +388,7 @@ local function start_classic()
 		check("classic-entities", out.entity_count and out.entity_count > 0)
 		check("classic-slices", out.job and out.job.slices and out.job.slices > 0)
 		check("classic-clean", clean_area() == 0, clean_area())
-		stage = "summary-start"
+		stage = "overlap-start"
 	end
 	local job = shallow(args)
 	job.blueprint_out = true
@@ -372,6 +397,51 @@ local function start_classic()
 	check("classic-start", id and id.id, id and id.error)
 	small_id = id and id.id or nil
 	if not small_id then finish() end
+end
+
+local function start_overlap()
+	stage = "overlap"
+	overlap = { ids = {}, results = {}, started = game.tick }
+	callbacks.overlap = function(id, out) overlap.results[id] = out end
+	local job = shallow(args)
+	job.blueprint_out = true
+	job.on_done = { interface = "stability", func = "done" }
+	local kept = shallow(job); kept.keep, kept.on_done = true, nil
+	local reserved = remote.call("aether-architect", "job_start", kept)
+	assert(reserved.id, reserved.error)
+	local conflict = remote.call("aether-architect", "job_start", job)
+	check("kept-surface-reservation", conflict.error == "stamp-surface-busy", conflict.error)
+	remote.call("aether-architect", "job_cancel", reserved.id)
+	for i = 1, 3 do
+		local started = remote.call("aether-architect", "job_start", job)
+		assert(started.id, started.error)
+		overlap.ids[i] = started.id
+	end
+	local blocked = remote.call("aether-architect", "build", args)
+	check("sync-build-protects-queued-surface", blocked.error == "stamp-surface-busy", blocked.error)
+end
+
+local function check_overlap()
+	local a, b, c = table.unpack(overlap.ids)
+	local status = remote.call("aether-architect", "job_status", c)
+	if not overlap.cancelled and status and status.phase == "waiting-surface" then
+		local blocked = remote.call("aether-architect", "build", args)
+		check("sync-build-protects-active-surface", blocked.error == "stamp-surface-busy", blocked.error)
+		check("overlap-cancel-waiting", remote.call("aether-architect", "job_cancel", c))
+		overlap.cancelled = true
+	end
+	if overlap.results[a] and overlap.results[b] and overlap.results[c] then
+		for i = 1, 2 do
+			local out = overlap.results[overlap.ids[i]]
+			check("overlap-completes-" .. i, not out.error and out.blueprint and out.entity_count > 0,
+				out.error)
+		end
+		check("overlap-cancelled-once", overlap.results[c].cancelled == "remote")
+		check("overlap-clean", clean_area() == 0, clean_area())
+		stage = "summary-start"
+	elseif game.tick - overlap.started > 2400 then
+		error("shared surface jobs did not finish")
+	end
 end
 
 local function start_summary(mode, keep)
@@ -462,9 +532,12 @@ local function start_fallback()
 	job.result = nil
 	job.blueprint_out = true
 	job.on_done = { interface = "stability", func = "done" }
-	local started = remote.call("aether-architect", "job_start", job)
-	check("compact-fallback-start", started.id, started.error)
-	if not started.id then finish() end
+	-- Fault-injection modes are internal to the test harness.
+	job.result = assert(P.solve(job))
+	local id, err = Jobs.start{owner = "remote", args = job,
+		on_done = job.on_done, blueprint_out = true}
+	check("compact-fallback-start", id, err)
+	if not id then finish() end
 end
 
 -- Exercise the ordinary remote queue and import exactly what a caller gets.
@@ -650,14 +723,20 @@ local function start_refusal()
 	if not started.id then finish() end
 end
 
-script.on_event(defines.events.on_tick, function()
+script.on_event(defines.events.on_tick, function(event)
 	if stage == "done" then return end
 	local ok, err = xpcall(function()
+		-- Internal diagnostic jobs use this harness's own storage.
+		Jobs.on_tick(event)
 		if stage == "setup" then
 			write()
 			setup()
 		elseif stage == "fluid-check" then
 			start_classic()
+		elseif stage == "overlap-start" then
+			start_overlap()
+		elseif stage == "overlap" then
+			check_overlap()
 		elseif stage == "summary-start" then
 			start_summary("classic", false)
 		elseif stage == "summary" then

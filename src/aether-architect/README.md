@@ -139,6 +139,13 @@ For implementation details in the current repository, see
 
 ## Remote builds
 
+The build, `job_start`, and `job_start_bundle` interfaces require distinct
+`plan_surface` and `stamp_surface` values. Queued jobs sharing a stamp surface
+wait for exclusive access. A synchronous `build` returns `stamp-surface-busy`
+while that surface is in use. Build modes are `classic` and `compact`.
+Jobs involving `keep = true` require their own surface reservation.
+Plans that did not converge return `plan-unconverged`.
+
 Use a separate, disposable `stamp_surface` for remote builds. Factory builds
 copy properties from `plan_surface` across that surface, and generation clears
 the build area. Do not pass a live game surface, even if the area is empty.

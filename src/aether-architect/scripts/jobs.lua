@@ -97,6 +97,8 @@ function jobs.check_args(a)
 	if not is_obj(a.force, "LuaForce") then
 		return "bad-args: force must be a valid LuaForce"
 	end
+	local same = pipeline.surface_error(a)
+	if same then return same end
 	local o = a.origin
 	if type(o) ~= "table" or type(o.x) ~= "number" or type(o.y) ~= "number" then
 		return "bad-args: origin must be { x = <number>, y = <number> }"
@@ -154,6 +156,29 @@ local function leaf_job(spec, a, id)
 	return job
 end
 
+-- Surface properties are shared across the whole surface, so even disjoint
+-- areas cannot be stamped concurrently with different plans.
+function jobs.stamp_busy(index, except, include_queued)
+	local r = root(false)
+	for id, job in pairs(r and r.jobs or {}) do
+		if id ~= except and (job.stamp_owned or include_queued)
+			and job.args.stamp_surface == index then return true end
+	end
+	return false
+end
+
+-- A kept build must not be erased by another queued build on the same
+-- surface. Reject shared reservations involving keep=true; callers can use a
+-- separate surface or wait for the kept build to finish.
+local function kept_surface_conflict(a)
+	local r = root(false)
+	for _, job in pairs(r and r.jobs or {}) do
+		if job.args.stamp_surface == a.stamp_surface.index
+			and (a.keep or job.args.keep) then return true end
+	end
+	return false
+end
+
 local function queue(r, job)
 	r.jobs[job.id] = job
 	r.queue[#r.queue + 1] = job.id
@@ -164,9 +189,10 @@ function jobs.start(spec)
 	local a = spec.args
 	local bad = jobs.check_args(a)
 	if bad then return nil, bad end
-	local too_big = pipeline.plan_limit_error(a.result)
+	local too_big = pipeline.plan_error(a.result)
 	if too_big then return nil, too_big end
 	if pipeline.classify(a.result) == "bundle" then return nil, "mixed-layout-requires-composition" end
+	if kept_surface_conflict(a) then return nil, "stamp-surface-busy" end
 	local r = root(true)
 	r.seq = r.seq + 1
 	local job, err = leaf_job(spec, a, r.seq)
@@ -181,6 +207,7 @@ function jobs.start_bundle(spec)
 	local bad = jobs.check_args(a)
 	if bad then return nil, bad end
 	if a.keep then return nil, "bundle-blueprint-only" end
+	if kept_surface_conflict(a) then return nil, "stamp-surface-busy" end
 	local plan, err, detail = pipeline.partition(a)
 	if not plan then return nil, err, detail end
 	local r = root(true)
@@ -226,6 +253,10 @@ end
 
 -- Serializable progress of a job.
 local function digest(job)
+	if job.waiting_stamp then
+		return { id = job.id, owner = job.owner, phase = "waiting-surface",
+			slices = job.slices or 0, machines = job.machines, ticks = game.tick - job.started }
+	end
 	if job.kind == "bundle" then
 		local member = job.bundle.members[job.member_index]
 		return { id = job.id, owner = job.owner, phase = member and "bundle" or "book",
@@ -265,6 +296,12 @@ end
 
 -- what the job has standing on its stamp surface goes (compact.job_abort)
 local function abort(job)
+	-- Old saves can contain jobs created before distinct surfaces were enforced.
+	-- Never clear the planning surface during cleanup.
+	if job.args and job.args.plan_surface ~= nil
+		and job.args.plan_surface == job.args.stamp_surface then return end
+	-- A waiting job has not touched the surface owned by another job.
+	if job.waiting_stamp then return end
 	if job.kind == "bundle" then
 		local bundle = job.bundle
 		if bundle.active then abort(bundle.active) end
@@ -323,6 +360,8 @@ local function live_args(job)
 	local force = type(a.force) == "string" and game.forces[a.force] or nil
 	if not (ps and ps.valid) then return nil, "the plan surface is gone" end
 	if not (ss and ss.valid) then return nil, "the stamp surface is gone" end
+	local same = pipeline.surface_error{plan_surface = ps, stamp_surface = ss}
+	if same then return nil, same end
 	if not (force and force.valid) then return nil, "the force is gone" end
 	return { plan_surface = ps, stamp_surface = ss, force = force,
 		result = a.result, targets = a.targets, prefs = a.prefs,
@@ -419,7 +458,7 @@ local function run_slice(job, on_end)
 	-- the compact engine may re-solve in place; re-check the ceiling before
 	-- every slice so that a grown plan cannot pass the launch check and then
 	-- be built anyway
-	local too_big = pipeline.plan_limit_error(args.result)
+	local too_big = pipeline.plan_error(args.result)
 	if too_big then
 		log("AETHER-ARCHITECT-JOBS job " .. tostring(job.id) .. ": " .. too_big)
 		abort(job)
@@ -601,6 +640,16 @@ function jobs.on_tick(event)
 	r.next_tick = event.tick + 1
 	-- back of the queue first: an owner handler may start or cancel jobs
 	r.queue[#r.queue + 1] = id
+	if not job.stamp_owned then
+		if jobs.stamp_busy(job.args.stamp_surface, id, false) then
+			if not job.waiting_stamp then
+				job.waiting_stamp = true
+				call_owner(job, "progress")
+			end
+			return
+		end
+		job.waiting_stamp, job.stamp_owned = nil, true
+	end
 	local worker = job.kind == "bundle" and run_bundle or run_slice
 	local ok, err = pcall(worker, job)
 	if not ok then
