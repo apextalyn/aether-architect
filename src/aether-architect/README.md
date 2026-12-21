@@ -16,11 +16,11 @@ Requires Factorio 2.1. Space Age is optional.
 Place the ZIP in your Factorio mods folder without extracting it, then enable
 **Aether Architect** in the Mods menu.
 
-Before updating from v0.7.0 to v0.7.1, finish or cancel any running builds.
-The update cancels unfinished builds and does not restart them. Reopen the
-planner, review your targets and settings, then start any build you still need.
-A finished blueprint or book already waiting in the planner stays available
-to take once, without regenerating it.
+Before updating to v0.7.2, finish or cancel any running builds. The update
+cancels unfinished builds and does not restart them. Reopen the planner, review
+your targets and settings, then start any build you still need. A finished
+blueprint or book already waiting in the planner stays available to take once,
+without regenerating it.
 
 ## Plan production
 

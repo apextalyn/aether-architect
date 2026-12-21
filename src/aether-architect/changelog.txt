@@ -1,4 +1,18 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.7.2
+Date: 2026-12-21
+  Changes:
+    - Grouped equipment and plan options in Settings, aligned the planner layout, and made setting labels consistent with the production table.
+    - Standardized rate formatting in the planner, blueprint descriptions, and connection labels. Numbered heat inlets for easier identification.
+  Bugfixes:
+    - Rejected builds that use the planning surface as the stamp surface. Queued builds sharing a temporary surface now wait for exclusive access.
+    - Stopped plans whose recipe balances do not converge before creating a blueprint.
+    - Invalidated previews after surface, force, or research changes and reported when a configuration change cancels a build.
+    - Clarified output estimates when internal and external fuel supply cannot be distinguished.
+  Compatibility:
+    - Restricted remote build modes to classic and compact. Builds that keep their entities require their own surface reservation.
+
+---------------------------------------------------------------------------------------------------
 Version: 0.7.1
 Date: 2026-12-18
   Features:

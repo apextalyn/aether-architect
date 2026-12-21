@@ -15,7 +15,7 @@
 
 <p align="center">
   <a href="https://github.com/apextalyn/aether-architect/actions/workflows/offline.yml"><img src="https://github.com/apextalyn/aether-architect/actions/workflows/offline.yml/badge.svg?branch=main&amp;event=push" alt="Offline CI on main"></a>
-  <a href="https://github.com/apextalyn/aether-architect/releases/tag/v0.7.1"><img src="assets/release-badge.svg" alt="Release v0.7.1"></a>
+  <a href="https://github.com/apextalyn/aether-architect/releases/tag/v0.7.2"><img src="assets/release-badge.svg" alt="Release v0.7.2"></a>
   <a href="#install"><img src="assets/factorio-badge.svg" alt="Factorio 2.1"></a>
   <a href="LICENSE"><img src="assets/license-badge.svg" alt="Code license MIT"></a>
 </p>
@@ -42,18 +42,18 @@ Requires **Factorio 2.1**. Space Age is optional.
 
 - **In game:** Open **Mods → Explore**, search for **Aether Architect**, and select
   **Install**. See the [Factorio Mod Portal](https://mods.factorio.com/mod/aether-architect).
-- **Manually:** Download the [v0.7.1 mod ZIP](https://github.com/apextalyn/aether-architect/releases/download/v0.7.1/aether-architect_0.7.1.zip),
+- **Manually:** Download the [v0.7.2 mod ZIP](https://github.com/apextalyn/aether-architect/releases/download/v0.7.2/aether-architect_0.7.2.zip),
   place it in your Factorio mods folder without extracting it, and enable the mod.
 
-Before updating from v0.7.0, finish or cancel running builds. The update cancels
-unfinished builds without restarting them. Finished blueprints and books waiting
-for delivery stay available.
+Before updating to v0.7.2, finish or cancel running builds. The update cancels
+unfinished builds without restarting them. Goals, compatible settings, and finished
+blueprints and books waiting for delivery stay available.
 
-[v0.7.1 release notes](https://github.com/apextalyn/aether-architect/releases/tag/v0.7.1) ·
-[Guide shipped with v0.7.1](https://github.com/apextalyn/aether-architect/blob/v0.7.1/src/aether-architect/README.md) ·
+[v0.7.2 release notes](docs/releases/0.7.2.md) ·
+[Guide for v0.7.2](https://github.com/apextalyn/aether-architect/blob/v0.7.2/src/aether-architect/README.md) ·
 [Mod changelog](src/aether-architect/changelog.txt)
 
-For remote builds in v0.7.1, always use a separate, disposable `stamp_surface`.
+For remote builds in v0.7.2, always use a separate, disposable `stamp_surface`.
 An empty area on a live surface is not enough. See the
 [API guide](src/aether-architect/README.md#remote-builds).
 

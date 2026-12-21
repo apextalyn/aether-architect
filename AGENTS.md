@@ -33,6 +33,13 @@ English is the source of truth for all documentation. Update the English
 version first, then translate its sections, facts, examples, links, captions, and
 limits without adding information absent from the English version.
 
+GitHub is the source of truth for releases and public materials. For an
+authorized release, commit and push the verified changes, publish the GitHub tag
+and release with the installation ZIP, and verify the release before updating
+the Factorio Mod Portal. Upload the identical ZIP and use the tagged repository's
+descriptions, changelog, and screenshots. Verify both platforms after publishing.
+Never replace a published ZIP with a different build of the same version.
+
 Keep the interface visually balanced. Align corresponding controls and use
 consistent spacing, typography, and emphasis in every locale. Check the
 rendered layout in both English and Russian.

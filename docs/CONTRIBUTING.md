@@ -48,6 +48,12 @@ Use the repository as the source of truth for public materials. Keep GitHub
 and the Factorio Mod Portal consistent in descriptions, features, terminology,
 screenshots, and release information. Adapt content to each platform without
 changing its meaning. Publish the same installation ZIP on both platforms.
+For an authorized release, publish the commit, tag, release notes, and verified
+ZIP on GitHub first. Verify the tag and downloadable ZIP, then update the Mod
+Portal from that release using the same ZIP, descriptions, and screenshots.
+Verify the portal version and ZIP checksum against GitHub after publication.
+If the checksums differ, investigate before publishing another version. Never
+replace a published ZIP with a different build of the same version.
 Keep shared sections in the same order. On the Mod Portal, let paragraphs
 wrap naturally.
 
