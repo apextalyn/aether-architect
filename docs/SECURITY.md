@@ -1,6 +1,6 @@
 # Security policy
 
-[Contributing](https://github.com/apextalyn/aether-architect/blob/main/docs/CONTRIBUTING.md) · [Русский](https://github.com/apextalyn/aether-architect/blob/main/docs/SECURITY_RU.md)
+[Contributing](CONTRIBUTING.md) · [Русский](SECURITY_RU.md)
 
 Security fixes target the latest release and the current `main` branch.
 

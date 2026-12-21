@@ -63,27 +63,28 @@ $tree = @(
 )
 $json = [ordered]@{ tree = $tree } | ConvertTo-Json -Depth 4 -Compress
 [IO.File]::WriteAllText($sourceManifest, $json, [Text.UTF8Encoding]::new($false))
+$manifestSha256 = (Get-FileHash -LiteralPath $sourceManifest -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
 git rev-parse HEAD
-(Get-FileHash -LiteralPath $sourceManifest -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+$manifestSha256
 ```
 
-Record the revision and the approved SHA-256 of the manifest. In the same
-checkout, set the environment variable `APPROVED_SOURCE_SHA256` to that
-approved lowercase hash. The version must match `info.json` and the first
-entry in `changelog.txt`. Choose a new `--out` directory outside the source
-tree with an existing parent.
+Keep the revision and `$manifestSha256` with the build. Run the next command
+in the same shell and checkout. The version must match `info.json` and the
+first entry in `changelog.txt`. Choose a new `--out` directory outside the
+source tree with an existing parent.
 
 ```powershell
 $modVersion = (Get-Content -Raw -LiteralPath 'src/aether-architect/info.json' | ConvertFrom-Json).version
 $releaseOut = Join-Path $releaseWork 'verified-install'
-python tools/release_check.py --manifest $sourceManifest --manifest-sha256 $env:APPROVED_SOURCE_SHA256 --version $modVersion --out $releaseOut
+python tools/release_check.py --manifest $sourceManifest --manifest-sha256 $manifestSha256 --version $modVersion --out $releaseOut
 ```
 
-In a POSIX shell, set `APPROVED_SOURCE_SHA256` and `MOD_VERSION`, and point
-the command at the same approved manifest:
+In a POSIX shell, set `SOURCE_MANIFEST_SHA256` to the recorded hash and
+`MOD_VERSION` to the version in `info.json`. Point the command at the same
+manifest:
 
 ```sh
-python tools/release_check.py --manifest ../source.json --manifest-sha256 "$APPROVED_SOURCE_SHA256" --version "$MOD_VERSION" --out ../verified-release
+python tools/release_check.py --manifest ../source.json --manifest-sha256 "$SOURCE_MANIFEST_SHA256" --version "$MOD_VERSION" --out ../verified-release
 ```
 
 The tool checks source bytes before and after two independent builds. It

@@ -16,7 +16,7 @@ MOD_TREE = f"src/{MOD}/"
 
 def frozen_files(root, manifest, expected_sha, version):
     document = require(manifest).read_bytes()
-    check(sha_bytes(document) == expected_sha, "approved source manifest SHA-256 differs")
+    check(sha_bytes(document) == expected_sha, "source manifest SHA-256 differs from the expected hash")
     rows = json.loads(document.decode("utf-8"))["tree"]
     paths, files = set(), {}
     for entry in rows:
@@ -80,7 +80,7 @@ def verify_install(archive, manifest, pkg, files):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", type=Path, required=True, help="frozen source tree manifest")
-    parser.add_argument("--manifest-sha256", required=True, help="approved manifest SHA-256")
+    parser.add_argument("--manifest-sha256", required=True, help="expected manifest SHA-256")
     parser.add_argument("--version", required=True, help="expected version already in the frozen source")
     parser.add_argument("--out", type=Path, required=True, help="new directory outside the source tree")
     args = parser.parse_args()

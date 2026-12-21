@@ -1,10 +1,8 @@
 # Material routing
 
-<a name="русский"></a>
+**English** · [Русский](MATERIAL_ROUTING_RU.md)
 
-[Player guide](../src/aether-architect/README.md#material-routing) · [Русский](MATERIAL_ROUTING_RU.md)
-
-<a name="english"></a>
+[Player guide](../src/aether-architect/README.md#material-routing)
 
 This reference describes the current `main` branch.
 

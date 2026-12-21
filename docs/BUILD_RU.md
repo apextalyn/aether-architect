@@ -63,27 +63,27 @@ $tree = @(
 )
 $json = [ordered]@{ tree = $tree } | ConvertTo-Json -Depth 4 -Compress
 [IO.File]::WriteAllText($sourceManifest, $json, [Text.UTF8Encoding]::new($false))
+$manifestSha256 = (Get-FileHash -LiteralPath $sourceManifest -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
 git rev-parse HEAD
-(Get-FileHash -LiteralPath $sourceManifest -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+$manifestSha256
 ```
 
-Зафиксируйте ревизию и согласованный SHA-256 манифеста. В той же рабочей
-копии задайте утверждённый хеш в переменной окружения
-`APPROVED_SOURCE_SHA256` в нижнем регистре. Версия должна совпадать с
-`info.json` и верхней записью `changelog.txt`. Каталог `--out` должен
-быть новым, за пределами проекта, с существующим родительским каталогом.
+Сохраните ревизию и `$manifestSha256` вместе с результатом сборки. Запустите
+следующую команду в той же оболочке и рабочей копии. Версия должна совпадать с
+`info.json` и верхней записью `changelog.txt`. Каталог `--out` должен быть новым,
+за пределами проекта, с существующим родительским каталогом.
 
 ```powershell
 $modVersion = (Get-Content -Raw -LiteralPath 'src/aether-architect/info.json' | ConvertFrom-Json).version
 $releaseOut = Join-Path $releaseWork 'verified-install'
-python tools/release_check.py --manifest $sourceManifest --manifest-sha256 $env:APPROVED_SOURCE_SHA256 --version $modVersion --out $releaseOut
+python tools/release_check.py --manifest $sourceManifest --manifest-sha256 $manifestSha256 --version $modVersion --out $releaseOut
 ```
 
-В оболочке POSIX задайте `APPROVED_SOURCE_SHA256` и `MOD_VERSION` и
-укажите путь к тому же согласованному манифесту:
+В оболочке POSIX задайте `SOURCE_MANIFEST_SHA256` из сохранённого хеша и
+`MOD_VERSION` из `info.json`. Укажите путь к тому же манифесту:
 
 ```sh
-python tools/release_check.py --manifest ../source.json --manifest-sha256 "$APPROVED_SOURCE_SHA256" --version "$MOD_VERSION" --out ../verified-release
+python tools/release_check.py --manifest ../source.json --manifest-sha256 "$SOURCE_MANIFEST_SHA256" --version "$MOD_VERSION" --out ../verified-release
 ```
 
 Инструмент сверяет байты исходников до и после двух независимых сборок,
@@ -154,8 +154,8 @@ python tools/blueprint_check.py --package $package --package-sha256 $packageSha2
 ```
 
 Стенд стабильности проверяет ограничение размера, пошаговую сборку, отмену и
-очистку после сбоя. В очереди Classic и Compact при `blueprint_out=false`
-вызывают обратный вызов с итогами, но без строки чертежа и счётчика его
+очистку после сбоя. При сборке в очереди в режимах «Обычная» и «Компактная»
+с `blueprint_out=false` обработчик получает сводку без строки чертежа и числа
 объектов. При `blueprint_out=true` результат включает экспортированный
 чертёж. Ожидаемый отказ проверки маршрута записывается как `refused`,
 неожиданное исключение как `bug`.
@@ -260,7 +260,7 @@ python tools/supply_check.py --package $package --package-sha256 $packageSha256 
 ```
 
 Без `--package` и `--package-sha256` стенд использует текущие исходники.
-Без `--mode` проверяются Classic и Compact. `--planet` запускает сценарии
+Без `--mode` проверяются режимы `classic` и `compact`. `--planet` запускает сценарии
 на выбранной планете. Сценарии есть для Наувиса, Вулкана, Фульгоры, Глебы
 и Аквило. Для замера сопутствующего выпуска каменного кирпича на Вулкане
 используйте `--measure-minutes 60`.
@@ -351,7 +351,7 @@ $report = Join-Path ([IO.Path]::GetTempPath()) "aether-material-network-$(New-Gu
 python tools/material_routing_check.py --package $package --package-sha256 $packageSha256 --out $report --case fluid-many --case fluid-many-rotated --case recipe-intermediate
 ```
 
-Без `--mode` стенд проверяет Classic и Compact. В отчёте раздельно
+Без `--mode` стенд проверяет режимы `classic` и `compact`. В отчёте раздельно
 указаны плановая и фактическая подача, производство и выданный объём.
 По умолчанию 20 игровых минут прогрева и 10 минут замера, разбитого
 на пять интервалов. Жидкость удаляется только из внешних баков за насосами.
