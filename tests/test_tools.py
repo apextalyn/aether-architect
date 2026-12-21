@@ -565,6 +565,11 @@ class ReleaseNotes(unittest.TestCase):
                 url = (f"https://github.com/apextalyn/aether-architect/releases/download/"
                        f"v{version}/aether-architect_{version}.zip")
                 self.assertIn(f"[v{version} mod ZIP]({url})", text)
+                lines = text.splitlines()
+                for number, (previous, line) in enumerate(zip(lines, lines[1:]), 2):
+                    if previous.strip() and line.strip():
+                        self.assertTrue(line.startswith(("- ", "## ")),
+                                        f"Unexpected line wrap at line {number}")
 
 
 if __name__ == "__main__":
