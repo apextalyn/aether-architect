@@ -2,6 +2,10 @@
 
 [English](BUILD.md) · **Русский**
 
+[Сборка](#сборка) · [Релиз](#проверка-релиза) · [Factorio](#испытания-в-factorio) ·
+[LuaLS](#проверка-lua) · [Время](#сравнение-времени-работы-очереди) ·
+[Выпуск](#внешнее-снабжение-и-выпуск) · [Разводка](#проверка-маршрутизации-сопродуктов)
+
 ## Сборка
 
 Выполняйте команды из корня репозитория с Python 3.11 или новее. Если не
@@ -23,11 +27,10 @@ python tools/build.py --out $buildOut
   указанные в [списке файлов сборки](../tools/package-files.txt).
 - Архив для разработки содержит все файлы из списка и установочный ZIP.
   Обновляйте список, когда добавляете или удаляете файлы из любого архива.
-- В манифесте указаны контрольные суммы обоих архивов, версия из
-  [info.json](../src/aether-architect/info.json) и `upstream_sha256` из
-  [UPSTREAM.json](../src/aether-architect/UPSTREAM.json). Исходный архив
-  AutoPrint Fixed доступен в истории Git по адресу
-  `v0.6.0:vendor/autoprint-fixed_0.2.2.zip`.
+- В манифесте указаны контрольные суммы обоих архивов и версия из
+  [info.json](../src/aether-architect/info.json). В `upstream_sha256` скрипт
+  копирует `sha256` из [UPSTREAM.json](../src/aether-architect/UPSTREAM.json).
+  Исходный архив доступен в Git по адресу `v0.6.0:vendor/autoprint-fixed_0.2.2.zip`.
 
 Скрипт сверяет лицензии мода и репозитория, проверяет заголовки и размеры
 значков в формате PNG и обе локализации. Перед испытаниями в Factorio
@@ -53,20 +56,23 @@ python -m unittest discover -s tests
 $releaseWork = Join-Path ([IO.Path]::GetTempPath()) "aether-release-$(New-Guid)"
 New-Item -ItemType Directory -Path $releaseWork -ErrorAction Stop | Out-Null
 $sourceManifest = Join-Path $releaseWork 'source.json'
+$paths = Get-Content -LiteralPath 'tools/package-files.txt' -Encoding UTF8 -ErrorAction Stop
 $tree = @(
-    foreach ($path in (Get-Content -LiteralPath 'tools/package-files.txt' -Encoding UTF8 -ErrorAction Stop)) {
+    foreach ($path in $paths) {
         $file = Get-Item -LiteralPath $path -ErrorAction Stop
+        $hash = Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256 -ErrorAction Stop
         [ordered]@{
             path = $path
             mode = '100644'
             bytes = $file.Length
-            sha256 = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+            sha256 = $hash.Hash.ToLowerInvariant()
         }
     }
 )
 $json = [ordered]@{ tree = $tree } | ConvertTo-Json -Depth 4 -Compress
 [IO.File]::WriteAllText($sourceManifest, $json, [Text.UTF8Encoding]::new($false))
-$manifestSha256 = (Get-FileHash -LiteralPath $sourceManifest -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+$hash = Get-FileHash -LiteralPath $sourceManifest -Algorithm SHA256 -ErrorAction Stop
+$manifestSha256 = $hash.Hash.ToLowerInvariant()
 git rev-parse HEAD
 $manifestSha256
 ```
@@ -78,9 +84,11 @@ $manifestSha256
 должен существовать.
 
 ```powershell
-$modVersion = (Get-Content -Raw -LiteralPath 'src/aether-architect/info.json' | ConvertFrom-Json).version
+$info = Get-Content -Raw -LiteralPath 'src/aether-architect/info.json' | ConvertFrom-Json
+$modVersion = $info.version
 $releaseOut = Join-Path $releaseWork 'verified-install'
-python tools/release_check.py --manifest $sourceManifest --manifest-sha256 $manifestSha256 --version $modVersion --out $releaseOut
+python tools/release_check.py --manifest $sourceManifest `
+    --manifest-sha256 $manifestSha256 --version $modVersion --out $releaseOut
 ```
 
 В оболочке POSIX укажите в `SOURCE_MANIFEST` путь к тому же `source.json`,
@@ -88,7 +96,9 @@ python tools/release_check.py --manifest $sourceManifest --manifest-sha256 $mani
 версию из `info.json`.
 
 ```sh
-python tools/release_check.py --manifest "$SOURCE_MANIFEST" --manifest-sha256 "$SOURCE_MANIFEST_SHA256" --version "$MOD_VERSION" --out ../verified-release
+python tools/release_check.py --manifest "$SOURCE_MANIFEST" \
+    --manifest-sha256 "$SOURCE_MANIFEST_SHA256" \
+    --version "$MOD_VERSION" --out ../verified-release
 ```
 
 Скрипт сверяет содержимое исходных файлов до и после двух независимых
@@ -155,18 +165,19 @@ $env:AETHER_RUNTIME = 'D:\Factorio-dev\aether-architect'
 `dist/aether-architect/0.7.1/`. Если стенд не принимает `--package-sha256`,
 сверьте контрольную сумму ZIP перед запуском.
 
-Используйте `$buildOut` из [примера сборки](#сборка). Для проверенного
-релиза задайте `$buildOut = $releaseOut`
-или укажите каталог с выбранным ZIP и манифестом. Сохраните `$package` и
-`$packageSha256` для следующих примеров. Последняя команда проверяет
-расчёт ресурсов по исходникам.
+Используйте `$buildOut` из [примера сборки](#сборка) или укажите каталог
+с выбранным ZIP и манифестом. Для проверенного релиза задайте
+`$buildOut = $releaseOut`. Сохраните `$packageArgs` в том же сеансе PowerShell
+для следующих примеров. Последняя команда проверяет расчёт ресурсов по исходникам.
 
 ```powershell
-$manifest = Get-Content -Raw -LiteralPath (Join-Path $buildOut 'manifest.json') -Encoding UTF8 | ConvertFrom-Json
+$manifestPath = Join-Path $buildOut 'manifest.json'
+$manifest = Get-Content -Raw -LiteralPath $manifestPath -Encoding UTF8 | ConvertFrom-Json
 $package = Join-Path $buildOut $manifest.install_zip.name
-$packageSha256 = $manifest.install_zip.sha256
-python tools/stability_check.py --package $package --package-sha256 $packageSha256
-python tools/blueprint_check.py --package $package --package-sha256 $packageSha256
+$packageArgs = @('--package', $package, '--package-sha256', $manifest.install_zip.sha256)
+
+python tools/stability_check.py @packageArgs
+python tools/blueprint_check.py @packageArgs
 python tools/solver_material_check.py
 ```
 
@@ -191,8 +202,8 @@ python tools/solver_material_check.py
 распаковывает его в отдельном профиле и добавляет тестовый код в эту копию.
 
 ```powershell
-python tools/blueprint_check.py --package $package --package-sha256 $packageSha256 --locale en
-python tools/blueprint_check.py --package $package --package-sha256 $packageSha256 --locale ru
+python tools/blueprint_check.py @packageArgs --locale en
+python tools/blueprint_check.py @packageArgs --locale ru
 ```
 
 Стенд вызывает обработчики планировщика для ввода целей, смены единиц и
@@ -211,11 +222,12 @@ python tools/blueprint_check.py --locale ru --screenshot-profile
 ```
 
 В этом профиле используются окно 1100 × 1000 при масштабе 100 %, быстрый
-конвейер и быстрый манипулятор. Для производства электросхем в примере
-выбран сборочный автомат 2. Снимок `factory-example.png` сохраняется со
-скрытым игровым интерфейсом. Перед публикацией обрежьте снимки планировщика
-по внешней границе окна Aether Architect. В кадр не должны попасть игровой
-интерфейс, панель быстрых действий, мини-карта, чат и окружающая карта.
+конвейер и быстрый манипулятор. Из профиля каждого языка возьмите два снимка.
+
+- `02-plan-and-settings.png` — обрежьте по внешней границе окна планировщика.
+  Исключите игровой интерфейс, панель быстрых действий, мини-карту, чат и карту.
+- `factory-example.png` — в [примере с электросхемами](../README_RU.md#пример-фабрики)
+  используются сборочный автомат 2 и внешняя подача плит. Игровой интерфейс уже скрыт.
 
 ### Проверка обновления
 
@@ -256,10 +268,14 @@ $api = (Resolve-Path -LiteralPath (Join-Path $dev 'factorio-api-2.1.24')).Path
 $log = Join-Path $dev "luals-log-$(New-Guid)"
 New-Item -ItemType Directory -Path $log -ErrorAction Stop | Out-Null
 $config = Join-Path $log 'check-config.json'
-$luaConfig = @{ 'runtime.version' = 'Lua 5.2'; 'workspace.library' = @($api); 'workspace.checkThirdParty' = $false } |
-    ConvertTo-Json
+$luaConfig = @{
+    'runtime.version' = 'Lua 5.2'
+    'workspace.library' = @($api)
+    'workspace.checkThirdParty' = $false
+} | ConvertTo-Json
 [IO.File]::WriteAllText($config, $luaConfig, [Text.UTF8Encoding]::new($false))
-& "$dev/luals/bin/lua-language-server.exe" "--check=$mod" "--configpath=$config" "--logpath=$log" "--metapath=$dev/luals-meta" --checklevel=Warning --check_format=json
+& "$dev/luals/bin/lua-language-server.exe" "--check=$mod" "--configpath=$config" `
+    "--logpath=$log" "--metapath=$dev/luals-meta" --checklevel=Warning --check_format=json
 ```
 
 LuaLS записывает `check.json` в новый каталог `$log` и возвращает код 1,
@@ -270,8 +286,11 @@ LuaLS записывает `check.json` в новый каталог `$log` и �
 ## Сравнение времени работы очереди
 
 Сравните два успешных [замера выпуска](#внешнее-снабжение-и-выпуск)
-с `--queued`. Используйте одну версию мода, один стенд, одинаковые
-сценарии и условия.
+с `--queued`. Используйте одну версию мода, один стенд, одинаковые сценарии
+и условия. Задайте производственные сценарии явно, например `--case chemical100`.
+В наборы для планет по умолчанию входят проверки ожидаемых отказов, такие
+как `blocked-recipe`. В них нет замеров времени сборки.
+
 Запускайте каждую сборку из рабочей копии, где файлы Lua побайтно совпадают
 с проверяемым модом. `perf_compare.py` принимает только отчёты с
 `"source_matches_tested_lua": true`. При первом запуске укажите
@@ -293,17 +312,26 @@ python tools/perf_compare.py before.json after.json --require-same-outcome
 
 ## Внешнее снабжение и выпуск
 
-Используйте `$package` и `$packageSha256` из раздела
+Используйте `$packageArgs` из раздела
 [«Выбор сборки»](#выбор-сборки). Стенд повторно импортирует каждый чертёж,
 подаёт сырьё через отмеченные входы и раздельно измеряет производство и
 отбор. Без `--mode` он проверяет режимы «Обычная» и «Компактная».
 Чтобы выбрать несколько сценариев для одной поверхности, повторите `--case`.
+Проверьте в `scenarios` наличие каждого сценария в каждом запрошенном режиме.
+Если часть сценариев относится к другой поверхности, стенд может их пропустить.
 
 ```powershell
-python tools/supply_check.py --package $package --package-sha256 $packageSha256 --case battery-chain --measure-minutes 16 --accuracy --require-target
-python tools/supply_check.py --package $package --package-sha256 $packageSha256 --case chemical100 --mode classic --queued --measure-minutes 16 --accuracy --require-target
-python tools/supply_check.py --package $package --package-sha256 $packageSha256 --case chemical100 --mode compact --queued --measure-minutes 16 --accuracy --require-target
-python tools/supply_check.py --package $package --package-sha256 $packageSha256 --planet vulcanus --case molten-copper-export --case molten-iron-export-reuse --measure-minutes 40 --accuracy --require-target
+python tools/supply_check.py @packageArgs --case battery-chain `
+    --measure-minutes 16 --accuracy --require-target
+
+python tools/supply_check.py @packageArgs --case chemical100 --mode classic `
+    --queued --measure-minutes 16 --accuracy --require-target
+python tools/supply_check.py @packageArgs --case chemical100 --mode compact `
+    --queued --measure-minutes 16 --accuracy --require-target
+
+python tools/supply_check.py @packageArgs --planet vulcanus `
+    --case molten-copper-export --case molten-iron-export-reuse `
+    --measure-minutes 40 --accuracy --require-target
 ```
 
 С параметром `--queued` оба режима используют очередь генерации планировщика.
@@ -329,8 +357,12 @@ python tools/supply_check.py --package $package --package-sha256 $packageSha256 
 в минуту.
 
 ```powershell
-python tools/supply_check.py --package $package --package-sha256 $packageSha256 --queued --base-only --case circuits --case chemical100 --accuracy --require-target
-python tools/supply_check.py --package $package --package-sha256 $packageSha256 --base-only --case cable-default --case cable-explicit --mode classic --warmup-minutes 5 --measure-minutes 10 --accuracy --require-target
+python tools/supply_check.py @packageArgs --queued --base-only `
+    --case circuits --case chemical100 --accuracy --require-target
+
+python tools/supply_check.py @packageArgs --base-only --mode classic `
+    --case cable-default --case cable-explicit `
+    --warmup-minutes 5 --measure-minutes 10 --accuracy --require-target
 ```
 
 Проверяйте God Module отдельно. Параметр `--base-only` несовместим с
@@ -338,7 +370,9 @@ python tools/supply_check.py --package $package --package-sha256 $packageSha256 
 мода на тестовой поверхности. Подставьте путь к локальному ZIP God Module.
 
 ```powershell
-python tools/supply_check.py --package $package --package-sha256 $packageSha256 --queued --case god-module --god-module "D:\Factorio-dev\god-module_0.2.18.zip" --warmup-minutes 50 --measure-minutes 16 --accuracy --require-target
+python tools/supply_check.py @packageArgs --queued --case god-module `
+    --god-module "D:\Factorio-dev\god-module_0.2.18.zip" `
+    --warmup-minutes 50 --measure-minutes 16 --accuracy --require-target
 ```
 
 В сценариях `four-input-module`, `five-input-armor` и `five-input-silo`
@@ -354,17 +388,16 @@ python tools/supply_check.py --package $package --package-sha256 $packageSha256 
 Прогрев займёт 5 минут, замер — 2 минуты. Для проверки установившегося
 выпуска нужен более долгий замер.
 
-- С параметром `--accuracy` средний отбор должен укладываться в ±5 % от
-  целевого выпуска, а фактическое производство должно достигать минимум
-  95 % цели. Запас, накопленный во время прогрева, не заменяет производство.
-  Стенд также проверяет минимальный отбор за пять равных интервалов с
-  допуском на одну партию на границе интервала. Если одна партия превышает
-  5 % ожидаемого количества за весь замер, продлите замер. При выпуске
-  одного предмета в минуту партиями по одному предмету замер после прогрева
-  должен длиться не менее 20 минут.
-- С параметром `--require-target` команда завершится с ошибкой, если хотя бы
-  один сценарий не пройдёт проверку. Используйте оба параметра, чтобы
-  нарушение требований к точности приводило к ошибке.
+Параметр `--accuracy` включает проверку точности, а `--require-target`
+завершает команду с ошибкой при провале любого сценария. Для контроля
+следующих допусков используйте оба параметра.
+
+| Показатель | Требование с `--accuracy` |
+| --- | --- |
+| Основной продукт | Средний отбор в пределах ±5 % от цели, производство не ниже 95 % цели. Запас с прогрева не заменяет производство. |
+| Отбор по интервалам | Минимальный отбор в каждом из пяти равных интервалов с допуском на одну партию на границе. `battery-chain` дополнительно проверяет минимум без этого допуска. |
+| Размер партии | Не более 5 % ожидаемого количества за весь замер. При выпуске по одному предмету в минуту замеряйте не менее 20 минут после прогрева. |
+| Дополнительная цель | Средний отбор в пределах ±5 % от этой цели. |
 
 Стенд измеряет отбор на штатных выходах. Строки чертежей сохраняются в
 `userdata/script-output/` профиля, указанного в отчёте.
@@ -388,13 +421,19 @@ python tools/supply_check.py --package $package --package-sha256 $packageSha256 
 
 `tests/game/material_ports.lua` и `tools/material_routing_check.py`
 повторно импортируют чертёж, дозируют подачу по игровым тикам и измеряют
-отбор. Используйте ZIP и хеш из раздела [«Выбор сборки»](#выбор-сборки).
-Первые четыре сценария проверяют полную и частичную подачу предметов
-и два варианта разводки жидкостей. Для них требуется `--fixture-data`.
+отбор. Если стенд не успевает завершить проверку, увеличьте `--guard`
+(по умолчанию 130 секунд) или разделите сценарии на несколько запусков.
+
+Используйте `$packageArgs` из раздела [«Выбор сборки»](#выбор-сборки).
+В `item-full` фабрика сама покрывает потребность и выводит излишек.
+В `item-partial` недостающее количество поступает через внешний вход.
+Для этих сценариев и обоих вариантов переработки нефти нужен `--fixture-data`.
 
 ```powershell
 $report = Join-Path ([IO.Path]::GetTempPath()) "aether-material-$(New-Guid).json"
-python tools/material_routing_check.py --package $package --package-sha256 $packageSha256 --fixture-data tests/game/solver_material_data.lua --out $report --case item-full --case item-partial --case oil --case oil-variant
+python tools/material_routing_check.py @packageArgs --out $report `
+    --fixture-data tests/game/solver_material_data.lua `
+    --case item-full --case item-partial --case oil --case oil-variant
 ```
 
 С тем же ZIP проверьте общую жидкостную сеть, повёрнутые подключения и
@@ -403,7 +442,8 @@ python tools/material_routing_check.py --package $package --package-sha256 $pack
 
 ```powershell
 $report = Join-Path ([IO.Path]::GetTempPath()) "aether-material-network-$(New-Guid).json"
-python tools/material_routing_check.py --package $package --package-sha256 $packageSha256 --out $report --case fluid-many --case fluid-many-rotated --case recipe-intermediate
+python tools/material_routing_check.py @packageArgs --out $report `
+    --case fluid-many --case fluid-many-rotated --case recipe-intermediate
 ```
 
 Без `--mode` стенд проверяет режимы «Обычная» и «Компактная». В отчёте

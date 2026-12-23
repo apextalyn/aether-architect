@@ -2,6 +2,10 @@
 
 **English** · [Русский](BUILD_RU.md)
 
+[Build](#build) · [Release](#verify-a-release) · [Factorio](#test-in-factorio) ·
+[LuaLS](#check-lua) · [Timings](#compare-queue-timings) ·
+[Throughput](#external-supply-and-throughput) · [Routing](#test-co-product-routing)
+
 ## Build
 
 Run the commands from the repository root with Python 3.11 or later. The
@@ -21,10 +25,10 @@ Keep published ZIPs separate from development and test builds.
   [package file list](../tools/package-files.txt).
 - The development ZIP includes every listed file and the install ZIP. Update
   the list when adding or removing files from either archive.
-- The manifest records both ZIP checksums, the version from
-  [info.json](../src/aether-architect/info.json), and `upstream_sha256` from
-  [UPSTREAM.json](../src/aether-architect/UPSTREAM.json). The original AutoPrint
-  Fixed archive is in Git history at `v0.6.0:vendor/autoprint-fixed_0.2.2.zip`.
+- The manifest records both ZIP checksums and the version from
+  [info.json](../src/aether-architect/info.json). It copies `sha256` from
+  [UPSTREAM.json](../src/aether-architect/UPSTREAM.json) to `upstream_sha256`.
+  The original archive is in Git at `v0.6.0:vendor/autoprint-fixed_0.2.2.zip`.
 
 The builder compares the mod and repository licenses, checks the PNG icon
 headers and dimensions, and validates both localizations. Run the offline
@@ -50,20 +54,23 @@ uses UTF-8 without a BOM.
 $releaseWork = Join-Path ([IO.Path]::GetTempPath()) "aether-release-$(New-Guid)"
 New-Item -ItemType Directory -Path $releaseWork -ErrorAction Stop | Out-Null
 $sourceManifest = Join-Path $releaseWork 'source.json'
+$paths = Get-Content -LiteralPath 'tools/package-files.txt' -Encoding UTF8 -ErrorAction Stop
 $tree = @(
-    foreach ($path in (Get-Content -LiteralPath 'tools/package-files.txt' -Encoding UTF8 -ErrorAction Stop)) {
+    foreach ($path in $paths) {
         $file = Get-Item -LiteralPath $path -ErrorAction Stop
+        $hash = Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256 -ErrorAction Stop
         [ordered]@{
             path = $path
             mode = '100644'
             bytes = $file.Length
-            sha256 = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+            sha256 = $hash.Hash.ToLowerInvariant()
         }
     }
 )
 $json = [ordered]@{ tree = $tree } | ConvertTo-Json -Depth 4 -Compress
 [IO.File]::WriteAllText($sourceManifest, $json, [Text.UTF8Encoding]::new($false))
-$manifestSha256 = (Get-FileHash -LiteralPath $sourceManifest -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+$hash = Get-FileHash -LiteralPath $sourceManifest -Algorithm SHA256 -ErrorAction Stop
+$manifestSha256 = $hash.Hash.ToLowerInvariant()
 git rev-parse HEAD
 $manifestSha256
 ```
@@ -74,9 +81,11 @@ and the first entry in `changelog.txt`. Choose a new `--out` directory outside
 the source tree under an existing directory.
 
 ```powershell
-$modVersion = (Get-Content -Raw -LiteralPath 'src/aether-architect/info.json' | ConvertFrom-Json).version
+$info = Get-Content -Raw -LiteralPath 'src/aether-architect/info.json' | ConvertFrom-Json
+$modVersion = $info.version
 $releaseOut = Join-Path $releaseWork 'verified-install'
-python tools/release_check.py --manifest $sourceManifest --manifest-sha256 $manifestSha256 --version $modVersion --out $releaseOut
+python tools/release_check.py --manifest $sourceManifest `
+    --manifest-sha256 $manifestSha256 --version $modVersion --out $releaseOut
 ```
 
 For a POSIX shell, set `SOURCE_MANIFEST` to the path to the same `source.json`,
@@ -84,7 +93,9 @@ For a POSIX shell, set `SOURCE_MANIFEST` to the path to the same `source.json`,
 version in `info.json`.
 
 ```sh
-python tools/release_check.py --manifest "$SOURCE_MANIFEST" --manifest-sha256 "$SOURCE_MANIFEST_SHA256" --version "$MOD_VERSION" --out ../verified-release
+python tools/release_check.py --manifest "$SOURCE_MANIFEST" \
+    --manifest-sha256 "$SOURCE_MANIFEST_SHA256" \
+    --version "$MOD_VERSION" --out ../verified-release
 ```
 
 The tool checks source bytes before and after two independent builds. It
@@ -149,17 +160,19 @@ In `v0.7.1`, for example, the blueprint, stability, and supply harnesses used
 `dist/aether-architect/0.7.1/`. If a harness does not accept
 `--package-sha256`, verify the ZIP checksum before running it.
 
-Use `$buildOut` from the [build example](#build). To test a verified release
-instead, set `$buildOut = $releaseOut` or point it at the directory containing
-the selected ZIP and manifest. Keep `$package` and `$packageSha256` for the
-remaining examples. The last command checks the solver from source.
+Use `$buildOut` from the [build example](#build) or set it to the directory
+containing the selected ZIP and manifest. For a verified release, use
+`$buildOut = $releaseOut`. Keep `$packageArgs` in the same PowerShell session
+for the remaining examples. The last command checks the solver from source.
 
 ```powershell
-$manifest = Get-Content -Raw -LiteralPath (Join-Path $buildOut 'manifest.json') -Encoding UTF8 | ConvertFrom-Json
+$manifestPath = Join-Path $buildOut 'manifest.json'
+$manifest = Get-Content -Raw -LiteralPath $manifestPath -Encoding UTF8 | ConvertFrom-Json
 $package = Join-Path $buildOut $manifest.install_zip.name
-$packageSha256 = $manifest.install_zip.sha256
-python tools/stability_check.py --package $package --package-sha256 $packageSha256
-python tools/blueprint_check.py --package $package --package-sha256 $packageSha256
+$packageArgs = @('--package', $package, '--package-sha256', $manifest.install_zip.sha256)
+
+python tools/stability_check.py @packageArgs
+python tools/blueprint_check.py @packageArgs
 python tools/solver_material_check.py
 ```
 
@@ -183,8 +196,8 @@ Run the graphical checks in both languages. When testing a ZIP, the harness
 unpacks it in the isolated profile and adds test hooks to that copy.
 
 ```powershell
-python tools/blueprint_check.py --package $package --package-sha256 $packageSha256 --locale en
-python tools/blueprint_check.py --package $package --package-sha256 $packageSha256 --locale ru
+python tools/blueprint_check.py @packageArgs --locale en
+python tools/blueprint_check.py @packageArgs --locale ru
 ```
 
 The checks exercise the planner's handlers for target entry, unit and machine
@@ -203,10 +216,12 @@ python tools/blueprint_check.py --locale ru --screenshot-profile
 ```
 
 The profile uses a 1100 × 1000 viewport at 100% scale, a fast transport belt,
-and a fast inserter. The electronic circuit example uses assembling machine 2
-and saves `factory-example.png` with the game HUD hidden. Before publishing,
-crop planner captures to the outer border of the Aether Architect window.
-Exclude the HUD, shortcut bar, minimap, chat, and surrounding map.
+and a fast inserter. Take these two screenshots from each language's profile.
+
+- `02-plan-and-settings.png` — Crop to the planner's outer border. Exclude
+  the HUD, shortcut bar, minimap, chat, and map.
+- `factory-example.png` — The [circuit factory](../README.md#example-factory)
+  uses assembling machine 2 and external plates. The HUD is already hidden.
 
 ### Verify an upgrade
 
@@ -247,10 +262,14 @@ $api = (Resolve-Path -LiteralPath (Join-Path $dev 'factorio-api-2.1.24')).Path
 $log = Join-Path $dev "luals-log-$(New-Guid)"
 New-Item -ItemType Directory -Path $log -ErrorAction Stop | Out-Null
 $config = Join-Path $log 'check-config.json'
-$luaConfig = @{ 'runtime.version' = 'Lua 5.2'; 'workspace.library' = @($api); 'workspace.checkThirdParty' = $false } |
-    ConvertTo-Json
+$luaConfig = @{
+    'runtime.version' = 'Lua 5.2'
+    'workspace.library' = @($api)
+    'workspace.checkThirdParty' = $false
+} | ConvertTo-Json
 [IO.File]::WriteAllText($config, $luaConfig, [Text.UTF8Encoding]::new($false))
-& "$dev/luals/bin/lua-language-server.exe" "--check=$mod" "--configpath=$config" "--logpath=$log" "--metapath=$dev/luals-meta" --checklevel=Warning --check_format=json
+& "$dev/luals/bin/lua-language-server.exe" "--check=$mod" "--configpath=$config" `
+    "--logpath=$log" "--metapath=$dev/luals-meta" --checklevel=Warning --check_format=json
 ```
 
 LuaLS writes `check.json` in the new `$log` directory and exits with status 1
@@ -261,8 +280,11 @@ the library paths at run time, so you can rerun them after moving the directory.
 ## Compare queue timings
 
 Compare two successful [supply runs](#external-supply-and-throughput) with
-`--queued`, the same mod version, harness, cases, and conditions. Run each
-build from a checkout whose Lua files match the tested mod byte for byte.
+`--queued`, the same mod version, harness, cases, and conditions. Select
+production cases explicitly, such as `--case chemical100`. Planet defaults
+include expected refusals like `blocked-recipe` that have no build timings.
+
+Run each build from a checkout whose Lua files match the tested mod byte for byte.
 `perf_compare.py` accepts only reports with `"source_matches_tested_lua": true`.
 Use `--out before.json` and `--out after.json` for the two runs or substitute
 the paths to their reports.
@@ -282,17 +304,25 @@ intervals separately.
 
 ## External supply and throughput
 
-Use `$package` and `$packageSha256` from [Select the build](#select-the-build).
+Use `$packageArgs` from [Select the build](#select-the-build).
 The harness reimports each blueprint, feeds raw materials through the marked
 inputs, and measures production and delivery separately. Without
 `--mode`, it tests both Classic and Compact. Repeat `--case` to select several
-cases for the same surface.
+cases for the same surface. Check `scenarios` for each requested case and
+mode. If some cases belong to another surface, the harness can skip them.
 
 ```powershell
-python tools/supply_check.py --package $package --package-sha256 $packageSha256 --case battery-chain --measure-minutes 16 --accuracy --require-target
-python tools/supply_check.py --package $package --package-sha256 $packageSha256 --case chemical100 --mode classic --queued --measure-minutes 16 --accuracy --require-target
-python tools/supply_check.py --package $package --package-sha256 $packageSha256 --case chemical100 --mode compact --queued --measure-minutes 16 --accuracy --require-target
-python tools/supply_check.py --package $package --package-sha256 $packageSha256 --planet vulcanus --case molten-copper-export --case molten-iron-export-reuse --measure-minutes 40 --accuracy --require-target
+python tools/supply_check.py @packageArgs --case battery-chain `
+    --measure-minutes 16 --accuracy --require-target
+
+python tools/supply_check.py @packageArgs --case chemical100 --mode classic `
+    --queued --measure-minutes 16 --accuracy --require-target
+python tools/supply_check.py @packageArgs --case chemical100 --mode compact `
+    --queued --measure-minutes 16 --accuracy --require-target
+
+python tools/supply_check.py @packageArgs --planet vulcanus `
+    --case molten-copper-export --case molten-iron-export-reuse `
+    --measure-minutes 40 --accuracy --require-target
 ```
 
 With `--queued`, both modes use the planner's generation queue. For each stage,
@@ -315,8 +345,12 @@ to compare the default and explicitly selected standard inserter at
 300 copper cables per minute.
 
 ```powershell
-python tools/supply_check.py --package $package --package-sha256 $packageSha256 --queued --base-only --case circuits --case chemical100 --accuracy --require-target
-python tools/supply_check.py --package $package --package-sha256 $packageSha256 --base-only --case cable-default --case cable-explicit --mode classic --warmup-minutes 5 --measure-minutes 10 --accuracy --require-target
+python tools/supply_check.py @packageArgs --queued --base-only `
+    --case circuits --case chemical100 --accuracy --require-target
+
+python tools/supply_check.py @packageArgs --base-only --mode classic `
+    --case cable-default --case cable-explicit `
+    --warmup-minutes 5 --measure-minutes 10 --accuracy --require-target
 ```
 
 Run God Module separately. `--base-only` cannot be combined with `--planet`
@@ -324,7 +358,9 @@ or `--god-module`. The God Module case requires the original recipes on the
 lab surface. Substitute the path to your local God Module ZIP.
 
 ```powershell
-python tools/supply_check.py --package $package --package-sha256 $packageSha256 --queued --case god-module --god-module "D:\Factorio-dev\god-module_0.2.18.zip" --warmup-minutes 50 --measure-minutes 16 --accuracy --require-target
+python tools/supply_check.py @packageArgs --queued --case god-module `
+    --god-module "D:\Factorio-dev\god-module_0.2.18.zip" `
+    --warmup-minutes 50 --measure-minutes 16 --accuracy --require-target
 ```
 
 The `four-input-module`, `five-input-armor`, and `five-input-silo` cases check
@@ -339,14 +375,15 @@ warm-up duration the same across builds. For a quick diagnostic run, use
 `--quick` instead of custom durations for 5 minutes of warm-up and 2 minutes
 of measurement. Use a longer run to check steady output.
 
-- `--accuracy` requires average delivery within ±5% of the target and actual
-  production at or above 95% of the target. Stock accumulated during warm-up
-  cannot replace production. The harness also checks minimum delivery in five
-  equal intervals, allowing one batch at an interval boundary. If one batch
-  exceeds 5% of the expected total, extend the measurement. For one item per
-  minute in batches of one, measure at least 20 minutes after warm-up.
-- `--require-target` makes the command fail if any scenario fails. Use both
-  flags to enforce the accuracy checks.
+Use `--accuracy` to check rates and `--require-target` to fail the command
+if any scenario fails. Use both to enforce these limits.
+
+| Measurement | Requirement with `--accuracy` |
+| --- | --- |
+| Main product | Average delivery within ±5% of target and production at or above 95%. Stock from warm-up cannot replace production. |
+| Delivery by interval | Minimum delivery in each of five equal intervals, allowing one batch at the boundary. `battery-chain` also checks the minimum without this allowance. |
+| Batch size | At most 5% of the expected total. At one item per minute in batches of one, measure at least 20 minutes after warm-up. |
+| Additional target | Average delivery within ±5% of that target. |
 
 The harness measures delivery at the normal outlets. The exported blueprint
 strings go to `userdata/script-output/` in the profile named in the report.
@@ -369,13 +406,18 @@ marked surplus outlets clear.
 
 `tests/game/material_ports.lua` and `tools/material_routing_check.py` reimport
 the exported blueprint, meter inputs by game tick, and measure delivery.
-Use the ZIP and hash from [Select the build](#select-the-build). The first
-four cases cover full and partial item supply and two fluid variants. They
-require `--fixture-data`.
+If the run times out, increase `--guard` (default 130 seconds) or split the cases.
+
+Use `$packageArgs` from [Select the build](#select-the-build). In `item-full`,
+the factory covers demand internally and exports the surplus. In `item-partial`,
+an external inlet supplies the shortfall. These two cases and both oil
+variants require `--fixture-data`.
 
 ```powershell
 $report = Join-Path ([IO.Path]::GetTempPath()) "aether-material-$(New-Guid).json"
-python tools/material_routing_check.py --package $package --package-sha256 $packageSha256 --fixture-data tests/game/solver_material_data.lua --out $report --case item-full --case item-partial --case oil --case oil-variant
+python tools/material_routing_check.py @packageArgs --out $report `
+    --fixture-data tests/game/solver_material_data.lua `
+    --case item-full --case item-partial --case oil --case oil-variant
 ```
 
 Use the same ZIP to test a shared fluid network, rotated connections, and an
@@ -384,7 +426,8 @@ test prototypes.
 
 ```powershell
 $report = Join-Path ([IO.Path]::GetTempPath()) "aether-material-network-$(New-Guid).json"
-python tools/material_routing_check.py --package $package --package-sha256 $packageSha256 --out $report --case fluid-many --case fluid-many-rotated --case recipe-intermediate
+python tools/material_routing_check.py @packageArgs --out $report `
+    --case fluid-many --case fluid-many-rotated --case recipe-intermediate
 ```
 
 Without `--mode`, the harness tests Classic and Compact. The report separates

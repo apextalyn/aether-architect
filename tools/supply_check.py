@@ -1,7 +1,7 @@
 """Measure factory output in an isolated Factorio profile.
 
-Requires Factorio 2.1.24 or later in the 2.1 series and Space Age. By default,
-the test runs for 20 in-game minutes before measuring 10 minutes of output.
+Requires Factorio 2.1.24 or later in the 2.1 series. Use --base-only without
+Space Age. The default is 20 in-game minutes of warm-up and 10 of measurement.
 """
 import argparse
 import json

@@ -2,56 +2,49 @@
 
 **English** · [Русский](README_RU.md)
 
-Run commands from the repository root. See the [build and test guide](../docs/BUILD.md)
-for isolated profiles, command examples, and report formats.
+Run commands from the repository root in an [isolated profile](../docs/BUILD.md#set-up-an-isolated-profile).
+See the [build guide](../docs/BUILD.md#test-in-factorio) for commands, ZIP checks, and reports.
 
 ## Automated checks
 
-- [Stability](game/stability.lua) checks startup, the 2,000-machine limit
-  per copy, queued jobs, cancellation, and cleanup after failures. It also
-  checks staged drill fields, heating, layout bounds, and individual belt and
-  pipe connections. Run `python tools/stability_check.py` with Space Age.
-- [Blueprint checks](game/blueprints.lua) cover export and reimport, input
-  placement and access, and output labels. Run `python tools/blueprint_check.py`
-  with Space Age. Add `--locale en` or `--locale ru` to exercise the planner
-  in graphical Sandbox, including temporary surface ownership, player
-  removal, and recipe choices.
-- [External supply](game/external_supply.lua) measures production and delivery
-  from placed blueprints with standard material feeds. The
-  [supply harness](../tools/supply_check.py) supports Space Age planets and
-  the base game. With `--base-only`, the `cable-default` and `cable-explicit`
-  cases compare the default and explicitly selected standard inserter at a
-  target of 300 copper cables per minute.
-- [Production planning](game/solver_material.lua) checks recipe selection,
-  machine counts, material flows, chains that cannot start on their own,
-  and deposits with multiple products. Run `python tools/solver_material_check.py`
-  to test the current source without Space Age using
-  [test prototypes](game/solver_material_data.lua).
-- [Co-product routing](game/material_ports.lua) checks supply and output
-  after blueprint export and reimport. The [routing harness](../tools/material_routing_check.py)
-  runs without Space Age. Supply the install ZIP, its SHA-256, at least one
-  `--case`, and a new report path with `--out`.
-  The [build guide](../docs/BUILD.md#test-co-product-routing) includes
-  commands for shared fluid networks, rotated connections, and an alternative
-  recipe.
+| Check | Script in `tools/` | Coverage |
+| --- | --- | --- |
+| [Stability](game/stability.lua) | [`stability_check.py`](../tools/stability_check.py) | Startup, 2,000-machine limit, queued jobs, drill fields, cancellation, cleanup, heating, layout bounds, belts, and pipes |
+| [Blueprints](game/blueprints.lua) | [`blueprint_check.py`](../tools/blueprint_check.py) | Export, reimport, input access, output labels, and optional planner checks |
+| [External supply](game/external_supply.lua) | [`supply_check.py`](../tools/supply_check.py) | Production and delivery from placed blueprints in the base game and on Space Age planets |
+| [Production planning](game/solver_material.lua) | [`solver_material_check.py`](../tools/solver_material_check.py) | Recipe choices, machine counts, flows, startup dependencies, and deposits with several products |
+| [Co-product routing](game/material_ports.lua) | [`material_routing_check.py`](../tools/material_routing_check.py) | External supply and output after export and reimport |
 
-To check both localizations separately, run `python tests/check_locales.py`.
-The build and offline suite run the same check.
+- **Space Age** is required for stability and blueprint checks. Add `--locale en`
+  or `--locale ru` to the blueprint check for graphical Sandbox tests of the
+  planner, temporary surface ownership, player removal, and recipe choices.
+- **Base game.** For supply checks, `--base-only` disables Space Age. Compare
+  `cable-default` and `cable-explicit` at 300 copper cables/min to check the
+  default and explicitly selected standard inserter.
+- **Test prototypes.** Planning tests use the current source and
+  [test recipes](game/solver_material_data.lua). [Routing tests](../docs/BUILD.md#test-co-product-routing)
+  require an install ZIP, its SHA-256, at least one `--case`, and a new `--out`
+  path. For `item-full`, `item-partial`, `oil`, and `oil-variant`, also pass
+  `--fixture-data tests/game/solver_material_data.lua`. Both checks run without Space Age.
+
+Run `python tests/check_locales.py` to check both languages. The build and
+offline suite include this check.
 
 ## Sandbox templates
 
-These templates exercise reopening the planner and retrieving finished
-blueprints and books. The repository has no standalone runner for them.
-`blueprint_check.py --locale` uses its own Sandbox checks.
+> Use a disposable save and profile. Both templates clear the player's
+> inventory and replace planner data.
 
-Replace the placeholders before appending a template to a disposable copy
-of `control.lua`.
+Replace the placeholders before appending one template to a temporary copy
+of `control.lua`. Use `en` or `ru` for the locale and `true` or `false` for
+recovery and reload flags. There is no standalone runner. The graphical
+blueprint check has its own Sandbox tests.
 
-- [Planner and blueprint recovery](game/planner_ui.lua) uses `__LOCALE__`,
-  `__EXPECT_RECOVERY__`, and `__CHECKPOINT_RELOAD__`. The mining recovery
-  case still expects immediate delivery. For 0.7.3 and later, wait for the
-  queued drill field to finish before checking for a saved blueprint.
+- [Blueprint recovery](game/planner_ui.lua) uses `__LOCALE__`,
+  `__EXPECT_RECOVERY__`, and `__CHECKPOINT_RELOAD__`. The mining case assumes
+  immediate delivery. For 0.7.3 and later, move its saved-blueprint assertion
+  to a later tick after the drill field job finishes in the test copy.
 - [Mixed goals and blueprint books](game/planner_mixed.lua) uses
   `__MIXED_LOCALE__`, `__MIXED_RELOAD__`, and `__MIXED_AUTO_REPLAY__`.
-  Setting `__MIXED_AUTO_REPLAY__` to `yes` also requires the
-  [test recipes for automatic selection](game/material_network_data.lua).
+  Set the last value to `yes` or `no`. For `yes`, include the
+  [automatic selection recipes](game/material_network_data.lua).

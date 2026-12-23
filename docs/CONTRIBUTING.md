@@ -2,38 +2,40 @@
 
 **English** · [Русский](https://github.com/apextalyn/aether-architect/blob/main/docs/CONTRIBUTING_RU.md)
 
+[Report a problem](#report-a-problem) · [Build and test](#build-and-test) ·
+[Remote API](#remote-interface) · [Style](#editorial-style) · [Release](#prepare-a-release)
+
 ## Report a problem
 
-[Open an issue](https://github.com/apextalyn/aether-architect/issues) to report a bug or suggest a feature.
+[Open an issue](https://github.com/apextalyn/aether-architect/issues) for bugs and feature requests.
 [Report security vulnerabilities privately](https://github.com/apextalyn/aether-architect/blob/main/docs/SECURITY.md).
 
-For a planner bug, include the Factorio and mod versions, the enabled mods,
-the surface, and the target products and rates. Describe what you expected,
-what happened, and how to reproduce it. If it helps, attach a short blueprint
-string or a report from **Settings → Save diagnostics**. Review attachments
-before sharing them.
+For a planner bug, include the following details.
+
+- Factorio and Aether Architect versions, enabled mods, and surface
+- Target products and rates, steps to reproduce, expected and actual results
+- If helpful, a short blueprint string or a [diagnostic report](https://github.com/apextalyn/aether-architect/blob/main/src/aether-architect/README.md#diagnostics)
+  from **Settings → Save diagnostics**. Review attachments before sharing.
 
 ## Build and test
 
 Keep each pull request focused on one change. Describe the checks you ran
 and their results. The mod is in `src/aether-architect/`, the Python tools
-are in `tools/`, and the tests are in `tests/`.
+in `tools/`, and the tests in `tests/`.
 
-1. Follow the [build guide](https://github.com/apextalyn/aether-architect/blob/main/docs/BUILD.md#build) and run the offline tests.
-2. For Lua changes, [compare LuaLS diagnostics](https://github.com/apextalyn/aether-architect/blob/main/docs/BUILD.md#check-lua).
-   Choose the [test harnesses](https://github.com/apextalyn/aether-architect/blob/main/tests/README.md) that cover the
-   changed behavior and run them in
-   [isolated Factorio profiles](https://github.com/apextalyn/aether-architect/blob/main/docs/BUILD.md#test-in-factorio).
-3. For changes to generation speed or scheduling,
-   [compare queue timings](https://github.com/apextalyn/aether-architect/blob/main/docs/BUILD.md#compare-queue-timings).
-   For changes to production rates,
-   [measure output in a placed factory](https://github.com/apextalyn/aether-architect/blob/main/docs/BUILD.md#external-supply-and-throughput).
+| Change | Checks |
+| --- | --- |
+| All changes | [Build the mod and run the offline suite](https://github.com/apextalyn/aether-architect/blob/main/docs/BUILD.md#build) |
+| Lua code | [Compare LuaLS diagnostics](https://github.com/apextalyn/aether-architect/blob/main/docs/BUILD.md#check-lua) and run the relevant [harnesses](https://github.com/apextalyn/aether-architect/blob/main/tests/README.md) in [isolated Factorio profiles](https://github.com/apextalyn/aether-architect/blob/main/docs/BUILD.md#test-in-factorio) |
+| Generation speed or scheduling | [Compare queue timings](https://github.com/apextalyn/aether-architect/blob/main/docs/BUILD.md#compare-queue-timings) |
+| Production rates | [Measure output in a placed factory](https://github.com/apextalyn/aether-architect/blob/main/docs/BUILD.md#external-supply-and-throughput) |
 
 ## Remote interface
 
-Use a separate, disposable `stamp_surface`. Factory builds copy properties
-from `plan_surface` to the entire `stamp_surface` and clear the build area.
-Never pass a live game surface, even if the area is empty.
+> **Remote builds** require a separate, disposable `stamp_surface`. Factory builds
+> copy properties from `plan_surface` to the entire `stamp_surface` and clear the
+> build area. Never use a live game surface, even if the area is empty.
+
 See [Remote builds](https://github.com/apextalyn/aether-architect/blob/main/src/aether-architect/README.md#remote-builds)
 for arguments, job types, and result fields.
 

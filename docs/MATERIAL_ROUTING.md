@@ -21,66 +21,67 @@ If you already called `solve`, pass its result to the build unchanged.
 
 ## Supported networks
 
-The planner limits shared routes to avoid blocked branches that reduce
-output. General recirculation is unsupported. If a chain needs its own
-co-product to start, supplying a prerequisite externally can break the
-cycle. Adding an unrelated production chain cannot resolve that dependency.
+The planner limits shared routes to prevent blockages. General recirculation
+is unsupported. If a chain needs its own co-product to start, supply a
+prerequisite externally. Adding an unrelated chain won't break the cycle.
 
 ### Items
 
-Several recipes can use the same steady supply of a nonperishable co-product.
-If production falls short, supply the difference through the marked
-supplemental inlet. The planned input rate must fit on one lane of the
-selected belt.
-
-With one eligible producer, you can mark the co-product **External** and
-supply the entire demand through that inlet. The same lane limit applies.
-The factory sends the unused co-product to a separate surplus outlet.
-A shared co-product cannot also be a target. A shared belt network cannot
-handle surplus from multiple producers.
+- **Recipe.** Use at most two item ingredients, no fluids, and exactly two
+  nonperishable item outputs. Set the main product as a target. Only the
+  co-product can feed other steps, and it cannot also be a target.
+- **Shortfall.** Supply the difference through the marked inlet. The rate
+  must fit on one lane of the selected belt.
+- **Surplus.** With one producer, **External** lets you supply the full
+  demand through that lane and send the unused co-product to a separate
+  outlet. Shared belts cannot drain surplus from multiple producers.
 
 ### Fluids
 
-Several producers and consumers can share one isolated pipe segment if
-their planned rates balance exactly and their temperature requirements
-agree. The segment must stay internal, with no external supply or outlet.
-The generator checks that all participating recipes connect to that segment
-and that the segment stays within the game's size limit.
+- **Ports.** Recipes with multiple fluid outputs must use only fluids.
+  Inputs and outputs must face opposite sides of the machine. Leave at
+  least one tile between ports on the same side.
+- **Shared pipes.** Several producers and consumers can share one isolated
+  segment if rates balance exactly and temperatures are compatible. No
+  outside feed or surplus outlet is allowed. The generator checks connections
+  and the game's segment size limit.
 
 ## When Auto retries
 
-**Use co-products** can skip an unsuitable fluid recipe during planning.
-Once it chooses a recipe, it does not retry if the connections fail the
-layout check.
+For an intermediate fluid with a multi-output recipe, **Use co-products**
+requires a manual selection. For remote calls, set `prefs.recipe_for["fluid/<name>"]`
+to the recipe name. The planner can skip unsuitable recipes during selection.
+If the chosen route fails, it won't retry.
 
-If the machine's ports cannot support the planned connections, **Auto**
-can try one alternative to an automatically selected recipe, including a
-recipe for an intermediate fluid. The replacement must preserve manual
-recipe choices, target products, and target rates. It cannot require a new
-external input or increase an existing one.
-
-Unsupported routing requests return `material-routing-unsupported`.
-If a chain cannot start on its own, check for `material-cold-start` in
-`detail.reason`. The generator withholds shared and automatic material
-layouts that fail structural checks. If **Compact** finds no practical
-improvement, it can use a verified **Classic** layout.
+**Auto** can choose the recipe itself. If the machine's ports are unsuitable,
+it can try one alternative during planning. This preserves manual choices,
+products, and target rates without adding or increasing external inputs.
 
 ## Check the result
 
-- `result.material_routing == "enabled"` indicates that the plan uses
-  co-product routing. `result.material_external` gives the total external supply
-  per material in units per second for one copy, across all its inlets.
-- When present, `result.material_reason` explains why **Auto** chose another
-  recipe or used **Standard** routing.
-- `presentation.material_verified == true` confirms that the connections
-  passed structural checks. Measure output separately after the factory
-  warms up. Supply the marked inputs at the planned rates and keep the
-  outputs separate and clear.
+`solve` returns the plan directly. For `material-routing-unsupported`, check
+`detail.reason`. A value of `material-cold-start` means the chain needs an
+outside supply to start.
 
-Historical Factorio 2.1.25 tests covered shared item networks with full
-and partial supply, shared fluid networks with two producers and two
-consumers (including renamed prototypes with rotated connections), and
-an automatic retry for an intermediate fluid. The tests exported and
-reimported the blueprints. In both shared-fluid cases, **Compact** found
-no practical improvement and used a verified **Classic** layout. To check
-the current ZIP, follow the [co-product routing tests](BUILD.md#test-co-product-routing).
+| Field | Meaning |
+| --- | --- |
+| `result.material_routing == "enabled"` | The plan uses co-product routing. |
+| `result.material_external` | Total external supply across all inlets of each material, per second per copy. |
+| `result.material_reason` | Why **Auto** chose another recipe or used **Standard**, when available. |
+| `out.presentation` | For a single factory, `material_verified == true` confirms structural checks. |
+| `out.bundle.members[i].presentation` | The same check for the factory in a book. |
+
+The generator withholds shared and automatic layouts that fail verification.
+A build error containing `material-route-unverified:` identifies the failed
+check. **Compact** may fall back to a verified **Classic** layout.
+
+Measure output separately after warm-up. Supply the marked inputs at the
+planned rates and keep outputs separate and clear.
+
+### Test coverage
+
+Factorio 2.1.25 tests exported and reimported blueprints for full and partial
+internal item supply, two fluid producers and two consumers, and an automatic
+retry for an intermediate fluid. Both shared-fluid tests, including the variant
+with renamed prototypes and rotated ports, used **Classic** because **Compact**
+found no practical improvement. [Test the current ZIP](BUILD.md#test-co-product-routing).
