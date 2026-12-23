@@ -32,7 +32,8 @@
   <em>In-game planner</em>
 </p>
 
-The planner uses recipes and machines available on your current surface. Classic
+The planner uses unlocked recipes and prefers machines you can build on your
+current surface. It warns you if a plan needs a machine you cannot craft yet. Classic
 builds the standard layout. Compact compares verified layouts and uses Classic
 if it finds no practical improvement. The planner supports English and Russian.
 

@@ -141,13 +141,15 @@ do
 		script.get_event_handler(defines.events.on_player_left_game){ player_index = removed }
 		assert(storage.ui[removed].pending_delivery == previous, "disconnect erased pending")
 		script.get_event_handler(defines.events.on_player_removed){ player_index = removed }
-		assert(storage.ui[removed].pending_delivery == nil, "hard removal left pending")
-		assert(storage.ui[removed].prefs.unit == "belt" and storage.ui[other].pending_delivery == unrelated,
-			"hard removal changed preferences or another player's state")
-		storage.ui[removed], storage.ui[other] = nil, nil
+		assert(not storage.ui[removed], "hard removal left player state")
+		storage.ui[removed] = { prefs = { unit = "belt" } }
+		script.get_event_handler(defines.events.on_player_created){ player_index = removed }
+		assert(not storage.ui[removed] and storage.ui[other].pending_delivery == unrelated,
+			"new player inherited an old save's preferences or changed another player's state")
+		storage.ui[other] = nil
 		report.cases[#report.cases + 1] = {
-			name = "hard-remove-only-pending", genuine_handlers_synthetic_indices = true,
-			disconnect_preserved = true, unrelated_preserved = true, prefs_preserved = true,
+			name = "hard-remove-and-reuse-index", genuine_handlers_synthetic_indices = true,
+			disconnect_preserved = true, unrelated_preserved = true, old_state_cleared = true,
 		}
 	end
 

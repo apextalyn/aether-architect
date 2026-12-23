@@ -77,6 +77,47 @@ end
 local function shot(player, name)
     game.take_screenshot{player=player,show_gui=true,force_render=true,path=name..".png"}
 end
+local function sentinel(player,name)
+    local other=game.create_surface(name)
+    other.generate_with_lab_tiles=true
+    other.request_to_generate_chunks({0,0},1)
+    other.force_generate_chunk_requests()
+    return assert(other.create_entity{name="constant-combinator",position={2,2},force=player.force})
+end
+local function check_coal_recipe(player,st)
+    local key="item/coal"
+    local recipes=player.force.recipes
+    local external=st.prefs.external
+    st.prefs.external={["item/carbon"]=true,["item/sulfur"]=true,["fluid/water"]=true}
+    fire(player,"target-elem","on_gui_elem_changed",{"elem_value",{type="item",name="coal"}})
+    fire(player,"solve")
+    local choice=assert(find_action(frame_of(player),"tree-recipe",key),"missing alternative to mining")
+    assert(st.result.steps[1].kind=="mine" and #choice.tags.names==1 and choice.tags.names[1]=="coal-synthesis")
+    recipes["chemical-plant"].enabled=false
+    recipes["cryogenic-plant"].enabled=false
+    fire(player,"tree-recipe","on_gui_selection_state_changed",{"selected_index",2},key)
+    local step=st.result.steps[1]
+    assert(step.recipe=="coal-synthesis" and step.machine_unavailable,"expected an unavailable fallback machine")
+    local warning=frame_of(player)["planner-scroll"].children[1].results.children[1]
+    assert(warning.caption[1]=="aether-architect.unavailable-machines"
+        and warning.caption[2]=="[entity="..step.machine.."]","machine warning missing from preview")
+    inspect(player,warning)
+    storage.gui_test_messages={}
+    fire(player,"blueprint")
+    assert(storage.gui_test_messages[1]=="aether-architect.unavailable-machines","creation did not warn")
+    storage.gui_test_messages=nil
+    local owned=storage.scratch_surfaces[player.index]
+    assert(jobs.of_player(player.index).args.stamp_surface==owned.index
+        and owned~=storage.gui_test_collision.surface,"reused a foreign surface by name")
+    fire(player,"compact-cancel")
+    storage.gui_test_replaced=owned.name
+    assert(game.delete_surface(owned))
+    recipes["chemical-plant"].enabled=true
+    recipes["cryogenic-plant"].enabled=true
+    fire(player,"tree-recipe","on_gui_selection_state_changed",{"selected_index",1},key)
+    assert(not st.prefs.recipe_for[key] and st.result.steps[1].kind=="mine","could not restore mining")
+    st.prefs.external=external
+end
 local finished = jobs.owners.gui.finished
 jobs.owners.gui.finished = function(job, built, bp, args)
     if storage.gui_test_messages then built.plan.routing_issues.belts = 1 end
@@ -93,11 +134,18 @@ exercise=function(player, stage)
     if stage==1 then
         storage.gui_test_locale = player.locale
         storage.gui_test_translations = {}
-        local other=game.create_surface("aether-architect-scratch-"..(player.index+64))
-        other.generate_with_lab_tiles=true
-        other.request_to_generate_chunks({0,0},1)
-        other.force_generate_chunk_requests()
-        storage.gui_test_sentinel=assert(other.create_entity{name="constant-combinator",position={0,0},force=player.force})
+        local removed=player.index+64
+        storage.gui_test_sentinel=sentinel(player,"aether-architect-scratch-"..removed)
+        storage.gui_test_collision=sentinel(player,"aether-architect-scratch-"..player.index)
+        local pending={data="saved item"}
+        storage.ui[removed]={pending_delivery=pending,prefs={unit="belt"}}
+        script.get_event_handler(defines.events.on_player_left_game){player_index=removed}
+        assert(storage.ui[removed].pending_delivery==pending,"disconnect lost saved item")
+        script.get_event_handler(defines.events.on_player_removed){player_index=removed}
+        assert(not storage.ui[removed],"removed player left planner state")
+        storage.ui[removed]={targets={{kind="item",name="coal",rate="1"}}}
+        script.get_event_handler(defines.events.on_player_created){player_index=removed}
+        assert(not storage.ui[removed],"reused player index inherited old targets")
         player.request_translations({
             {"shortcut-name.aether-architect-planner"},
             {"mod-name.aether-architect"},
@@ -175,6 +223,7 @@ exercise=function(player, stage)
         assert(st.prefs.external[acid] and st.result.missing[acid],"external fluid not reflected in plan")
         fire(player,"tree-external","on_gui_checked_state_changed",{"state",false},acid)
         assert(not st.prefs.external[acid],"fluid override could not be cleared")
+        check_coal_recipe(player,st)
         fire(player,"target-elem","on_gui_elem_changed",{"elem_value",{type="item",name="electronic-circuit"}})
         fire(player,"settings")
         local settings=find_action(frame_of(player),"debug").parent
@@ -228,9 +277,14 @@ exercise=function(player, stage)
         inspect(player,frame_of(player))
         shot(player,"02-plan-and-settings")
     elseif stage==3 then
+        if game.surfaces[storage.gui_test_replaced] then return false end
+        storage.gui_test_replacement=sentinel(player,storage.gui_test_replaced)
         fire(player,"settings")
         fire(player,"pref-layout","on_gui_selection_state_changed",{"selected_index",2})
         fire(player,"blueprint")
+        local owned=storage.scratch_surfaces[player.index]
+        assert(owned.valid and owned~=storage.gui_test_replacement.surface
+            and owned~=storage.gui_test_collision.surface,"reclaimed a replaced or foreign surface")
         assert(not find_action(frame_of(player),"solve") and not find_action(frame_of(player),"blueprint"),
             "primary actions still visible while busy")
         assert(find_action(frame_of(player),"compact-cancel"),"missing compact cancellation")
@@ -239,9 +293,11 @@ exercise=function(player, stage)
         shot(player,"03-compact-progress")
     elseif stage==4 then
         fire(player,"compact-cancel")
-        assert(storage.gui_test_sentinel.valid,"another player's scratch was cleared")
-        game.delete_surface(storage.gui_test_sentinel.surface)
-        storage.gui_test_sentinel=nil
+        for _,field in ipairs{"gui_test_sentinel","gui_test_collision","gui_test_replacement"} do
+            assert(storage[field].valid,"foreign surface damaged: "..field)
+            game.delete_surface(storage[field].surface)
+            storage[field]=nil
+        end
         assert(#remote.call("aether-architect","jobs")==0 and find_action(frame_of(player),"blueprint"),
             "cancel did not restore planner")
         fire(player,"pref-layout","on_gui_selection_state_changed",{"selected_index",1})
@@ -251,6 +307,8 @@ exercise=function(player, stage)
         assert(#remote.call("aether-architect","jobs")==1,"no diagnostic job")
     elseif stage==5 then
         if #remote.call("aether-architect","jobs")>0 then return false end
+        storage.gui_test_owned=storage.scratch_surfaces[player.index]
+        gui.remove_scratch(player.index)
         assert(frame_of(player) and not player.cursor_stack.valid_for_read,"diagnostics changed cursor")
         fire(player,"settings")
         for _=1,18 do fire(player,"target-add") end
@@ -259,6 +317,8 @@ exercise=function(player, stage)
             "planner does not fit configured display height")
         shot(player,"04-long-list")
     else
+        assert(not storage.scratch_surfaces[player.index] and not storage.gui_test_owned.valid,
+            "owned scratch did not get removed")
         fire(player,"close")
     end
     return true
@@ -315,7 +375,7 @@ end})
         timing = re.search(rf'AA-GENERATION {row["name"]} Duration: ([\d.]+)ms', engine_log)
         if timing:
             row["generation_ms"] = float(timing[1])
-        if locale and row["name"] != "gui-mining":
+        if locale:
             slices = gui_slice_stats(engine_log, row["name"])
             check(slices, f"missing GUI generation timings: {row['name']}")
             row["gui_generation_slices"] = slices
@@ -333,12 +393,12 @@ def validate_gui_locale(report, locale):
                ("чертёж готов", "частичный чертёж", "Размещение машин", "Проверка вариантов…", "Добавьте продукт", "целевой выпуск больше нуля",
                 "цикл./с", "· труба", "Ресурс и расход", "Число копий для общей цели: 2",
                 ("лимит пробной сборки на копию фабрики: 10 машин", "предел для диагностики — 10"),
-                "Предупреждений о выходах: 1", "генерация отменена", "диагностика сохранена")),
+                "нет открытого рецепта", "Предупреждений о выходах: 1", "генерация отменена", "диагностика сохранена")),
         "en": ({"/s", "/min", "belts"}, "Aether Architect planner",
                ("blueprint ready", "partial blueprint", "Placing machines", "Testing layouts…", "Add a product", "positive target rate",
                 "crafts/s", "· pipe", "Resource and consumption", "Copies for the total target: 2",
                 ("test blueprints are limited to 10", "diagnostics are limited to 10"),
-                "Outlet warnings: 1", "generation canceled", "diagnostics saved")),
+                "No crafting recipe is unlocked", "Outlet warnings: 1", "generation canceled", "diagnostics saved")),
     }[locale]
     translated = {row["result"] for row in report.pop("translations")}
     check(units | {"Aether Architect", shortcut} <= translated,

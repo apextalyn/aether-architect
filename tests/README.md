@@ -5,12 +5,15 @@
 See the [build and test guide](../docs/BUILD.md) for commands and report formats.
 
 - `game/stability.lua` checks startup, the size limit, job lifecycle,
-  failure cleanup, and individual belt and fluid connections.
+  failure cleanup, staged drill fields, heating, layout bounds, and individual
+  belt and fluid connections.
 - `game/blueprints.lua` checks reimport, input placement and access, and
   output labels. The Sandbox harness exercises the planner in English and
-  Russian.
+  Russian, including temporary surface ownership, player removal, and recipe choices.
 - `game/external_supply.lua` measures output from placed blueprints with
-  standard material feeds, including on Space Age planets.
+  standard material feeds, including on Space Age planets. In the base game,
+  `cable-default` and `cable-explicit` compare the default and explicitly
+  selected standard inserter at 300 copper cables per minute.
 - `python tools/solver_material_check.py` checks recipe selection, machine
   counts, and material flows using test prototypes without Space Age.
 - `tools/material_routing_check.py` checks supply and output after blueprint

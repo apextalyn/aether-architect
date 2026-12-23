@@ -16,7 +16,7 @@ local protos = require("scripts.protos")
 
 local anatomy = {}
 
-local INSERTER = "inserter"
+local INSERTER = protos.DEFAULT_INSERTER
 local LONG_INSERTER = "long-handed-inserter"
 
 local function key(kind, name)

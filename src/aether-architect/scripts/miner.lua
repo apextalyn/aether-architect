@@ -43,10 +43,11 @@ function miner.geometry(step, ctx)
 	local n = step.count
 	-- A drill can fill only its collector lane. Do not stamp a stale plan priced above it.
 	local lane = ctx.belt_ips / 2
-	if not (step.per_drill > 0 and step.per_drill <= lane + 1e-9) then
+	local load = step.lane_load or step.per_drill
+	if not (step.per_drill > 0 and step.per_drill <= load and load <= lane + 1e-9) then
 		error("unsupported-mine-lane: " .. step.item, 0)
 	end
-	local per_lane = math.max(1, math.floor(lane / step.per_drill + 1e-6))
+	local per_lane = math.max(1, math.floor(lane / load + 1e-6))
 	-- drills per band: two halves of `per_lane` drills each
 	local bands = math.max(1, math.ceil(n / (2 * per_lane)))
 	local per_band = {}
@@ -68,37 +69,33 @@ function miner.geometry(step, ctx)
 			best = { cols = cols, pairs = pairs, score = score }
 		end
 	end
+	-- Empty columns add long belts and entire chains of unused poles.
+	local slots = 4 * best.pairs
+	local cols = math.ceil(m / slots)
+	local last_gap = cols - 1
+	if m - last_gap * slots > 2 then last_gap = cols end
 	local _, reach = pole_stats(ctx.pole)
-	local relay_row = ctx.pole ~= nil and pitch > reach
+	local relay_row = ctx.pole ~= nil and last_gap > 0 and pitch > reach
 	local band_h = 2 * best.pairs * D + 1
 	return {
-		D = D, pitch = pitch, cols = best.cols, pairs = best.pairs,
+		D = D, pitch = pitch, cols = cols, pairs = best.pairs, last_gap = last_gap,
 		bands = bands, per_band = per_band, band_h = band_h,
-		width = best.cols * pitch + 2,
+		width = cols * pitch + 2,
 		height = bands * band_h + (relay_row and 1 or 0),
 		relay_row = relay_row,
 	}
 end
 
-function miner.measure(step, ctx)
-	local g = miner.geometry(step, ctx)
-	return g.width, g.height
-end
-
--- params: { surface, force, area, step, belt_set, pole, build = "real" }
--- returns: { placed, failed, drills, exits = { {x, y} }, rate, width, height }
-function miner.stamp(params)
+-- Resume at a column or a pole. Only counters and placement results cross ticks.
+function miner.stamp(params, state, budget)
 	local surface, force, step = params.surface, params.force, params.step
-	local belt = params.belt_set.belt
-	local pole = params.pole
-	local g = miner.geometry(step, { belt_ips = params.belt_set.items_per_sec,
-		pole = pole })
+	local belt, pole, g = params.belt_set.belt, params.pole, state.geometry
 	local D = g.D
 	local x0 = math.floor(params.area.left_top.x)
 	local y0 = math.floor(params.area.left_top.y) + (g.relay_row and 1 or 0)
 	local real = params.build == "real"
-	local out = { placed = 0, failed = 0, drills = 0, exits = {},
-		width = g.width, height = g.height }
+	local out = state.field
+	local limit = budget and out.placed + out.failed + budget or math.huge
 
 	local function put(name, x, y, dir)
 		local args = { name = name, position = { x, y }, direction = dir,
@@ -115,86 +112,64 @@ function miner.stamp(params)
 		return ok and e
 	end
 
-	local collector_rows = {}
-	for b = 1, g.bands do
-		local by = y0 + (b - 1) * g.band_h
-		local cy = by + g.pairs * D -- collector row
-		collector_rows[cy] = true
-		-- drills: fill column by column from the west, nearest-to-collector
-		-- slots first, so a part-full band trims its far east corners;
-		-- halves ALTERNATE (up, down, up, down) so a part-full group can't
-		-- tip one collector lane past its half-belt
-		local slots = {}
-		for c = 1, g.cols do
-			for i = 1, g.pairs do
-				for _, half in ipairs({ -1, 1 }) do
-					for _, side in ipairs({ -1, 1 }) do
-						slots[#slots + 1] = { c = c, i = i, half = half, side = side }
-					end
-				end
-			end
-		end
-		table.sort(slots, function(a, b2)
-			if a.c ~= b2.c then return a.c < b2.c end
-			if a.i ~= b2.i then return a.i < b2.i end
-			if a.side ~= b2.side then return a.side < b2.side end
-			return a.half < b2.half
-		end)
-		local reach = {} -- [c][half] = farthest pair index with a drill
-		for si = 1, g.per_band[b] do
-			local sl = slots[si]
-			local bx = x0 + (sl.c - 1) * g.pitch + 1 + D -- column belt x
-			local dx = (sl.side < 0) and (bx - D) or (bx + 1)
-			local dy = (sl.half < 0) and (cy - sl.i * D) or (cy + 1 + (sl.i - 1) * D)
-			put(step.machine, dx + D / 2, dy + D / 2,
-				(sl.side < 0) and EAST or WEST)
-			out.drills = out.drills + 1
-			reach[sl.c] = reach[sl.c] or {}
-			reach[sl.c][sl.half] = math.max(reach[sl.c][sl.half] or 0, sl.i)
-		end
-		-- column belts: from the farthest drill row toward the collector
-		for c = 1, g.cols do
+	for b = state.band or 1, g.bands do
+		local cy = y0 + (b - 1) * g.band_h + g.pairs * D
+		for c = state.column or 1, g.cols do
 			local bx = x0 + (c - 1) * g.pitch + 1 + D
-			local r = reach[c] or {}
-			if r[-1] then
-				for y = cy - r[-1] * D, cy - 1 do put(belt, bx + 0.5, y + 0.5, SOUTH) end
+			-- Alternate halves within each side, filling the nearest slots first.
+			local n = math.min(4 * g.pairs, g.per_band[b] - (c - 1) * 4 * g.pairs)
+			if n <= 0 then break end
+			for i = 0, n - 1 do
+				local pair = math.floor(i / 4) + 1
+				local left = i % 4 < 2
+				local dx = left and bx - D or bx + 1
+				local dy = i % 2 == 0 and cy - pair * D or cy + 1 + (pair - 1) * D
+				put(step.machine, dx + D / 2, dy + D / 2, left and EAST or WEST)
+				out.drills = out.drills + 1
 			end
-			if r[1] then
-				for y = cy + 1, cy + r[1] * D do put(belt, bx + 0.5, y + 0.5, NORTH) end
+			for y = cy - math.ceil(n / 4) * D, cy - 1 do put(belt, bx + 0.5, y + 0.5, SOUTH) end
+			for y = cy + 1, cy + math.ceil((n - 1) / 4) * D do put(belt, bx + 0.5, y + 0.5, NORTH) end
+			if out.placed + out.failed >= limit then
+				state.band, state.column = b, c + 1
+				return
 			end
 		end
-		-- collector: from the first column belt to the east edge (the exit)
-		local first = x0 + 1 + D
 		local last = x0 + g.width - 1
-		for x = first, last do put(belt, x + 0.5, cy + 0.5, EAST) end
+		for x = x0 + 1 + D, last do put(belt, x + 0.5, cy + 0.5, EAST) end
 		out.exits[#out.exits + 1] = { x = last, y = cy }
+		state.band, state.column = b + 1, nil
+		if out.placed + out.failed >= limit then return end
 	end
 
-	-- power: pole chains down every gap column, skipping collector rows
 	if pole then
 		local supply, wire = pole_stats(pole)
 		local step_y = math.max(1, math.min(wire - 1, 2 * supply + D - 1))
 		local y_end = y0 + g.bands * g.band_h - 1
-		for c = 0, g.cols do
+		for c = state.pole_column or 0, g.last_gap do
 			local px = x0 + c * g.pitch
-			local py = y0 + 1
+			local py = state.pole_y or y0 + 1
 			while true do
+				if out.placed + out.failed >= limit then
+					state.pole_column, state.pole_y = c, py
+					return
+				end
 				local at = py
-				if collector_rows[at] then at = at + 1 end
+				if (at - y0) % g.band_h == g.pairs * D then at = at + 1 end
 				put(pole, px + 0.5, math.min(at, y_end) + 0.5)
 				if at + supply >= y_end - D + 1 or at >= y_end then break end
 				py = at + step_y
 			end
+			state.pole_y = nil
 		end
 		if g.relay_row then
 			-- top relay row: the gap-column heads plus evenly spaced
 			-- relays between them, every hop within wire reach
 			local ry = y0 - 1
 			local hops = math.ceil(g.pitch / (wire - 1))
-			for c = 0, g.cols do
+			for c = 0, g.last_gap do
 				local px = x0 + c * g.pitch
 				put(pole, px + 0.5, ry + 0.5)
-				if c < g.cols then
+				if c < g.last_gap then
 					for h = 1, hops - 1 do
 						put(pole, px + math.floor(h * g.pitch / hops) + 0.5, ry + 0.5)
 					end

@@ -109,6 +109,10 @@ function material.project(result)
 	table.sort(keys)
 	for _, key in ipairs(keys) do
 		local flow = result.material_flows[key]
+		-- An unrelated routable row cannot prime a dependent item producer.
+		if flow.cold_start_blocked and key:sub(1, 5) == "item/" then
+			return nil, "material-cold-start", key
+		end
 		local outside_only = not active(flow.internal) and active(flow.external) and active(flow.surplus)
 		if outside_only then
 			for _, c in ipairs(flow.consumers) do

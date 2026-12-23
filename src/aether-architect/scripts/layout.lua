@@ -7,7 +7,7 @@ local material = require("scripts.material")
 
 local layout = {}
 
-local INSERTER = "inserter"
+local INSERTER = protos.DEFAULT_INSERTER
 local LONG_INSERTER = "long-handed-inserter"
 local PIPE = "pipe"
 local PIPE_UG = "pipe-to-ground"

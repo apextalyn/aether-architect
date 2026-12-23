@@ -2,6 +2,7 @@ local Solver = require("__MOD__/scripts/solver")
 local Pipeline = require("__MOD__/scripts/pipeline")
 local protos = require("__MOD__/scripts/protos")
 local Rate = require("__MOD__/scripts/rate")
+local Miner = require("__MOD__/scripts/miner")
 local report = { status = "running", checks = {} }
 local force, surface
 
@@ -161,6 +162,31 @@ local function run()
 		near(supplied.internal, 2); near(supplied.external, 0)
 		assert(not supplied.cold_start_blocked, "declared supply did not cut the dependency")
 		near(flow(cut, "item/" .. p .. "d-prerequisite").external, 3)
+	end)
+
+	check("independent_item_network_cannot_mask_cold_start", function()
+		local p = "aether-solver-cycle-"
+		local args = {plan_surface = surface, force = force, targets = {
+			{kind = "item", name = p .. "a-consumer", rate = 2},
+			{kind = "item", name = p .. "z-main", rate = 3},
+			{kind = "item", name = "aether-solver-early-a-consumer", rate = 4},
+			{kind = "item", name = "aether-solver-early-z-main", rate = 3},
+			{kind = "item", name = "aether-solver-recovery", rate = 1},
+		}, prefs = {external = {["item/iron-plate"] = true}}}
+		local cut = "item/" .. p .. "d-prerequisite"
+		for _, mode in ipairs{true, "auto"} do
+			args.material_routing = mode
+			args.prefs.external[cut] = nil
+			local blocked = remote.call("aether-architect", "solve", args)
+			assert(blocked.error == "material-routing-unsupported" and blocked.detail.reason == "material-cold-start")
+			assert(blocked.detail.material == "item/" .. p .. "b-side")
+			args.prefs.external[cut] = true
+			local ok = remote.call("aether-architect", "solve", args)
+			assert(ok.material_routing == "enabled", ok.error)
+			near(ok.material_external[cut], 3)
+			near(ok.material_external["item/copper-ore"], 1)
+			near(flow(ok, "item/" .. p .. "b-side").internal, 2)
+		end
 	end)
 
 	check("three_oil_outputs_with_exact_allocations", function()
@@ -485,6 +511,44 @@ local function run()
 		return "two names, fixed and capacity rejection in default/policy/Manual/Auto, both valid pins survive"
 	end)
 
+	check("remote_defaults_match_stamped_equipment", function()
+		local prefs = {belt = "transport-belt", external = {["item/copper-plate"] = true}}
+		local request = {plan_surface = surface, force = advanced_force, prefs = prefs,
+			targets = {{kind = "item", name = "copper-cable", rate = 5}}}
+		local function cable()
+			local result = remote.call("aether-architect", "solve", request)
+			return assert(find_step(result, "copper-cable"))
+		end
+		local implicit = cable()
+		prefs.inserter = "inserter"
+		local explicit = cable()
+		assert(implicit.count == explicit.count and implicit.count > 1)
+		near(implicit.crafts_per_machine, explicit.crafts_per_machine)
+		prefs.belt, prefs.unit, request.targets[1].rate = nil, "belt", 1
+		local rate = remote.call("aether-architect", "solve", request).requested["item/copper-cable"]
+		near(rate, protos.belt_set(protos.buildable_items(advanced_force)).items_per_sec)
+	end)
+
+	check("unavailable_machine_fallback_until_automation", function()
+		local fresh = game.create_force("solver-before-automation")
+		local prefs = {external = {["item/iron-plate"] = true}}
+		local function step()
+			local result = remote.call("aether-architect", "solve", {plan_surface = surface,
+				force = fresh, prefs = prefs, targets = {{kind = "item", name = "iron-gear-wheel", rate = 1}}})
+			assert(not result.error, result.error)
+			return assert(find_step(result, "iron-gear-wheel"))
+		end
+		for _, policy in ipairs{false, true} do
+			prefs.machine_policy = policy
+			fresh.recipes["assembling-machine-1"].enabled = false
+			local fallback = step()
+			assert(fallback.machine_unavailable and not fresh.recipes[fallback.machine].enabled)
+			fresh.recipes["assembling-machine-1"].enabled = true
+			local ordinary = step()
+			assert(ordinary.machine == "assembling-machine-1" and not ordinary.machine_unavailable)
+		end
+	end)
+
 	check("public_explicit_side_inlet_and_separate_surplus", function()
 		local p = "aether-solver-late-"
 		local side = "item/" .. p .. "b-side"
@@ -596,6 +660,30 @@ local function run()
 		near(split.nominal_per_drill, 12); near(split.per_drill, 7.5)
 		near(split.count, 4); near(split.crafts_per_sec, 24)
 		return "24/s goal preserved; 7.5/s conservative lane limit, 12/s nominal"
+	end)
+
+	check("mixed_deposit_reserves_lane_for_every_product", function()
+		local lab = game.create_surface("solver-mixed-deposit")
+		local ore = "aether-solver-ore"
+		local function mine(name)
+			local result = remote.call("aether-architect", "solve", {plan_surface = lab, force = force,
+				targets = {{kind = "item", name = name, rate = 4}}, prefs = {belt = "transport-belt"}})
+			assert(not result.error, result.error)
+			return assert(find_step(result, "mine/" .. name))
+		end
+		local primary, side = mine(ore), mine(ore .. "-side")
+		local saved = force.mining_drill_productivity_bonus
+		force.mining_drill_productivity_bonus = 4
+		local limited = mine(ore)
+		force.mining_drill_productivity_bonus = saved
+		game.delete_surface(lab)
+		near(primary.per_drill, 0.5); near(primary.lane_load, 2); near(primary.count, 8)
+		near(side.per_drill, 1.5); near(side.lane_load, 2); near(side.count, 3)
+		near(limited.nominal_per_drill, 2.5); near(limited.per_drill, 1.875)
+		near(limited.lane_load, 7.5); near(limited.count, 3)
+		for _, step in ipairs{primary, limited} do
+			near(Miner.geometry(step, {belt_ips = 15}).bands, 2)
+		end
 	end)
 
 	check("unconverged_loop_is_refused_by_pipeline", function()

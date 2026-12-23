@@ -46,6 +46,17 @@ recipe(ca, {slot(cb, 1)}, {slot(ca, 1)})
 recipe(cd, {slot(cb, 1)}, {slot(cd, 1)})
 recipe(cz, {slot(cd, 1)}, {slot(cz, 1), slot(cb, 2)})
 
+local recovered = "aether-solver-recovery"
+item(recovered)
+recipe(recovered, {slot("copper-ore", 2)}, {slot(recovered, 1), slot("copper-ore", 1)})
+
+local ore, side = "aether-solver-ore", "aether-solver-ore-side"
+item(ore); item(side)
+local deposit = table.deepcopy(data.raw.resource["iron-ore"])
+deposit.name, deposit.autoplace = ore, nil
+deposit.minable = {mining_time = 1, results = {slot(ore, 1), slot(side, 3)}}
+definitions[#definitions + 1] = deposit
+
 -- The more attractive item-only route just moves the same fluid in a loop.
 local fluid_name = "aether-solver-cycle-tonic"
 local charged, empty = "aether-solver-full-cell", "aether-solver-empty-cell"

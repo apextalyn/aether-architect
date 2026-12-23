@@ -138,13 +138,12 @@ script.on_init(function()
 	jobs.init()
 end)
 
-script.on_configuration_changed(function(event)
+script.on_configuration_changed(function()
 	storage.ui = storage.ui or {}
 	jobs.init()
 	-- Pending jobs may hold build state from an older version. Cancel them and
 	-- remove their temporary entities before restoring the planner.
 	jobs.cancel_all("configuration")
-	if event.mod_changes[script.mod_name] then gui.remove_legacy_scratch() end
 	-- A cached preview belongs to the old prototypes and planner contract.
 	-- Keep targets, preferences, and any finished item waiting for delivery.
 	for _, state in pairs(storage.ui) do
@@ -173,12 +172,15 @@ script.on_event(defines.events.on_research_reversed,
 script.on_event(defines.events.on_player_left_game, function(event)
 	jobs.cancel_player(event.player_index, "left")
 end)
-script.on_event(defines.events.on_player_removed, function(event)
+-- A new player can reuse an index left in an older save.
+---@param event EventData.on_player_removed|EventData.on_player_created
+local function reset_player(event)
 	jobs.cancel_player(event.player_index, "removed")
-	local state = storage.ui and storage.ui[event.player_index]
-	if state then state.pending_delivery = nil end
 	gui.remove_scratch(event.player_index)
-end)
+	storage.ui[event.player_index] = nil
+end
+script.on_event(defines.events.on_player_removed, reset_player)
+script.on_event(defines.events.on_player_created, reset_player)
 
 script.on_event(defines.events.on_lua_shortcut, function(event)
 	if event.prototype_name ~= "aether-architect-planner" then return end

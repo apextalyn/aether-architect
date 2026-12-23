@@ -5,7 +5,7 @@
 -- demand, use banked co-products first. Use expected yields for probabilistic
 -- recipes and report when the worklist does not converge.
 --
--- Use unlocked recipes and machines that suit the current surface. The
+-- Prefer buildable machines and flag unavailable fallbacks. The
 -- player can pick a recipe or machine, or mark an ingredient as external.
 -- `result.candidates` holds the legal recipe choices shown in the planner.
 
@@ -800,6 +800,23 @@ local function solve(params, retry)
 
 	local demanded = {} -- non-provided item keys seen: candidate list domain
 
+	-- A selected spoil source replaces both automatic crafting and mining.
+	local spoil_from, spoil_picks = {}, {}
+	local chest = protos.chest_name(buildable, surface)
+	for name, item in pairs(prototypes.item or {}) do
+		local ok, res = pcall(function() return item.spoil_result end)
+		if ok and res and res.name then
+			local rk = key("item", res.name)
+			spoil_from[rk] = spoil_from[rk] or {}
+			table.insert(spoil_from[rk], name)
+			if chest and recipe_overrides[rk] == "spoil/" .. name then
+				spoil_picks[rk] = name
+				mined[res.name] = nil
+			end
+		end
+	end
+	for _, list in pairs(spoil_from) do table.sort(list) end
+
 	-- MINING: a target that is an ore patch here gets a drill field
 	-- (scripts/miner.lua) — best electric drill, count from the rate. An
 	-- explicit recipe pick (coal-synthesis) builds it instead, and so does
@@ -819,17 +836,18 @@ local function solve(params, retry)
 				end
 			end
 			if drill and pending[k] then
-				local nominal = protos.drill_rate(drill, resource, force)
-				-- One drop uses one collector lane. Meet the target with
-				-- more drills rather than booking unreachable rate per drop.
+				local nominal, total = protos.drill_rate(drill, resource, force, t.name)
+				-- Co-products share the lane, but only the requested item pays the target.
 				if not mine_lane_ips and params.mine_belt ~= nil then
 					mine_lane_ips = protos.belt_set(buildable, params.mine_belt or nil).items_per_sec / 2
 				end
-				local per = mine_lane_ips and math.min(nominal, mine_lane_ips) or nominal
+				local load = mine_lane_ips and math.min(total, mine_lane_ips) or total
+				local per = load < total and load * (nominal / total) or nominal
 				mine_steps[#mine_steps + 1] = {
 					kind = "mine", recipe = "mine/" .. t.name,
 					item = k, resource = resource, machine = drill,
 					machine_choices = drills, per_drill = per,
+					lane_load = total > nominal and load or nil,
 					nominal_per_drill = per < nominal and nominal or nil,
 					count = math.max(1, math.ceil(pending[k] / per - 1e-6)),
 					crafts_per_sec = pending[k],
@@ -840,19 +858,6 @@ local function solve(params, retry)
 			end
 		end
 	end
-
-	-- items that appear by SPOILING another item (iron bacteria -> iron
-	-- ore): spoil_from["item/iron-ore"] = { "iron-bacteria" }, name-sorted
-	local spoil_from = {}
-	for name, item in pairs(prototypes.item or {}) do
-		local ok, res = pcall(function() return item.spoil_result end)
-		if ok and res and res.name then
-			local rk = key("item", res.name)
-			spoil_from[rk] = spoil_from[rk] or {}
-			table.insert(spoil_from[rk], name)
-		end
-	end
-	for _, list in pairs(spoil_from) do table.sort(list) end
 
 	-- is this ingredient SELF-CONTAINED — obtainable without shipping in a
 	-- foreign resource? Producible by a usable recipe here, provided by the
@@ -868,7 +873,7 @@ local function solve(params, retry)
 	end
 	local function self_ok(itype, iname)
 		local ik = key(itype, iname)
-		if provided[ik] or producible(ik) then return true end
+		if provided[ik] or spoil_picks[ik] or producible(ik) then return true end
 		if itype == "item" then
 			for _, src in ipairs(spoil_from[ik] or {}) do
 				if producible(key("item", src)) then return true end
@@ -877,16 +882,6 @@ local function solve(params, retry)
 		return false
 	end
 
-	-- explicit "spoil/<src>" recipe override for k
-	local function spoil_override(k)
-		local src = recipe_overrides[k]
-			and recipe_overrides[k]:match("^spoil/(.+)$")
-		if not src then return nil end
-		for _, s in ipairs(spoil_from[k] or {}) do
-			if s == src then return src end
-		end
-		return nil
-	end
 	-- auto-pick a spoil source only when it can itself be produced by a
 	-- real recipe on this surface — everywhere bacteria can't be
 	-- cultivated, ore stays a plain raw input. A source whose own recipe
@@ -908,6 +903,7 @@ local function solve(params, retry)
 			return false -- mined: ships in
 		end
 		seen[ik] = true
+		if spoil_picks[ik] then return chain_demands(key("item", spoil_picks[ik]), k, seen) end
 		local proto = override_recipe(ik)
 			or choose_recipe(by_product[ik], ik, machines,
 				fuel_items[ik], self_ok)
@@ -980,7 +976,7 @@ local function solve(params, retry)
 			for _, ing in pairs(proto.ingredients) do
 				if (ing.type or "item") == "item" then
 					local ik = key("item", ing.name)
-					if not provided[ik] and not external[ik] and not (natives and natives[ik])
+					if not provided[ik] and not external[ik] and not spoil_picks[ik] and not (natives and natives[ik])
 						and not override_recipe(ik)
 						and not choose_recipe(by_product[ik], ik, machines,
 							fuel_items[ik], self_ok) then
@@ -1023,6 +1019,7 @@ local function solve(params, retry)
 			return false
 		end
 		seen[ik] = true
+		if spoil_picks[ik] then return ingredient_cycle(key("item", spoil_picks[ik]), k, seen) end
 		local proto = override_recipe(ik)
 			or choose_recipe(by_product[ik], ik, machines,
 				fuel_items[ik], self_ok)
@@ -1117,7 +1114,7 @@ local function solve(params, retry)
 				demanded[k] = true
 				local picked = override_recipe(k)
 				local proto = (use_materials and approved) or picked
-				if not proto then
+				if not proto and not spoil_picks[k] then
 					proto = choose_recipe(by_product[k], k, machines,
 						fuel_items[k], self_ok, nil, auto_filter)
 					-- an AUTO pick whose chain needs k itself diverges
@@ -1195,8 +1192,7 @@ local function solve(params, retry)
 					-- Space Age gravity-locks every plain chest off space
 					-- platforms, so a surface with no legal container gets
 					-- no spoil steps at all (the item ships in instead)
-					local src = protos.chest_name(buildable, surface)
-						and (spoil_override(k) or spoil_auto(k)) or nil
+					local src = spoil_picks[k] or (chest and spoil_auto(k))
 					if src then
 						-- spoilage conversion: 1 source item ages into 1
 						-- result item in a buffer chest (no machine). The
@@ -1394,7 +1390,7 @@ local function solve(params, retry)
 						-- the auto-pick accepts can craft the ingredient
 						-- (main-product rule and all), ship it in.
 						if ing.type == "item" and not provided[ik]
-							and not external[ik] and not override_recipe(ik)
+							and not external[ik] and not spoil_picks[ik] and not override_recipe(ik)
 							and not choose_recipe(by_product[ik], ik,
 								machines, fuel_items[ik], self_ok) then
 							external[ik] = true
@@ -1522,9 +1518,8 @@ local function solve(params, retry)
 				list[#list + 1] = proto.name
 			end
 		end
-		-- spoilage sources are always offered (even where their recipe
-		-- isn't available — the source can be shipped in instead)
-		for _, src in ipairs(spoil_from[k] or {}) do
+		-- A source can be shipped in, but the buffer must be legal here.
+		for _, src in ipairs(chest and spoil_from[k] or {}) do
 			list[#list + 1] = "spoil/" .. src
 		end
 		if list[1] then result.candidates[k] = list end
@@ -1607,7 +1602,6 @@ local function solve(params, retry)
 			-- pretend 28.8/s that planned 2 boxes for a FULL belt). And a
 			-- buffer served at exactly its arrival rate never drains a
 			-- backlog, so the budget stays well under the ceiling
-			local chest = protos.chest_name(buildable, surface)
 			local eff = ips and (params.belt_ips
 				and math.min(ips, params.belt_ips / 2) or ips)
 			local per = eff and eff * EXTRACT_DUTY or step.crafts
@@ -1671,6 +1665,7 @@ local function solve(params, retry)
 			table.insert(result.steps, {
 				recipe = step.proto.name,
 				machine = machine.name,
+				machine_unavailable = not protos.is_buildable(machine, buildable) or nil,
 				count = step.seeder and (step.machines_n or 1)
 					or count,
 				crafts_per_sec = crafts,

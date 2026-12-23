@@ -1,6 +1,6 @@
 -- Prototype helpers shared by the solver, layout and router.
 
-local protos = {}
+local protos = { DEFAULT_INSERTER = "inserter" }
 
 -- surface_conditions check (pressure, gravity, magnetic-field, ...).
 function protos.conditions_ok(conditions, surface)
@@ -669,6 +669,11 @@ function protos.fuel_for(machine_proto)
 	return best
 end
 
+local function mined_amount(p)
+	return (p.amount or ((p.amount_min or 1) + (p.amount_max or 1)) / 2)
+		* protos.product_probability(p)
+end
+
 -- Treat resources mined on this surface as external inputs. On a space
 -- platform, use production recipes such as asteroid crushing. On planets,
 -- use the map's resource list. Labs and custom surfaces can use any deposit.
@@ -706,7 +711,7 @@ function protos.mined_items(surface)
 		if not placed or placed[name] then
 			local mp = r.mineable_properties
 			for _, p in ipairs(mp and mp.products or {}) do
-				if p.type == "item" and not out[p.name] then
+				if p.type == "item" and not out[p.name] and mined_amount(p) > 0 then
 					out[p.name] = name
 				end
 			end
@@ -788,19 +793,18 @@ function protos.drill_choices(resource_name, surface, force)
 	return names
 end
 
--- Expected items/s before transport limits: mine cycles/s times expected
--- items per cycle, with built-in productivity and any applicable force bonus.
-function protos.drill_rate(drill_name, resource_name, force)
+-- Return the requested item rate and the total belt load before transport limits.
+function protos.drill_rate(drill_name, resource_name, force, item_name)
 	local d = prototypes.entity[drill_name]
 	local res = prototypes.entity[resource_name]
 	local mp = res and res.mineable_properties
-	if not (d and mp) then return 0 end
-	local amount = 0
+	if not (d and mp) then return 0, 0 end
+	local target, total = 0, 0
 	for _, p in ipairs(mp.products or {}) do
 		if p.type == "item" then
-			amount = amount + (p.amount
-				or ((p.amount_min or 1) + (p.amount_max or 1)) / 2)
-				* protos.product_probability(p)
+			local amount = mined_amount(p)
+			total = total + amount
+			if not item_name or p.name == item_name then target = target + amount end
 		end
 	end
 	local base = 0
@@ -809,8 +813,8 @@ function protos.drill_rate(drill_name, resource_name, force)
 		base = er and er.base_effect and er.base_effect.productivity or 0
 	end)
 	local bonus = d.uses_force_mining_productivity_bonus ~= false and force.mining_drill_productivity_bonus or 0
-	return d.mining_speed / (mp.mining_time or 1) * amount
-		* (1 + bonus + base)
+	local cycles = d.mining_speed / (mp.mining_time or 1) * (1 + bonus + base)
+	return cycles * target, cycles * total
 end
 
 -- Joules one craft consumes: power draw × craft duration. Runtime

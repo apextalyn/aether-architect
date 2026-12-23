@@ -257,10 +257,8 @@ local function build_gui(spec,player)
     end
     options.segments=segments
     remote.call("aether-architect-gui-test","create",player,name,target,rate,options,locale)
-    if name~="mining" then
-      local queued=remote.call("aether-architect","jobs")
-      assert(#queued==1 and queued[1].owner=="gui","no factory GUI job")
-    end
+    local queued=remote.call("aether-architect","jobs")
+    assert(#queued==1 and queued[1].owner=="gui","no GUI job for "..name)
     if name=="large-classic" then
       local jobs=remote.call("aether-architect","jobs")
       assert(#jobs==1 and jobs[1].phase=="gen" and jobs[1].machines>80,"no staged Classic GUI job")

@@ -8,7 +8,7 @@
 --   jobs.of_player(index) -> job or nil, jobs.status(id) -> digest or nil
 --
 -- State: storage.compact_jobs = { jobs = { [id] = job }, queue = { id .. },
--- seq, next_tick }. A job stores the surface indices and force name, a copy
+-- seq, next_tick }. A job stores surface references, indices and force name, a copy
 -- of the plan and preferences, and the current build state. That state can
 -- reference entities awaiting the next slice. Jobs resume from storage after
 -- a normal save and load. A configuration change cancels pending builds.
@@ -80,8 +80,12 @@ end
 local function is_obj(x, name)
 	local t = type(x)
 	if t ~= "userdata" and t ~= "table" then return false end
-	local ok, n = pcall(function() return x.valid and x.object_name end)
-	return ok and n == name
+	local ok, valid = pcall(function()
+		if not x.valid or x.object_name ~= name then return false end
+		if name == "LuaSurface" then return game.get_surface(x.index) == x end
+		return game.forces[x.name] == x
+	end)
+	return ok and valid
 end
 
 -- Check that the job can store valid surface indices, a force name,
@@ -107,7 +111,7 @@ function jobs.check_args(a)
 end
 
 -- spec.args: pipeline.build's args (LuaObjects allowed; the job keeps their
--- index or name only). args.blueprint is ignored: the final slice makes
+-- surface references and force name). args.blueprint is ignored: the job makes
 -- the blueprint itself (owner "gui", or blueprint_out). Invalid args and a
 -- plan above pipeline.MAX_PLAN_MACHINES return nil, reason before anything
 -- is queued.
@@ -121,6 +125,9 @@ local function record(spec, a, id, result)
 		profile = spec.profile,
 		blueprint_out = spec.blueprint_out and true or false,
 		started = game.tick,
+		-- An index alone cannot distinguish a replacement surface after deletion.
+		stamp_ref = a.stamp_surface,
+		plan_ref = a.plan_surface,
 		args = {
 			plan_surface = a.plan_surface.index,
 			stamp_surface = a.stamp_surface.index,
@@ -201,7 +208,7 @@ function jobs.start(spec)
 end
 
 -- A bundle is one queue entry. The member plans are isolated plain data;
--- only the active factory member has a resumable build state.
+-- only the active member has a resumable build state.
 function jobs.start_bundle(spec)
 	local a = spec.args
 	local bad = jobs.check_args(a)
@@ -294,8 +301,21 @@ local function call_owner(job, what, ...)
 	end
 end
 
--- what the job has standing on its stamp surface goes (compact.job_abort)
+local function stamp_surface(job)
+	local ref = job.stamp_ref
+	if job.owner == "gui" and (not ref or not storage.scratch_surfaces
+		or storage.scratch_surfaces[job.player_index] ~= ref) then return end
+	if ref and (not ref.valid or ref.index ~= job.args.stamp_surface) then return end
+	return ref or (job.args.stamp_surface and game.get_surface(job.args.stamp_surface))
+end
+
+local function release_inventory(job)
+	if job.inventory and job.inventory.valid then job.inventory.destroy() end
+	job.inventory = nil
+end
+
 local function abort(job)
+	release_inventory(job)
 	-- Old saves can contain jobs created before distinct surfaces were enforced.
 	-- Never clear the planning surface during cleanup.
 	if job.args and job.args.plan_surface ~= nil
@@ -311,10 +331,10 @@ local function abort(job)
 	-- A malformed or older job may have no stamp surface. Protect cleanup
 	-- so cancellation can still remove the queue entry.
 	local ok, err = pcall(function()
-		local s = job.args.stamp_surface
-		local surface = s ~= nil and game.get_surface(s) or nil
+		local surface = stamp_surface(job)
+		if not surface then return end
 		if job.kind == "classic" then
-			if surface and surface.valid and job.bs and job.bs.area and job.bs.stage ~= "gen" then
+			if job.bs and job.bs.area and job.bs.stage ~= "gen" and (not job.bs.mine_step or job.bs.cleared) then
 				pipeline.clear_area(surface, job.bs.area)
 			end
 		else
@@ -356,9 +376,9 @@ local function live_args(job)
 	local a = job.args
 	-- Older saves can contain jobs with missing surface indices.
 	local ps = a.plan_surface ~= nil and game.get_surface(a.plan_surface) or nil
-	local ss = a.stamp_surface ~= nil and game.get_surface(a.stamp_surface) or nil
+	local ss = stamp_surface(job)
 	local force = type(a.force) == "string" and game.forces[a.force] or nil
-	if not (ps and ps.valid) then return nil, "the plan surface is gone" end
+	if not (ps and ps.valid) or (job.plan_ref and not job.plan_ref.valid) then return nil, "the plan surface is gone" end
 	if not (ss and ss.valid) then return nil, "the stamp surface is gone" end
 	local same = pipeline.surface_error{plan_surface = ps, stamp_surface = ss}
 	if same then return nil, same end
@@ -375,8 +395,13 @@ local function complete(job, what, ...)
 	call_owner(job, what, ...)
 end
 
-local function wants_blueprint(job)
-	return job.owner == "gui" or job.blueprint_out
+local function blueprint_stack(job, args, final)
+	if final and (job.owner == "gui" or job.blueprint_out) and not job.inventory then
+		job.inventory = game.create_inventory(1)
+		assert(job.inventory[1].set_stack("blueprint"), "cannot create blueprint stack")
+	end
+	if job.inventory then args.blueprint = job.inventory[1] end
+	return args.blueprint
 end
 
 local function log_build_error(job, phase, err)
@@ -406,22 +431,16 @@ local function run_classic_slice(job, args, on_end)
 		job.bs = bs
 	end
 	local bs = job.bs
-	local inv, bp
-	if bs.stage == "finish" and wants_blueprint(job) then
-		-- The temporary blueprint stack only needs to live for the export.
-		inv = game.create_inventory(1)
-		bp = inv[1]
-		bp.set_stack("blueprint")
-		args.blueprint = bp
-	end
+	local bp = blueprint_stack(job, args, bs.stage == "finish")
 	args.fast = true
 	args.deact = job.deact
 	local phase = bs.stage
 	local prof = job.profile and helpers.create_profiler() or nil
 	local ok, built = pcall(pipeline.build_step, args, bs, jobs.CLASSIC_BUDGET)
+	job.slices = (job.slices or 0) + 1
 	if prof then
 		prof.stop()
-		log({ "", "AETHER-ARCHITECT-TIMING ", job.profile, string.format("#s%02d-", (job.slices or 0) + 1),
+		log({ "", "AETHER-ARCHITECT-TIMING ", job.profile, string.format("#s%02d-", job.slices),
 			phase, " ", prof })
 	end
 	local ended = true
@@ -434,14 +453,13 @@ local function run_classic_slice(job, args, on_end)
 		for _, e in ipairs(job.deact or {}) do
 			if e.valid then e.disabled_by_script = false end
 		end
-		built.classic_job = { slices = (job.slices or 0) + 1, machines = job.machines }
+		built.classic_job = { slices = job.slices, machines = job.machines }
 		on_end(job, "finished", built, bp, args)
 	else
 		ended = false
-		job.slices = (job.slices or 0) + 1
 		if on_end == complete then call_owner(job, "progress") end
 	end
-	if inv and inv.valid then inv.destroy() end
+	if ended then release_inventory(job) end
 	return ended
 end
 
@@ -469,13 +487,7 @@ local function run_slice(job, on_end)
 		return run_classic_slice(job, args, on_end)
 	end
 	local e = job.engine
-	local inv, bp
-	if compact.job_final(e) and wants_blueprint(job) then
-		inv = game.create_inventory(1)
-		bp = inv[1]
-		bp.set_stack("blueprint")
-		args.blueprint = bp
-	end
+	local bp = blueprint_stack(job, args, compact.job_final(e))
 	local phase = compact.job_label(e)
 	local prof = job.profile and helpers.create_profiler() or nil
 	local ok, built = pcall(compact.job_step, e, args, pipeline)
@@ -497,7 +509,7 @@ local function run_slice(job, on_end)
 		ended = false
 		if on_end == complete then call_owner(job, "progress") end
 	end
-	if inv and inv.valid then inv.destroy() end
+	if ended then release_inventory(job) end
 	return ended
 end
 
@@ -526,28 +538,6 @@ local function capture_member(member, built, bp)
 		if built.compact and built.compact.winner then info.compact = { winner = built.compact.winner } end
 	end
 	return { blueprint = bp.export_stack(), info = info }
-end
-
-local function mine_member(member, args)
-	local inv = game.create_inventory(1)
-	local created = {}
-	-- A mining field uses the ordinary one-pass mine builder. It is not a
-	-- staged factory; retain created entities only to clean up failed placement.
-	args.created = created
-	local ok, result = pcall(function()
-		local bp = inv[1]
-		assert(bp.set_stack("blueprint"), "cannot create bundle member stack")
-		args.blueprint = bp
-		return capture_member(member, pipeline.build_one(args, nil), bp)
-	end)
-	inv.destroy()
-	if not ok then
-		for _, entity in ipairs(created) do
-			if entity.valid then entity.destroy() end
-		end
-		return nil, tostring(result)
-	end
-	return result
 end
 
 local function finish_bundle(job, args)
@@ -597,26 +587,22 @@ local function run_bundle(job)
 	end
 	args.result, args.targets = member.result, member.targets
 	local built, err
-	if member.kind == "mine" then
-		built, err = mine_member(member, args)
-	else
-		if not b.active then
-			b.active, err = leaf_job({
-				owner = job.owner, blueprint_out = true,
-				profile = job.profile and (job.profile .. "-m" .. member.order),
-			}, args, job.id)
-		end
-		if b.active then
-			run_slice(b.active, function(_, what, result, bp)
-				b.active = nil
-				if what == "finished" then
-					local ok, part = pcall(capture_member, member, result, bp)
-					if ok then built = part else err = tostring(part) end
-				else
-					err = result
-				end
-			end)
-		end
+	if not b.active then
+		b.active, err = leaf_job({
+			owner = job.owner, player_index = job.player_index, blueprint_out = true,
+			profile = job.profile and (job.profile .. "-m" .. member.order),
+		}, args, job.id)
+	end
+	if b.active then
+		run_slice(b.active, function(_, what, result, bp)
+			b.active = nil
+			if what == "finished" then
+				local ok, part = pcall(capture_member, member, result, bp)
+				if ok then built = part else err = tostring(part) end
+			else
+				err = result
+			end
+		end)
 	end
 	if err then
 		abort(job)
@@ -630,6 +616,24 @@ local function run_bundle(job)
 	call_owner(job, "progress")
 end
 
+-- A pre-ownership GUI job may point at somebody else's surface. Resume its
+-- current layout on a fresh lab, retaining the ID and any completed book entries.
+local function resume_legacy(job)
+	local player = game.get_player(job.player_index)
+	if not player then return jobs.cancel(job.id, "removed") end
+	local surface = jobs.owners.gui.scratch(player)
+	job.stamp_ref, job.args.stamp_surface = surface, surface.index
+	job.stamp_owned, job.waiting_stamp = nil, nil
+	if job.kind == "bundle" then
+		job.bundle.active = nil
+	elseif job.kind == "classic" then
+		job.bs, job.deact = nil, {}
+	else
+		job.engine = compact.job_new(job.args)
+		job.engine.sliced = true
+	end
+end
+
 function jobs.on_tick(event)
 	local r = storage.compact_jobs
 	if not (r and r.queue[1]) then return end
@@ -640,6 +644,11 @@ function jobs.on_tick(event)
 	r.next_tick = event.tick + 1
 	-- back of the queue first: an owner handler may start or cancel jobs
 	r.queue[#r.queue + 1] = id
+	if job.owner == "gui" and not job.stamp_ref then
+		local ok, err = pcall(resume_legacy, job)
+		if not ok then complete(job, "failed", tostring(err), nil) end
+		return
+	end
 	if not job.stamp_owned then
 		if jobs.stamp_busy(job.args.stamp_surface, id, false) then
 			if not job.waiting_stamp then

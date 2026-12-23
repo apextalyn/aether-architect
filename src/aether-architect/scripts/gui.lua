@@ -459,6 +459,17 @@ local function material_choice_caption(detail)
 	return nil
 end
 
+local function machine_warning(result)
+	local icons, seen = {}, {}
+	for _, step in ipairs(result.steps) do
+		if step.machine_unavailable and not seen[step.machine] then
+			icons[#icons + 1] = "[entity=" .. step.machine .. "]"
+			seen[step.machine] = true
+		end
+	end
+	if icons[1] then return { "aether-architect.unavailable-machines", table.concat(icons, " ") } end
+end
+
 -- Overrides stay next to the step they affect. External inputs have their own section.
 local function render_result(flow, st, ru)
 	flow.clear()
@@ -496,6 +507,8 @@ local function render_result(flow, st, ru)
 		warn.style.maximal_width = 420
 	end
 
+	local warning = machine_warning(result)
+	if warning then wrapped(flow, warning, "orange_label") end
 	local machines = pipeline.plan_machines(result)
 	if machines > pipeline.MAX_PLAN_MACHINES then
 		wrapped(flow, { "aether-architect.bundle-limit", machines, pipeline.MAX_PLAN_MACHINES }, "red_label")
@@ -546,8 +559,9 @@ local function render_result(flow, st, ru)
 
 	local function recipe_picker(tree, k, current)
 		local cands = result.candidates and result.candidates[k]
-		if not (cands and #cands > (current and 1 or 0)) then cands = nil end
-		picker(tree, cands, recipe_dropdown_items, st.prefs.recipe_for[k],
+		local saved = st.prefs.recipe_for[k]
+		if cands and #cands == 1 and cands[1] == current and not saved then cands = nil end
+		picker(tree, cands, recipe_dropdown_items, saved,
 			{ aether_action = "tree-recipe", item = k })
 	end
 
@@ -925,32 +939,34 @@ local function do_solve(player, st)
 	return result, err
 end
 
-local function scratch_surface(player)
-	local name = SCRATCH .. "-" .. player.index
-	local surface = game.surfaces[name]
-	if not surface then
-		surface = game.create_surface(name)
-		surface.generate_with_lab_tiles = true
+local function occupied(surface)
+	for _, player in pairs(game.players) do
+		if player.surface == surface or player.physical_surface == surface then return true end
 	end
+	return false
+end
+
+local function scratch_surface(player)
+	-- Names and indices can be reused. Only a live reference proves ownership.
+	storage.scratch_surfaces = storage.scratch_surfaces or {}
+	local surface = storage.scratch_surfaces[player.index]
+	if surface and surface.valid and not occupied(surface) then return surface end
+	local base = SCRATCH .. "-" .. player.index
+	local name, suffix = base, 1
+	while game.surfaces[name] do
+		name, suffix = base .. "-" .. suffix, suffix + 1
+	end
+	surface = game.create_surface(name)
+	surface.generate_with_lab_tiles = true
+	storage.scratch_surfaces[player.index] = surface
 	return surface
 end
 
-function gui.remove_legacy_scratch()
-	local surface = game.surfaces[SCRATCH]
-	if not surface or surface.count_entities_filtered{} ~= 0 then return end
-	for _, player in pairs(game.players) do
-		if player.surface == surface or player.physical_surface == surface then return end
-	end
-	game.delete_surface(surface)
-end
-
 function gui.remove_scratch(index)
-	local surface = game.surfaces[SCRATCH .. "-" .. index]
-	if not surface or jobs.stamp_busy(surface.index, nil, true) then return end
-	-- A player may have entered the surface through another mod or a command.
-	for _, player in pairs(game.players) do
-		if player.surface == surface or player.physical_surface == surface then return end
-	end
+	local surface = storage.scratch_surfaces and storage.scratch_surfaces[index]
+	if not surface then return end
+	storage.scratch_surfaces[index] = nil
+	if not surface.valid or occupied(surface) or jobs.stamp_busy(surface.index, nil, true) then return end
 	game.delete_surface(surface)
 end
 
@@ -1154,8 +1170,8 @@ local function deliver(player, st, bp, built, headline)
 	return deliver_or_keep(player, bp, messages)
 end
 
-local function start_build(player, st, debugging)
-	local mode = st.prefs.layout_mode == "compact" and "compact" or "classic"
+local function start_build(player, st, debugging, mine)
+	local mode = not mine and st.prefs.layout_mode == "compact" and "compact" or "classic"
 	local id, err = jobs.start{
 		owner = "gui",
 		player_index = player.index,
@@ -1182,31 +1198,7 @@ local function start_bundle(player, st)
 	return id, reason
 end
 
-local function build_mine(player, st, bp)
-	local args = build_args(player, st, "classic")
-	args.blueprint = bp
-	return pipeline.build(args)
-end
-
--- Export a drill field that the player can place over a deposit.
-local function do_mine_blueprint(player, st, dbg)
-	if jobs.stamp_busy(scratch_surface(player).index, nil, true) then
-		player.print({ "aether-architect.surface-busy" })
-		if dbg then dbg.stopped = "stamp-surface-busy" end
-		return
-	end
-	local inventory = game.create_inventory(1)
-	local bp = inventory[1]
-	bp.set_stack("blueprint")
-	-- Mining always uses the same layout.
-	local ok, built = pcall(build_mine, player, st, bp)
-	if not ok then
-		inventory.destroy()
-		gui.remove_scratch(player.index)
-		player.print({ "aether-architect.err-blueprint", log_build_error(built) })
-		refresh(player)
-		return
-	end
+local function deliver_mine(player, st, bp, built, dbg)
 	local width, height, field = built.w, built.h, built.field
 	local step = built.step
 	local ru = russian(player)
@@ -1233,20 +1225,17 @@ local function do_mine_blueprint(player, st, dbg)
 		dbg.field = { drills = field.drills, exits = #field.exits,
 			rate = field.rate, failed = field.failed }
 		dbg.blueprint = bp.is_blueprint_setup() and bp.export_stack() or nil
-	end
-	local delivered
-	if not dbg then
+	else
 		local ready = partial and "aether-architect.partial-blueprint" or "aether-architect.blueprint-ready"
 		local report = partial and { "aether-architect.mine-placement-warning", field.failed }
 			or { "aether-architect.mine-report", field.drills, "[entity=" .. step.machine .. "]",
 				supply.blueprint_number(field.rate, ru), #field.exits }
-		delivered = deliver_or_keep(player, bp, {{ "", { ready, entity_count, width, height }, " ", report }})
+		local delivered = deliver_or_keep(player, bp, {{ "", { ready, entity_count, width, height }, " ", report }})
+		if not delivered then refresh(player) end
 	end
-	inventory.destroy()
-	if not dbg and not delivered then refresh(player) end
 end
 
--- dbg captures failures before a Debug job can be queued, or a mining dump.
+-- dbg captures failures before a Debug job can be queued.
 local function do_blueprint(player, st, dbg, book_requested)
 	if st.pending_delivery or jobs.of_player(player.index) then return end
 	-- always re-solve: targets/prefs may have changed since the last preview
@@ -1279,6 +1268,10 @@ local function do_blueprint(player, st, dbg, book_requested)
 	end
 
 	local kind = pipeline.classify(st.result)
+	if not dbg and book_requested == (kind == "bundle") then
+		local warning = machine_warning(st.result)
+		if warning then player.print(warning) end
+	end
 	if kind == "bundle" then
 		if dbg then
 			dbg.stopped = "mixed placement uses a blueprint book"
@@ -1307,16 +1300,13 @@ local function do_blueprint(player, st, dbg, book_requested)
 		if st.prefs.layout_mode == "compact" and not dbg then
 			player.print({ "aether-architect.compact-mining" })
 		end
-		return do_mine_blueprint(player, st, dbg)
-	end
-
-	if dbg and total_machines > DEBUG_MAX_MACHINES then
+	elseif dbg and total_machines > DEBUG_MAX_MACHINES then
 		dbg.stopped = "too big for the debug build"
 		player.print({ "aether-architect.debug-too-big", DEBUG_MAX_MACHINES })
 		return
 	end
 
-	local id, reason = start_build(player, st, dbg ~= nil)
+	local id, reason = start_build(player, st, dbg ~= nil, kind == "mine")
 	if dbg and not id then dbg.error = reason end
 	return id
 end
@@ -1585,6 +1575,7 @@ local function job_state(job)
 end
 
 jobs.owners.gui = {
+	scratch = scratch_surface,
 	progress = function(job)
 		local player = job_player(job)
 		local frame = player and player.gui.screen[FRAME]
@@ -1603,6 +1594,12 @@ jobs.owners.gui = {
 		local player = job_player(job)
 		if not player then return end
 		local st = job_state(job)
+		if built.mine then
+			local dbg = job.debug and {} or nil
+			deliver_mine(player, st, bp, built, dbg)
+			if dbg then write_debug(player, st, dbg, args.plan_surface) end
+			return
+		end
 		if job.debug then
 			local plan, pipes = built.plan, built.pipes
 			if #pipes.unpiped > 0 then

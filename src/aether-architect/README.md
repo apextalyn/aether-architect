@@ -35,13 +35,14 @@ without regenerating it.
 3. Under **Layout**, choose **Classic** or **Compact**, then select **Create blueprint**.
    Compact compares verified layouts by footprint, shape, equipment, and
    connections. If it finds no practical improvement, it uses Classic.
-   You can cancel factory generation while it runs.
+   You can cancel generation of a factory, drill field, or book while it runs.
 
 Enter rates in units per second, units per minute, or full belts of the
 selected tier. Changing the unit keeps the number you entered but changes
 what it means: switching 120/min to /s makes the target 120/s, not 2/s.
-In belt mode, enter fluid rates in units per second. The planner uses the
-recipes and machines available on your current surface.
+In belt mode, enter fluid rates in units per second. The planner uses unlocked recipes that work on your current surface.
+It prefers machines you can craft. If no such machine can run a recipe, the
+planner warns you and uses a compatible machine so you can plan ahead.
 
 ### Material flows
 
@@ -92,7 +93,9 @@ random yields.
 
 ### Mining and blueprint books
 
-For a single mining target, place its drill field over a deposit. For several
+For a single mining target, place its drill field over a deposit. If the
+deposit yields several items, the estimate counts only the requested item.
+Keep all products moving on the output belts. For several
 mining targets, or mining and manufacturing together, select **Calculate**,
 review the separate layouts, then select **Create blueprint book**. Place each
 drill field on its deposit and the factory separately. Connect the marked external inputs
@@ -145,6 +148,12 @@ wait for exclusive access. A synchronous `build` returns `stamp-surface-busy`
 while that surface is in use. Build modes are `classic` and `compact`.
 Jobs involving `keep = true` require their own surface reservation.
 Plans that did not converge return `plan-unconverged`.
+
+When solving remote requests, omitting `prefs.inserter` selects the standard
+inserter. Omitting `prefs.belt` selects the fastest belt you can craft, or
+the basic belt if none is available. The same choices apply to rate
+calculations and construction. A step with `machine_unavailable = true`
+requires a machine with no unlocked crafting recipe.
 
 Use a separate, disposable `stamp_surface` for remote builds. Factory builds
 copy properties from `plan_surface` across that surface, and generation clears

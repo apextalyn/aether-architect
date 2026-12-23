@@ -66,6 +66,8 @@ local planet_cases={
 }
 if planet_name then specs=assert(planet_cases[planet_name]) end
 local additional_cases={
+ {"cable-default","copper-cable",300,inputs={"item/copper-plate"}},
+ {"cable-explicit","copper-cable",300,inputs={"item/copper-plate"},inserter="inserter"},
  {"long500","long-handed-inserter",500,belt="turbo-transport-belt",adjacent=true,
   inputs={"item/iron-plate","item/copper-plate","item/steel-plate","item/electronic-circuit"}},
  {"silo1","rocket-silo",1,belt="turbo-transport-belt",extended=5,adjacent=true,
@@ -561,6 +563,7 @@ script.on_event(defines.events.on_tick,function(ev)
    for _,name in ipairs(spec.inputs or spec.external or {})do args.prefs.external[name]=true end
    args.targets[1].kind=spec.kind or "item"
    args.prefs.belt=spec.belt or args.prefs.belt
+   if spec[1]=="cable-default" or spec.inserter then args.prefs.inserter=spec.inserter end
    args.prefs.recipe_for=spec.recipe_for
    args.prefs.segments=spec.segments
    if spec.coproduct then

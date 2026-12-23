@@ -224,6 +224,22 @@ local function setup()
 	check("invalid-target-rate", not invalid and invalid_reason == "invalid-target-rate" and invalid_row == 2)
 	check_supply_belts()
 
+	local spoil = shallow(args)
+	spoil.targets = { { kind = "item", name = "iron-ore", rate = 60 } }
+	spoil.prefs = shallow(args.prefs)
+	spoil.prefs.recipe_for = { ["item/iron-ore"] = "spoil/iron-bacteria" }
+	spoil.prefs.external = { ["item/iron-bacteria"] = true }
+	local spoiled = assert(P.solve(spoil))
+	check("explicit-spoil-instead-of-mine", #spoiled.steps == 1
+		and spoiled.steps[1].kind == "spoil" and spoiled.steps[1].source_item == "iron-bacteria"
+		and spoiled.missing["item/iron-bacteria"] == 1)
+
+	spoil.targets[1].name = "iron-plate"
+	spoil.prefs.recipe_for["item/iron-plate"] = "iron-plate"
+	local plate = assert(P.solve(spoil))
+	check("explicit-spoil-instead-of-import", #plate.steps == 2 and not plate.missing["item/iron-ore"]
+		and plate.missing["item/iron-bacteria"] == 1 and plate.steps[2].kind == "spoil")
+
 	local fluid_key = "fluid/holmium-solution"
 	local fluid_args = shallow(args)
 	fluid_args.targets = { { kind = "item", name = "holmium-plate", rate = 60 } }
@@ -284,6 +300,16 @@ local function setup()
 		local out = remote.call("aether-architect", method, unsafe)
 		check("same-surface-" .. method, out.error and out.error:find("stamp_surface", 1, true) and sentinel.valid)
 	end
+	local impostor = shallow(args)
+	impostor.stamp_surface = {valid = true, object_name = "LuaSurface", index = lab.index}
+	local bad_surface = remote.call("aether-architect", "job_start", impostor)
+	check("reject-surface-lookalike", bad_surface.error and not bad_surface.id and sentinel.valid)
+	local old_gui = assert(Jobs.start{owner = "gui", player_index = 713, args = args})
+	local old = Jobs.get(old_gui)
+	old.stamp_ref = nil
+	old.bs = {stage = "route", area = {{0, 0}, {1, 1}}}
+	Jobs.cancel(old_gui, "configuration")
+	check("legacy-gui-ownership-unknown", sentinel.valid)
 	-- A pre-existing unsafe save must never clear the planning surface on cancel.
 	local legacy_id = assert(Jobs.start{owner = "stability_legacy", args = args})
 	local legacy = Jobs.get(legacy_id)
@@ -386,7 +412,9 @@ local function start_classic()
 			and not out.cancelled and type(out.blueprint) == "string"
 			and out.blueprint:sub(1, 1) == "0", out.error or out.cancelled)
 		check("classic-entities", out.entity_count and out.entity_count > 0)
-		check("classic-slices", out.job and out.job.slices and out.job.slices > 0)
+		-- No other job shares these ticks. Include the slice that delivers the blueprint.
+		check("classic-slices", out.job and out.job.slices > 0 and out.job.slices == out.job.ticks,
+			out.job and out.job.slices)
 		check("classic-clean", clean_area() == 0, clean_area())
 		stage = "overlap-start"
 	end
@@ -444,6 +472,7 @@ local function check_overlap()
 	end
 end
 
+local exported_percent
 local function start_summary(mode, keep)
 	stage = "summary"
 	local name = mode .. (keep and "-kept" or "")
@@ -454,9 +483,11 @@ local function start_summary(mode, keep)
 	end
 	local job = shallow(args)
 	job.result = nil
-	job.targets = { { kind = "item", name = "iron-gear-wheel", rate = 30 } }
+	job.targets = mode == "compact" and { { kind = "item", name = "electronic-circuit", rate = 45 } }
+		or { { kind = "item", name = "iron-gear-wheel", rate = 30 } }
 	job.mode, job.keep, job.blueprint_out = mode, keep, false
 	job.on_done = { interface = "stability", func = "done" }
+	summary_job.args = job
 	local started = remote.call("aether-architect", "job_start", job)
 	summary_job.id = started.id
 	check("summary-start-" .. name, started.id, started.error)
@@ -479,6 +510,25 @@ local function check_summary()
 	local remaining = clean_area()
 	check("summary-lab-" .. name, state.keep and remaining > 0
 		or not state.keep and remaining == 0, remaining)
+	if state.mode == "compact" then
+		local c = out.compact
+		check("summary-winner-" .. name, c and c.winner == "compact", c and c.reason)
+		if state.keep then
+			check("summary-keeps-unlabelled-layout", c and exported_percent and c.area_percent == exported_percent
+				and lab.count_entities_filtered{force=force, name="display-panel"} == 0)
+		else
+			local inv = game.create_inventory(1)
+			inv[1].set_stack("blueprint")
+			state.args.blueprint = inv[1]
+			local exported = remote.call("aether-architect", "build", state.args)
+			exported_percent = exported.compact and exported.compact.area_percent
+			check("summary-area-matches-export", c and c.area_percent and inv[1].is_blueprint_setup()
+				and exported.compact and exported.compact.key == c.key
+				and exported.w == out.w and exported.h == out.h
+				and exported.compact.area_percent == c.area_percent, exported.error or (c and c.area_percent))
+			inv.destroy()
+		end
+	end
 	if state.keep then
 		local active = true
 		for _, e in ipairs(lab.find_entities_filtered{force=force, type="inserter"}) do
@@ -491,8 +541,52 @@ local function check_summary()
 		start_summary("compact", false)
 	elseif name == "compact" then
 		start_summary("classic", true)
+	elseif name == "classic-kept" then
+		start_summary("compact", true)
 	else
-		stage = "cancel-start"
+		stage = "heat-start"
+	end
+end
+
+local function start_heat()
+	local planet = game.planets.aquilo
+	local job = shallow(args)
+	job.result = nil
+	job.plan_surface = planet.surface or planet.create_surface()
+	job.targets = { { kind = "item", name = "lithium-plate", rate = 12 } }
+	job.prefs = shallow(args.prefs)
+	job.prefs.external = { ["item/lithium"] = true }
+	local pipe = force.recipes["heat-pipe"]
+	local enabled = pipe.enabled
+	pipe.enabled = false
+	local function rejected(name, out)
+		check("heat-refused-" .. name, out.error and out.error:find("heat pipe", 1, true)
+			and not out.blueprint and clean_area() == 0, out.error)
+	end
+	rejected("build-summary", remote.call("aether-architect", "build", job))
+	local inv = game.create_inventory(1)
+	inv[1].set_stack("blueprint")
+	job.blueprint = inv[1]
+	rejected("build-export", remote.call("aether-architect", "build", job))
+	check("heat-no-partial-blueprint", not inv[1].is_blueprint_setup())
+	inv.destroy()
+	job.blueprint = nil
+
+	stage = "heat"
+	local pending = {}
+	callbacks.heat = function(id, out)
+		rejected(pending[id], out)
+		pending[id] = nil
+		if not next(pending) then
+			pipe.enabled = enabled
+			stage = "cancel-start"
+		end
+	end
+	job.on_done = { interface = "stability", func = "done" }
+	for _, export in ipairs{false, true} do
+		job.blueprint_out = export
+		local started = remote.call("aether-architect", "job_start", job)
+		pending[assert(started.id, started.error)] = export and "job-export" or "job-summary"
 	end
 end
 
@@ -584,7 +678,7 @@ local function check_mixed()
 	if state.cancel then
 		check("mixed-cancel-no-partial", state.cancelled and out.cancelled == "remote"
 			and not out.bundle and not out.blueprint and not out.blueprint_book, out.error)
-		stage = "belt-output"
+		stage = "mine-start"
 		return
 	end
 
@@ -621,6 +715,71 @@ local function check_mixed()
 		inv.destroy()
 	end
 	start_mixed(true)
+end
+
+-- Use a long field on fresh lab tiles so both chunk generation and stamping
+-- must yield. A book and a compact request must share the same staged path.
+local mining
+local function start_mining(mode, cancel)
+	stage = "mining"
+	local s = game.create_surface("field-" .. mode .. tostring(cancel))
+	s.generate_with_lab_tiles = true
+	local job = shallow(args)
+	job.stamp_surface, job.origin = s, {x = -2, y = 31}
+	job.prefs = shallow(args.prefs)
+	job.prefs.unit = "s"
+	job.targets = {{kind = "item", name = "iron-ore", rate = 500}}
+	if mode == "bundle" then job.targets[2] = {kind = "item", name = "copper-ore", rate = 1} end
+	job.mode = mode == "compact" and mode or "classic"
+	local bonus = force.mining_drill_productivity_bonus
+	force.mining_drill_productivity_bonus = 1
+	job.result = assert(P.solve(job))
+	force.mining_drill_productivity_bonus = bonus
+	job.on_done = {interface = "stability", func = "done"}
+	job.blueprint_out = true
+	local method = mode == "bundle" and "job_start_bundle" or "job_start"
+	local started = remote.call("aether-architect", method, job)
+	mining = {id = assert(started.id, started.error), surface = s, started = game.tick,
+		mode = mode, cancel = cancel}
+	callbacks.mining = function(id, out)
+		assert(id == mining.id and not mining.out)
+		mining.out = out
+	end
+end
+
+local function check_mining()
+	local m = mining
+	local n = m.surface.count_entities_filtered{force=force}
+	if not m.out then
+		assert(game.tick - m.started < 1000, "queued mining timeout")
+		if n > 0 then
+			m.placed = true
+			if m.cancel then assert(remote.call("aether-architect", "job_cancel", m.id)) end
+		end
+		return
+	end
+	local out = m.out
+	check("mine-clean-" .. m.mode, n == 0 and m.placed and not out.error, out.error)
+	if m.cancel then
+		check("mine-cancel-" .. m.mode, out.cancelled and not out.blueprint and not out.blueprint_book)
+	else
+		local inv = game.create_inventory(1)
+		assert(inv[1].import_stack(out.blueprint) == 0)
+		local drills = 0
+		for _, e in pairs(inv[1].get_blueprint_entities()) do
+			if prototypes.entity[e.name].type == "mining-drill" then drills = drills + 1 end
+		end
+		local chunks = 0
+		for _ in m.surface.get_chunks() do chunks = chunks + 1 end
+		check("mine-bounded-chunks-" .. m.mode, chunks < 400, chunks)
+		check("mine-sliced-export-" .. m.mode, drills == 100 and out.field.failed == 0
+			and out.job.slices > 4 and out.job.slices == out.job.ticks, out.job.slices)
+		inv.destroy()
+	end
+	game.delete_surface(m.surface)
+	if m.mode == "classic" then start_mining("compact", false)
+	elseif m.mode == "compact" then start_mining("bundle", true)
+	else stage = "belt-output" end
 end
 
 local function check_belt_output()
@@ -741,6 +900,8 @@ script.on_event(defines.events.on_tick, function(event)
 			start_summary("classic", false)
 		elseif stage == "summary" then
 			check_summary()
+		elseif stage == "heat-start" then
+			start_heat()
 		elseif stage == "cancel-start" and not cancel_id then
 			start_cancel()
 		elseif stage == "cancel" and game.tick >= cancel_tick and (clean_area() > 0 or game.tick > cancel_tick + 600) then
@@ -754,6 +915,10 @@ script.on_event(defines.events.on_tick, function(event)
 			start_mixed(false)
 		elseif stage == "mixed" then
 			check_mixed()
+		elseif stage == "mine-start" then
+			start_mining("classic", false)
+		elseif stage == "mining" then
+			check_mining()
 		elseif stage == "belt-output" then
 			check_belt_output()
 		end

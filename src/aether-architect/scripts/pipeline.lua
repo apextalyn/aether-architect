@@ -268,13 +268,15 @@ end
 function pipeline.solve(args)
 	local prefs = args.prefs or {}
 	local targets = {}
+	local inserter = prefs.inserter or protos.DEFAULT_INSERTER
+	local belt = prefs.belt and prototypes.entity[prefs.belt]
+	local belt_ips = belt and belt.belt_speed * 480
+		or protos.belt_set(args.force and protos.buildable_items(args.force) or {}).items_per_sec
 	local mult = 1
 	if prefs.unit == "min" then
 		mult = 1 / 60
 	elseif prefs.unit == "belt" then
-		-- one full belt of the currently selected tier
-		local proto = prefs.belt and prototypes.entity[prefs.belt]
-		mult = ((proto and proto.belt_speed) or 0.03125) * 480
+		mult = belt_ips
 	end
 	-- The result describes one copy, including its machine counts and rates.
 	local segments = pipeline.segments_of(prefs)
@@ -294,16 +296,7 @@ function pipeline.solve(args)
 	if #targets == 0 then
 		return nil, "no-targets"
 	end
-	-- surface conditions come from the surface the plan is FOR (the GUI:
-	-- where the player is standing). Inserter throughputs cap each
-	-- machine's effective rate so feeds can actually keep up.
-	local belt_proto = prefs.belt and prototypes.entity[prefs.belt]
-	local belt_ips = belt_proto and belt_proto.belt_speed * 480 or nil
-	local output_belt_ips = belt_ips
-	if not output_belt_ips and prefs.inserter then
-		output_belt_ips = protos.belt_set(protos.buildable_items(args.force), prefs.belt).items_per_sec
-	end
-	-- a target marked external would erase its own plan — strip target keys
+	-- A target marked external would erase its own plan — strip target keys
 	-- (the GUI also hides the checkbox on target rows; this is the backstop)
 	local external = {}
 	for k in pairs(prefs.external or {}) do external[k] = true end
@@ -315,8 +308,8 @@ function pipeline.solve(args)
 		force = args.force,
 		targets = targets,
 		provided = {},
-		inserter_ips = protos.inserter_throughput(prefs.inserter, args.force),
-		output_ips = output_belt_ips and protos.inserter_belt_output(prefs.inserter, args.force, output_belt_ips),
+		inserter_ips = protos.inserter_throughput(inserter, args.force),
+		output_ips = protos.inserter_belt_output(inserter, args.force, belt_ips),
 		long_ips = protos.inserter_throughput("long-handed-inserter", args.force),
 		belt_ips = belt_ips,
 		mine_belt = prefs.belt or false,
@@ -493,7 +486,7 @@ local function clear_area(surface, area)
 end
 pipeline.clear_area = clear_area
 
-local function finish(built, args, surface, force, area)
+local function finish(built, args, surface, force, area, defer_clear)
 	if built.plan and not built.mine then
 		local plan, routes, pipes = built.plan, built.routes, built.pipes
 		plan.routing_issues = plan.routing_issues or {
@@ -530,6 +523,11 @@ local function finish(built, args, surface, force, area)
 		clear_area(surface, args.clear_area or area)
 		if args.clear_area and built.plan and built.plan.heat then clear_area(surface, area) end
 	end
+	local thermal = built.plan and built.plan.heat
+	if thermal and thermal.error and not args.created then
+		clean()
+		error(thermal.error, 0)
+	end
 	if args.blueprint and built.plan then
 		local w, h, err = supply.blueprint(args.blueprint, surface, force, area, built.plan, args.keep,
 			built.belt_set, args.created, args.russian)
@@ -542,7 +540,7 @@ local function finish(built, args, surface, force, area)
 		args.blueprint.create_blueprint{surface = surface, force = force, area = area}
 	end
 	if args.blueprint then supply.set_icons(args.blueprint, args.targets, false) end
-	if not args.keep then
+	if not args.keep and not defer_clear then
 		clean()
 	end
 	if built.failures then
@@ -555,43 +553,18 @@ local function finish(built, args, surface, force, area)
 	return built
 end
 
--- A drill field for a mined target (scripts/miner.lua): stamped on the
--- lab like a factory. Unlike factories the lab's surface properties are
--- left alone (drills carry no surface-locked recipes).
-local function build_mine(args, step, mode, stage)
-	local force = args.force
-	local prefs = args.prefs or {}
-	local buildable = protos.buildable_items(force)
-	local belt_set = protos.belt_set(buildable, prefs.belt)
+-- Drill fields use the same staged runner for direct calls, jobs and book members.
+local function begin_mine(args, step, mode)
+	local buildable = protos.buildable_items(args.force)
+	local belts = protos.belt_set(buildable, (args.prefs or {}).belt)
 	local pole = protos.pole_name(buildable)
-	local width, height = miner.measure(step,
-		{ belt_ips = belt_set.items_per_sec, pole = pole, mode = mode })
-	local ox, oy = args.origin.x, args.origin.y
-	local area = {
-		left_top = { x = ox, y = oy },
-		right_bottom = { x = ox + width, y = oy + height },
-	}
-	if stage then stage.area, stage.width, stage.height = area, width, height end
-	local scratch = args.stamp_surface
-	scratch.request_to_generate_chunks(
-		{ ox + width / 2, oy + height / 2 },
-		math.ceil(math.max(width, height) / 64) + 1)
-	scratch.force_generate_chunk_requests()
-	clear_area(scratch, area)
-	local failures = (args.trace or args.created) and {} or nil
-	local surf = failures and traced_surface(scratch, failures, args.created) or scratch
-	local field = miner.stamp{ surface = surf, force = force, area = area,
-		step = step, belt_set = belt_set, pole = pole, build = "real",
-		mode = mode }
-	layout.prune_poles(surf, area)
-	local built = { mine = true, step = step, area = area, w = width,
-		h = height, field = field, belt_set = belt_set, pole = pole,
-		gp = args.result.global_power, mode = mode, failures = failures }
-	if heat.required(args.plan_surface) then
-		built.plan = {}
-		heat.build(scratch, args.plan_surface, area, force, built.plan, args.created)
-	end
-	return finish(built, args, scratch, force, area)
+	local g = miner.geometry(step, { belt_ips = belts.items_per_sec, pole = pole })
+	local x, y = args.origin.x, args.origin.y
+	return { stage = "gen", mode = mode, mine_step = step, geometry = g,
+		area = { left_top = {x = x, y = y}, right_bottom = {x = x + g.width, y = y + g.height} },
+		width = g.width, height = g.height, belt_set = belts, pole = pole,
+		field = { placed = 0, failed = 0, drills = 0, exits = {}, width = g.width, height = g.height },
+		failures = (args.trace or args.created) and {} or nil, pending = {} }
 end
 
 function pipeline.build(args)
@@ -643,7 +616,7 @@ function pipeline.compact_ctx(args, cand)
 	if st then
 		ins_ips, long_ips = st.ins_ips, st.long_ips
 	else
-		ins_ips = protos.inserter_throughput(prefs.inserter, force)
+		ins_ips = protos.inserter_throughput(prefs.inserter or protos.DEFAULT_INSERTER, force)
 		long_ips = protos.inserter_throughput("long-handed-inserter", force)
 	end
 	local bulk
@@ -682,7 +655,7 @@ function pipeline.static_of(args, buildable)
 	return {
 		belt_set = protos.belt_set(buildable, prefs.belt),
 		pole = protos.pole_name(buildable),
-		ins_ips = protos.inserter_throughput(prefs.inserter, force),
+		ins_ips = protos.inserter_throughput(prefs.inserter or protos.DEFAULT_INSERTER, force),
 		long_ips = protos.inserter_throughput("long-handed-inserter", force),
 		-- S12: the bulk class's facts, once per job like the prices
 		bulk = protos.bulk_info(buildable, force),
@@ -726,12 +699,6 @@ end
 -- deact (a list: inserters are built disabled and listed), count_h (the
 -- router counts what an unmemoised heuristic computes: built.route_hwork).
 function pipeline.build_one(args, cand)
-	local bad = pipeline.surface_error(args) or pipeline.plan_error(args.result)
-	if bad then error(bad, 0) end
-	local mode = args.mode or pipeline.DEFAULT_MODE
-	local kind = pipeline.classify(args.result)
-	if kind == "bundle" then error(pipeline.BUNDLE_REQUIRED, 0) end
-	if kind == "mine" then return build_mine(args, args.result.steps[1], mode) end
 	local bs = pipeline.build_begin(args, cand)
 	while true do
 		local built = pipeline.build_step(args, bs)
@@ -746,7 +713,7 @@ function pipeline.build_begin(args, cand)
 	if kind == "bundle" then error(pipeline.BUNDLE_REQUIRED, 0) end
 	local mode = args.mode or pipeline.DEFAULT_MODE
 	-- The queued Classic runner requests its blueprint stack on the finish stage.
-	if kind == "mine" then return { stage = "finish", mode = mode, mine_step = args.result.steps[1] } end
+	if kind == "mine" then return begin_mine(args, args.result.steps[1], mode) end
 	local result = args.result
 	local force = args.force
 	local prefs = args.prefs or {}
@@ -848,11 +815,32 @@ local function route_params(args, bs, surf)
 end
 
 local STAGE = {}
+local CLEAR_TILES = 4096
 
-function STAGE.gen(args, bs)
+function STAGE.gen(args, bs, budget)
 	local scratch = args.stamp_surface
 	local area, width, height = bs.area, bs.width, bs.height
 	local ox, oy = area.left_top.x, area.left_top.y
+	if bs.mine_step then
+		-- One long, narrow field can span hundreds of chunks in only one direction.
+		local x0, y0 = math.floor(ox / 32), math.floor(oy / 32)
+		local cols = math.ceil((ox + width) / 32) - x0
+		local total = cols * (math.ceil((oy + height) / 32) - y0)
+		local first = bs.chunk or 0
+		local last = budget and math.min(total, first + 4) or total
+		local requested = false
+		for i = first, last - 1 do
+			local x, y = x0 + i % cols, y0 + math.floor(i / cols)
+			if not scratch.is_chunk_generated({x, y}) then
+				scratch.request_to_generate_chunks({x * 32 + 16, y * 32 + 16}, 0)
+				requested = true
+			end
+		end
+		if requested then scratch.force_generate_chunk_requests() end
+		bs.chunk = last
+		if last == total then bs.stage = "stamp" end
+		return
+	end
 	scratch.request_to_generate_chunks(
 		{ ox + width / 2, oy + height / 2 },
 		math.ceil(math.max(width, height) / 64) + 1)
@@ -860,8 +848,22 @@ function STAGE.gen(args, bs)
 	bs.stage = "stamp"
 end
 
-function STAGE.stamp(args, bs)
+function STAGE.stamp(args, bs, budget)
 	local scratch = args.stamp_surface
+	if bs.mine_step then
+		if not bs.cleared then
+			clear_area(scratch, bs.area)
+			bs.cleared = true
+		end
+		local field = miner.stamp({ surface = build_surface(args, bs), force = args.force,
+			area = bs.area, step = bs.mine_step, belt_set = bs.belt_set, pole = bs.pole,
+			build = "real" }, bs, budget and 128)
+		if field then
+			-- A single chain has no other column to connect or redundant relays.
+			bs.stage = bs.geometry.last_gap == 0 and "finish" or "prune"
+		end
+		return
+	end
 	local result = args.result
 	local area, cand, geo_ctx = bs.area, bs.cand, bs.geo_ctx
 	-- A queued caller sharing the surface may have built here since chunk generation.
@@ -966,6 +968,13 @@ function STAGE.pipe(args, bs, budget)
 end
 
 function STAGE.prune(args, bs, budget)
+	if bs.mine_step then
+		bs.prs = bs.prs or layout.prune_begin(args.stamp_surface, bs.area)
+		if layout.prune_step(bs.prs, budget and budget.prune) then
+			bs.prs, bs.stage = nil, "finish"
+		end
+		return
+	end
 	local result = args.result
 	local area, cand = bs.area, bs.cand
 	-- Keep poles that power a machine or connect the grid. Compact's exact pole
@@ -1103,10 +1112,40 @@ function pipeline.material_presentation(built, result, layout_used, verified, la
 	end
 end
 
-function STAGE.finish(args, bs)
-	if bs.mine_step then
+-- Keep the captured stack in the job while removing a large field in strips.
+function STAGE.cleanup(args, bs)
+	local a = bs.area
+	local y = bs.cleanup_y
+	local last = math.min(a.right_bottom.y, y + math.max(1, math.floor(CLEAR_TILES / bs.width)))
+	clear_area(args.stamp_surface, {{a.left_top.x, y}, {a.right_bottom.x, last}})
+	bs.cleanup_y = last
+	if last == a.right_bottom.y then
 		bs.stage = "done"
-		return build_mine(args, bs.mine_step, bs.mode, bs)
+		return bs.built
+	end
+end
+
+function STAGE.finish(args, bs, budget)
+	if bs.mine_step then
+		-- Older saves can have a mine waiting at finish before any placement.
+		if not bs.field then
+			local initial = begin_mine(args, bs.mine_step, bs.mode)
+			for k, v in pairs(initial) do bs[k] = v end
+			return
+		end
+		bs.stage = "done"
+		local built = { mine = true, step = bs.mine_step, area = bs.area, w = bs.width, h = bs.height,
+			field = bs.field, belt_set = bs.belt_set, pole = bs.pole, gp = args.result.global_power,
+			mode = bs.mode, failures = bs.failures }
+		if heat.required(args.plan_surface) then
+			built.plan = {}
+			heat.build(args.stamp_surface, args.plan_surface, bs.area, args.force, built.plan, args.created)
+		end
+		local defer_clear = budget and not args.keep and bs.width * bs.height > CLEAR_TILES
+		finish(built, args, args.stamp_surface, args.force, bs.area, defer_clear)
+		if not defer_clear then return built end
+		bs.stage, bs.built, bs.cleanup_y = "cleanup", built, bs.area.left_top.y
+		return
 	end
 	local built = bs.built or built_state(bs, args.result)
 	if not built.presentation then

@@ -1081,16 +1081,22 @@ function EV.metrics(job, args, P, ev)
 		table.insert(rec.fails, 1, { group = "route", counter = "unrouted", n = 1 })
 		table.insert(rec.verify.failures, 1, "route.unrouted=1 (injected)")
 	end
-	ev.stage = not cand and (job.sliced or args.blueprint) and "bounds" or "remove"
+	-- A kept stamp without an export must not be modified to measure its labels.
+	local measure_bounds = not cand and (job.sliced or args.blueprint)
+		or cand and rec.ok and job.sliced and args.keep
+	ev.stage = measure_bounds and "bounds" or "remove"
+end
+
+local function blueprint_bounds(args, built, created)
+	local w, h, _, panels = supply.prepare(args.stamp_surface, args.force, built.area,
+		built.plan, built.belt_set, created, args.russian)
+	for _, panel in ipairs(panels or {}) do created[#created + 1] = panel end
+	return w, h
 end
 
 -- Include the same external panels as a separately delivered Classic blueprint.
 function EV.bounds(job, args, P, ev)
-	local built = ev.built
-	local w, h, _, panels = supply.prepare(args.stamp_surface, args.force, built.area,
-		built.plan, built.belt_set, ev.created, args.russian)
-	ev.rec.classic_w, ev.rec.classic_h = w, h
-	for _, panel in ipairs(panels or {}) do ev.created[#ev.created + 1] = panel end
+	ev.rec.export_w, ev.rec.export_h = blueprint_bounds(args, ev.built, ev.created)
 	ev.stage = "remove"
 end
 
@@ -1879,7 +1885,7 @@ end
 -- Phases: "P0" the classic reference; "PF" the identity candidate (the
 -- p4fail / p4error test modes); "P1" the seeds, P1_CHUNK widths a step;
 -- "P2" one seed or repaired candidate (an evaluation); "P4" selection and
--- the final build; "identity" and "mine" are single-step jobs; "done".
+-- the final build; "identity" is a single-step job; "done".
 
 compact.P1_CHUNK = 2 -- widths P1 enumerates per step
 -- The work one slice of a sliced job may do. The yardstick is the classic
@@ -1987,7 +1993,8 @@ end
 local DELIVER = { deliver = true, cdeliver = true }
 
 function compact.job_final(job)
-	if job.phase == "identity" or job.phase == "mine" or job.phase == "classic" then
+	if job.phase == "mine" then return job.mine and job.mine.stage == "finish" end
+	if job.phase == "identity" or job.phase == "classic" then
 		return true
 	end
 	if job.phase ~= "P4" then return false end
@@ -1998,6 +2005,7 @@ end
 -- the next step's phase and stage, e.g. "P2.route" (the slice profiler's
 -- label, scripts/jobs.lua)
 function compact.job_label(job)
+	if job.mine then return "mine." .. job.mine.stage end
 	local ev, p4 = job.ev, job.p4
 	if ev then
 		local s = ev.stage
@@ -2036,6 +2044,9 @@ end
 -- surface, for the classic final build (untraced, so removed by its area,
 -- as the classic build itself clears it)
 function compact.job_abort(job, surface)
+	if job.mine and job.mine.cleared and surface and surface.valid then
+		for _, e in pairs(surface.find_entities_filtered{area = job.mine.area}) do e.destroy() end
+	end
 	local ev, p4 = job.ev, job.p4
 	if ev and ev.created then destroy_created(ev.created) end
 	if p4 then
@@ -2120,8 +2131,10 @@ function PHASE.classic(job, args, P)
 end
 
 function PHASE.mine(job, args, P)
-	job.phase = "done"
-	local built = P.build_one(args, nil)
+	job.mine = job.mine or P.build_begin(args)
+	local built = P.build_step(args, job.mine, slice_budget(job))
+	if not built then return end
+	job.phase, job.mine = "done", nil
 	built.compact = { mode = engine_kind(job.kind) and "engine" or job.kind,
 		winner = "classic", evals = 0,
 		reason = "mining plans use the classic field" }
@@ -2247,7 +2260,7 @@ function PHASE.P0(job, args, P)
 	-- field-for-field comparable with a compact run
 	job.report = { mode = engine_kind(kind) and "engine" or kind,
 		repairs = {}, rejected = {}, candidates = {},
-		classic_w = ref.classic_w, classic_h = ref.classic_h,
+		classic_w = ref.export_w or ref.classic_w, classic_h = ref.export_h or ref.classic_h,
 		A_classic = ref.A, T_classic = ref.T, ok_classic = ref.ok,
 		epsilon = compact.EPSILON, lane_u = st.u,
 		machines = job.machines,
@@ -3060,14 +3073,24 @@ end
 function P4.deliver(job, args, P, p4)
 	local report = job.report
 	local built, m = p4.built, p4.m
+	local w, h
+	if not args.blueprint and report.classic_w then
+		if args.keep then
+			w, h = p4.winner.export_w, p4.winner.export_h
+		else
+			w, h = blueprint_bounds(args, built, p4.created)
+			if w then built.w, built.h = w, h end
+		end
+	end
 	deliver(args, built, p4.created)
 	if args.keep then reactivate(p4.deact) end
 	report.winner = "compact"
 	report.key = p4.winner.key
 	report.reason = "best verified practical layout"
 	report.A, report.T = m.A, m.T
-	if report.classic_w and report.classic_h and report.classic_w * report.classic_h > 0 then
-		report.area_percent = 100 * built.w * built.h / (report.classic_w * report.classic_h)
+	if args.blueprint then w, h = built.w, built.h end
+	if w and h and report.classic_w and report.classic_h and report.classic_w * report.classic_h > 0 then
+		report.area_percent = 100 * w * h / (report.classic_w * report.classic_h)
 	end
 	report.real_w, report.real_h = m.real_w, m.real_h
 	report.final = p4.final
