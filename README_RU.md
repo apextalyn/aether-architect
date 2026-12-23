@@ -15,7 +15,7 @@
 
 <p align="center">
   <a href="https://github.com/apextalyn/aether-architect/actions/workflows/offline.yml"><img src="https://github.com/apextalyn/aether-architect/actions/workflows/offline.yml/badge.svg?branch=main&amp;event=push" alt="Автопроверки ветки main"></a>
-  <a href="https://github.com/apextalyn/aether-architect/releases/tag/v0.7.2"><img src="assets/release-badge.svg" alt="Выпуск v0.7.2"></a>
+  <a href="https://github.com/apextalyn/aether-architect/releases/tag/v0.7.3"><img src="assets/release-badge.svg" alt="Выпуск v0.7.3"></a>
   <a href="#установка"><img src="assets/factorio-badge.svg" alt="Factorio 2.1"></a>
   <a href="LICENSE"><img src="assets/license-badge.svg" alt="Лицензия кода MIT"></a>
 </p>
@@ -46,18 +46,18 @@
 
 - **В игре:** Откройте меню **Моды**, найдите **Aether Architect** в списке
   доступных модов и установите его. См. [Factorio Mod Portal](https://mods.factorio.com/mod/aether-architect).
-- **Вручную:** Скачайте [ZIP мода v0.7.2](https://github.com/apextalyn/aether-architect/releases/download/v0.7.2/aether-architect_0.7.2.zip),
+- **Вручную:** Скачайте [ZIP мода v0.7.3](https://github.com/apextalyn/aether-architect/releases/download/v0.7.3/aether-architect_0.7.3.zip),
   поместите его в папку модов Factorio без распаковки и включите мод.
 
-Перед обновлением до v0.7.2 завершите или отмените текущие задания. Обновление
+Перед обновлением до v0.7.3 завершите или отмените текущие задания. Обновление
 отменяет незавершённые задания и не перезапускает их. Цели, совместимые настройки,
 а также готовые чертежи и книги, ожидающие выдачи, сохраняются.
 
-[Заметки к v0.7.2 (англ.)](docs/releases/0.7.2.md) ·
-[Руководство для v0.7.2](https://github.com/apextalyn/aether-architect/blob/v0.7.2/src/aether-architect/README_RU.md) ·
+[Заметки к v0.7.3 (англ.)](docs/releases/0.7.3.md) ·
+[Руководство для v0.7.3](https://github.com/apextalyn/aether-architect/blob/v0.7.3/src/aether-architect/README_RU.md) ·
 [История версий мода (англ.)](src/aether-architect/changelog.txt)
 
-Для удалённых сборок в v0.7.2 используйте отдельную временную поверхность
+Для удалённых сборок в v0.7.3 используйте отдельную временную поверхность
 `stamp_surface`. Пустого участка на игровой поверхности недостаточно.
 Подробнее в [руководстве по API](src/aether-architect/README_RU.md#удалённые-сборки).
 
@@ -73,7 +73,9 @@
 
 Для нескольких буровых полей или плана с добычей и производством нажмите
 **Рассчитать**, затем **Создать книгу чертежей**. Разместите схемы отдельно и
-подключите отмеченные входы фабрики вручную.
+подключите отмеченные входы фабрики вручную. Планировщик создаёт буровые поля
+за несколько тиков. При экспорте большого чертежа игра по-прежнему может
+ненадолго приостановиться.
 
 В [руководстве для игроков в ветке `main`](src/aether-architect/README_RU.md)
 найдёте советы по размещению, смещённым меткам и сегментам. Режимы и ограничения

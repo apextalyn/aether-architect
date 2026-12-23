@@ -175,13 +175,14 @@ See the [test harness inventory](../tests/README.md) for the other checks.
 
 ### Verify an upgrade
 
-Use separate copies of saves to test an upgrade from the published 0.7.0 to
-0.7.1:
+Use separate copies of saves made with the published 0.7.2 ZIP to check the
+upgrade to 0.7.3.
 
 1. Leave a generation job unfinished. After loading with the new ZIP, check
-   the version change, one-time cancellation, and cleanup of temporary
-   entities. Check the goals, settings, and manual recipe choices. Start
-   generation again and check the blueprint.
+   the version change and one-time cancellation. Check that the remote
+   build area is clean and that the planner leaves older surfaces alone
+   when it cannot verify ownership. Check the goals, settings, and manual
+   recipe choices. Start generation again and check the blueprint.
 2. Leave a finished blueprint waiting for delivery with a full inventory and
    an occupied cursor. After the upgrade, make room or clear the cursor, open
    the planner, and select **Take blueprint**. Repeat with a finished book

@@ -16,11 +16,12 @@ Requires Factorio 2.1. Space Age is optional.
 Place the ZIP in your Factorio mods folder without extracting it, then enable
 **Aether Architect** in the Mods menu.
 
-Before updating to v0.7.2, finish or cancel any running builds. The update
+Before updating to v0.7.3, finish or cancel any running builds. The update
 cancels unfinished builds and does not restart them. Reopen the planner, review
 your targets and settings, then start any build you still need. A finished
 blueprint or book already waiting in the planner stays available to take once,
-without regenerating it.
+without regenerating it. The planner leaves older temporary surfaces and
+their contents untouched if it cannot verify ownership.
 
 ## Plan production
 
@@ -95,16 +96,23 @@ random yields.
 
 For a single mining target, place its drill field over a deposit. If the
 deposit yields several items, the estimate counts only the requested item.
-Keep all products moving on the output belts. For several
-mining targets, or mining and manufacturing together, select **Calculate**,
-review the separate layouts, then select **Create blueprint book**. Place each
-drill field on its deposit and the factory separately. Connect the marked external inputs
-yourself: including a field in the book does not reserve its output for the
-factory. If the plan is segmented, place the indicated number of copies of
-each layout. The book is delivered only when every layout is assembled. The
-titles and icons identify the goals. Each part keeps its copy instructions
-when taken out of the book. Check the description if the factory needs
-manual connections or the planner used Classic instead of Compact.
+Keep all products moving on the output belts.
+
+The planner builds drill fields over several ticks. Exporting a large
+blueprint can still briefly pause the game because Factorio captures the
+blueprint and converts it to a string synchronously.
+
+For several mining targets, or mining and manufacturing together, select
+**Calculate**, review the separate layouts, then select
+**Create blueprint book**. Place each drill field on its deposit and the
+factory separately.
+Connect the marked external inputs yourself. Including a field in the book
+does not reserve its output for the factory. If the plan is segmented, place
+the indicated number of copies of each layout. The book is delivered only
+when every layout is assembled. The titles and icons identify the goals.
+Each part keeps its copy instructions when taken out of the book. Check the
+description if the factory needs manual connections or the planner used
+Classic instead of Compact.
 
 If you cannot hold the finished book, reopen the planner after freeing an
 inventory slot or clearing your cursor and choose **Take blueprint book**.
@@ -178,6 +186,10 @@ With `blueprint_out = true`, the successful callback result includes
 or set it to `false` for a summary without an exported string. See the
 [remote interface in `control.lua`](control.lua)
 for the arguments and results.
+
+In one Factorio 2.1.28 test with 2,000 drills, the longest queue handler
+took 270.4 ms with the blueprint string and 18.1 ms for a summary alone.
+Timings depend on the layout and system load.
 
 ## Diagnostics
 

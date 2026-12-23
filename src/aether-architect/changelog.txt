@@ -1,4 +1,25 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.7.3
+Date: 2026-12-23
+  Changes:
+    - Spread drill field generation and cleanup across ticks in the planner and queued builds, including blueprint books. Removed empty drill columns and shortened collector belts.
+    - Added a warning when a plan needs a machine you cannot craft yet. You can still plan ahead if no unlocked machine can run the recipe.
+  Bugfixes:
+    - Prevented the planner from reusing or deleting another surface just because its name matches a temporary build surface.
+    - Cleared saved planner data when a player is removed so a new player cannot inherit it. Disconnecting still preserves the plan.
+    - Matched remote rate calculations to the inserter and belt actually used when either setting is omitted.
+    - Counted only the requested item toward a mining target while reserving belt capacity for every item from the deposit.
+    - Restored the choice of a single alternative to mining and honored manually selected spoilage sources for both targets and ingredients.
+    - Rejected co-product chains that cannot start without an outside supply, even when another chain in the plan can run independently.
+    - Reported heating failures in queued summaries even when no blueprint string was requested.
+    - Included connection labels in Compact footprint comparisons with or without export and counted the final Classic build step in job summaries.
+  Compatibility:
+    - Preserved goals, compatible settings, and finished blueprints and books waiting for delivery when updating from 0.7.2. The update cancels unfinished builds without restarting them.
+    - Left older planner surfaces untouched when ownership cannot be verified. Remote plans now flag unavailable machines with machine_unavailable = true.
+  Known limitations:
+    - Observed a brief pause when exporting a large blueprint. Factorio captures and serializes blueprints synchronously. In one test with 2,000 drills, the longest tick handler took 270.4 ms with the blueprint string and 18.1 ms for a summary alone.
+
+---------------------------------------------------------------------------------------------------
 Version: 0.7.2
 Date: 2026-12-21
   Changes:
