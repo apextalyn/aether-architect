@@ -110,29 +110,21 @@ function supply.decorate(args, bs, surface)
     local old=assert(surface.find_entity("pipe",{port.x+0.5,port.y+0.5}))
     for _,c in ipairs(choices) do
       local v=c.v
-      local consumer
-      local inward
-      if interior then
-        consumer=inward_consumer(old,port,v)
-      else
-        inward=surface.find_entities_filtered{position={port.x-v.dx+0.5,port.y-v.dy+0.5},type={"pipe","pipe-to-ground","assembling-machine"}}
-      end
-      if consumer or (inward and next(inward)) then
+      local consumer=inward_consumer(old,port,v)
+      if consumer then
         for span=2,10 do
           local x,y=port.x+v.dx*span,port.y+v.dy*span
           local direction=(v.direction+8)%16
           if inside(x,y)==interior and not blocked[key(x,y)]
-            and surface.can_place_entity{name="pipe-to-ground",position={x+0.5,y+0.5},direction=interior and direction or nil,force=args.force}
+            and surface.can_place_entity{name="pipe-to-ground",position={x+0.5,y+0.5},direction=direction,force=args.force}
             and clear_fluid(x+v.dx,y+v.dy,port)
             and clear_fluid(x+2*v.dx,y+2*v.dy,port) then
             local from={x=port.x+0.5,y=port.y+0.5}
             old.destroy()
             local near=surface.create_entity{name="pipe-to-ground",position=from,direction=v.direction,force=args.force}
-            if not interior then assert(near) end
             local far=surface.create_entity{name="pipe-to-ground",position={x+0.5,y+0.5},direction=direction,force=args.force}
-            if not interior then assert(far) end
-            if not interior or (near and far and matches_connection(near,consumer,"normal")
-              and matches_connection(near,far,"underground") and matches_connection(far,near,"underground")) then
+            if near and far and matches_connection(near,consumer,"normal")
+              and matches_connection(near,far,"underground") and matches_connection(far,near,"underground") then
               plan.placed=plan.placed+1;block(x,y)
               port.x,port.y,port.direction=x,y,v.direction
               port.approach={x=x+v.dx,y=y+v.dy}

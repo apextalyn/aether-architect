@@ -14,11 +14,11 @@ See the [project overview on GitHub](https://github.com/apextalyn/aether-archite
 Requires **Factorio 2.1**. Space Age is optional.
 
 - In **Mods → Explore**, search for **Aether Architect** and select **Install**.
-- To install manually, download the [v0.7.3 mod ZIP](https://github.com/apextalyn/aether-architect/releases/download/v0.7.3/aether-architect_0.7.3.zip),
+- To install manually, download the [v0.7.4 mod ZIP](https://github.com/apextalyn/aether-architect/releases/download/v0.7.4/aether-architect_0.7.4.zip),
   place it in your Factorio mods folder without extracting it, and enable
   **Aether Architect** in **Mods → Manage**.
 
-**Before updating from v0.7.2 to v0.7.3**, finish or cancel running builds.
+**Before updating from v0.7.3 to v0.7.4**, finish or cancel running builds.
 The update cancels unfinished builds without restarting them. It keeps your
 targets, compatible settings, and any finished blueprint or book waiting for
 delivery. You can take it once without generating it again. The planner leaves
@@ -27,7 +27,9 @@ ownership.
 
 To update in game, open **Mods → Updates**, select **Aether Architect**, and
 choose **Update selected**. Reopen the planner, review your targets and settings,
-and restart any builds you still need.
+and restart any builds you still need. To apply the corrected rates to an older
+design, calculate the plan again and create a new blueprint. Some plans may
+need an extra machine and more ingredients.
 
 ## Plan production
 
@@ -52,6 +54,10 @@ Enter 2 to keep the original rate.
 The planner uses unlocked recipes that work on your current surface. It
 prefers machines you can craft. If none can run a recipe, the planner warns
 you and selects a compatible machine so you can plan ahead.
+
+With **Reserve** set to **Off**, the planner sizes each step for the full
+target. It rounds machine counts up. Spare capacity from rounding does not
+increase the planned consumption of ingredients.
 
 The **Segments** setting divides the total target among identical copies.
 Rounding can increase the total number of machines. Each copy can include

@@ -270,8 +270,8 @@ function pipeline.solve(args)
 	local targets = {}
 	local inserter = prefs.inserter or protos.DEFAULT_INSERTER
 	local belt = prefs.belt and prototypes.entity[prefs.belt]
-	local belt_ips = belt and belt.belt_speed * 480
-		or protos.belt_set(args.force and protos.buildable_items(args.force) or {}).items_per_sec
+	local buildable = not belt and args.force and protos.buildable_items(args.force)
+	local belt_ips = belt and belt.belt_speed * 480 or protos.belt_set(buildable or {}).items_per_sec
 	local mult = 1
 	if prefs.unit == "min" then
 		mult = 1 / 60
@@ -304,6 +304,7 @@ function pipeline.solve(args)
 		external[t.type .. "/" .. t.name] = nil
 	end
 	local solve_params = {
+		buildable = buildable or protos.buildable_items(args.force),
 		surface = args.plan_surface,
 		force = args.force,
 		targets = targets,
@@ -369,7 +370,7 @@ function pipeline.solve(args)
 					reason = err or "no-supported-allocation", material = channel, alternative = decision }
 			end
 			if projection then
-				local belt_set = protos.belt_set(protos.buildable_items(args.force), prefs.belt)
+				local belt_set = protos.belt_set(solve_params.buildable, prefs.belt)
 				local fits, capacity_error, item_key = material.check_inlets(projection, belt_set)
 				if not fits then
 					return nil, "material-routing-unsupported", { reason = capacity_error, material = item_key }
@@ -493,7 +494,7 @@ local function finish(built, args, surface, force, area, defer_clear)
 			belts = #(routes.unrouted or {}), fluids = #(pipes.unpiped or {}),
 			ingredients = plan.skipped_ingredients or 0,
 			unmerged = routes.unmerged or 0,
-			placements = (routes.build_failed or 0) + (pipes.failed or 0),
+			placements = (plan.failed or 0) + (routes.build_failed or 0) + (pipes.failed or 0),
 			lane_deficits = 0,
 		}
 		local issues = plan.routing_issues
@@ -695,7 +696,7 @@ end
 -- slice's work budget is exhausted. State and entity lists persist in storage
 -- between slices. `build_one` runs the stages in one call without a budget.
 -- Engine-only args (scripts/compact.lua): static (pipeline.static), fast
--- (memoised A* heuristic, heap pipe search: the same layouts, faster),
+-- (memoised A* heuristic and sliced searches),
 -- deact (a list: inserters are built disabled and listed), count_h (the
 -- router counts what an unmemoised heuristic computes: built.route_hwork).
 function pipeline.build_one(args, cand)
@@ -821,31 +822,24 @@ function STAGE.gen(args, bs, budget)
 	local scratch = args.stamp_surface
 	local area, width, height = bs.area, bs.width, bs.height
 	local ox, oy = area.left_top.x, area.left_top.y
-	if bs.mine_step then
-		-- One long, narrow field can span hundreds of chunks in only one direction.
-		local x0, y0 = math.floor(ox / 32), math.floor(oy / 32)
-		local cols = math.ceil((ox + width) / 32) - x0
-		local total = cols * (math.ceil((oy + height) / 32) - y0)
-		local first = bs.chunk or 0
-		local last = budget and math.min(total, first + 4) or total
-		local requested = false
-		for i = first, last - 1 do
-			local x, y = x0 + i % cols, y0 + math.floor(i / cols)
-			if not scratch.is_chunk_generated({x, y}) then
-				scratch.request_to_generate_chunks({x * 32 + 16, y * 32 + 16}, 0)
-				requested = true
-			end
+	-- Include a possible underground input (10 tiles) and its two approach tiles.
+	local pad = bs.mine_step and 0 or 12
+	local x0, y0 = math.floor((ox - pad) / 32), math.floor((oy - pad) / 32)
+	local cols = math.ceil((ox + width + pad) / 32) - x0
+	local total = cols * (math.ceil((oy + height + pad) / 32) - y0)
+	local i, requested = bs.chunk or 0, 0
+	while i < total do
+		local x, y = x0 + i % cols, y0 + math.floor(i / cols)
+		if not scratch.is_chunk_generated({x, y}) then
+			scratch.request_to_generate_chunks({x * 32 + 16, y * 32 + 16}, 0)
+			requested = requested + 1
 		end
-		if requested then scratch.force_generate_chunk_requests() end
-		bs.chunk = last
-		if last == total then bs.stage = "stamp" end
-		return
+		i = i + 1
+		if budget and requested >= 4 then break end
 	end
-	scratch.request_to_generate_chunks(
-		{ ox + width / 2, oy + height / 2 },
-		math.ceil(math.max(width, height) / 64) + 1)
-	scratch.force_generate_chunk_requests()
-	bs.stage = "stamp"
+	if requested > 0 then scratch.force_generate_chunk_requests() end
+	bs.chunk = i
+	if i == total then bs.stage = "stamp" end
 end
 
 function STAGE.stamp(args, bs, budget)

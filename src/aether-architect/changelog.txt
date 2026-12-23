@@ -1,4 +1,18 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.7.4
+Date: 2026-12-23
+  Changes:
+    - Shortened belts on single output rows and removed unnecessary stretches of input belt.
+    - Reduced repeated calculations when choosing recipes, comparing layouts and routing belts and pipes.
+  Bugfixes:
+    - Fixed plans that fell up to 5% short with Reserve set to Off. Machine counts and ingredient rates now cover the full target.
+    - Removed the extra 1% from the output controller's target and accounted for belt direction when inserters limit output.
+    - Kept side inputs inside Compact layouts and prevented power poles from overlapping input belts.
+    - Protected both pipe connections at underground crossings and checked that a new underground input connects to the intended consumer.
+  Compatibility:
+    - Kept targets, compatible settings and finished blueprints and books waiting for delivery when updating from 0.7.3. Unfinished builds are canceled and must be started again.
+
+---------------------------------------------------------------------------------------------------
 Version: 0.7.3
 Date: 2026-12-23
   Changes:

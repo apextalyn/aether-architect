@@ -210,8 +210,8 @@ Exclude the HUD, shortcut bar, minimap, chat, and surrounding map.
 
 ### Verify an upgrade
 
-Use separate copies of saves made with the published 0.7.2 ZIP to check the
-upgrade to 0.7.3. Keep the originals unchanged. Reloading the same version
+Use separate copies of saves made with the published 0.7.3 ZIP to check the
+upgrade to 0.7.4. Keep the originals unchanged. Reloading the same version
 tests queue recovery.
 
 1. Leave a generation job unfinished. After loading with the new ZIP, verify

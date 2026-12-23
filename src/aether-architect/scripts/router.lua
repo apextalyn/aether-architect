@@ -901,7 +901,10 @@ function router.route_begin(params)
 	if params.cache and params.cand then
 		local c, plan = params.cand, params.plan
 		for _, sk in ipairs(plan.sinks) do sk.rdir = GAME2D[sk.dir or defines.direction.east] or EAST end
-		rs.inputs = {area = params.area, costs = c.costs, branch = c.branch, u = c.u,
+		-- Display panels can expand the same area table after routing.
+		local area = params.area
+		rs.inputs = {area = {area.left_top.x, area.left_top.y, area.right_bottom.x, area.right_bottom.y},
+			costs = c.costs, branch = c.branch, u = c.u,
 			west = plan.west_x or (floor(params.area.left_top.x) + (c.west or 0)), loader = params.loader, tracks = plan.track_cols, bin_cap = plan.bin_cap,
 			belts = params.belt_set, targets = params.targets, inputs = params.inputs,
 			sinks = plan.sinks, flows = plan.flows, world = rs.world}

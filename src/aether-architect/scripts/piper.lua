@@ -59,6 +59,12 @@ local function place(surface, force, name, x, y, direction, real)
 	return (ok and ent) or nil
 end
 
+-- Perpendicular tunnels can cross. At the intersection neither axis is free.
+local function mark_span(spans, k, axis)
+	local old = spans[k]
+	spans[k] = old and old ~= axis and "both" or axis
+end
+
 -- world scan: occupancy, pipe cells (with surface-connection facts) and
 -- machine fluidbox connection tiles
 local function scan(params)
@@ -71,7 +77,7 @@ local function scan(params)
 		conn = {}, -- cell -> true (machine fluidbox connection tile)
 		fluid_approach = {}, -- cells for future external supply pipes
 	}
-	w.ugspan = {} -- cell -> "h"|"v": buried span of an existing ug pair
+	w.ugspan = {} -- cell -> "h"|"v"|"both": buried span of an existing ug pair
 	local GAME2D = {}
 	for d = 1, 4 do GAME2D[DEF_DIR[d]] = d end
 	for _, e in pairs(params.surface.find_entities_filtered{ area = area }) do
@@ -132,8 +138,8 @@ local function scan(params)
 					if q.dir == back then
 						local axis = (back == 2 or back == 4) and "h" or "v"
 						for j = 1, i - 1 do
-							w.ugspan[key(x + DX[back] * j,
-								y + DY[back] * j)] = axis
+							mark_span(w.ugspan, key(x + DX[back] * j,
+								y + DY[back] * j), axis)
 						end
 					end
 					break
@@ -226,11 +232,7 @@ local function joins_net(w, net, x, y)
 	return false
 end
 
--- w.fast (the compact engine's builds): the frontier is a binary heap
--- ordered by (d, insertion order). The linear scan pops the FIRST entry of
--- the smallest d, i.e. the same (d, insertion order) minimum, so both pop
--- the same entries in the same order: the same chains, without the
--- quadratic scan over every entry ever pushed
+-- Break equal distances by insertion order, including after a saved search resumes.
 local function fbefore(a, b)
 	if a.d ~= b.d then return a.d < b.d end
 	return a.s < b.s
@@ -272,7 +274,7 @@ piper.SUSPEND = SUSPEND
 
 -- Dijkstra from the sink cell to any cell joining the network. Returns
 -- the chain of moves, or nil.
--- bud, hold (the resumable route, fast only): bud.left frontier pops this
+-- bud.left frontier pops this
 -- slice may still take (bud.n counts them); when they are spent the
 -- search's state goes to hold.ss and SUSPEND is returned, and the next
 -- call with the same hold goes on from there
@@ -284,23 +286,21 @@ local function search(w, net, friendly, sink, bud, hold)
 	-- whose buried span covers nothing pays cfg.hop_free. classic keeps the
 	-- plain cell state (no turn in the key, dir = 0 everywhere).
 	local with_dir = cfg.turn ~= nil
-	local function dkey(x, y, dir)
-		return with_dir and (key(x, y) .. "#" .. dir) or key(x, y)
+	local function dkey(k, dir)
+		return with_dir and (k .. "#" .. dir) or k
 	end
-	local dist = { [dkey(sink.x, sink.y, 0)] = 0 }
+	local dist = { [dkey(start, 0)] = 0 }
 	local prev = {}
-	local open = { { k = start, dk = dkey(sink.x, sink.y, 0), dir = 0,
+	local open = { { k = start, dk = dkey(start, 0), dir = 0,
 		x = sink.x, y = sink.y, d = 0 } }
 	local best -- goal key
 	local axis_of = { "v", "h", "v", "h" }
 	local step_cost, hop_cost, hop_l, hop_min = cfg.step, cfg.hop, cfg.hop_l,
 		cfg.hop_min
 	local turn_cost, hop_free = cfg.turn, cfg.hop_free
-	-- w.fast: the heap frontier (above); `open` is then the heap and every
-	-- entry carries its insertion number s
-	local fast, seq = w.fast, 0
-	if fast then open[1].s = 0 end
-	if hold and hold.ss then
+	local seq = 0
+	open[1].s = 0
+	if hold.ss then
 		local ss = hold.ss
 		dist, prev, open, seq = ss.dist, ss.prev, ss.open, ss.seq or 0
 		-- a pre-S5 checkpoint frontier has cell-only keys (the dir-0
@@ -309,8 +309,8 @@ local function search(w, net, friendly, sink, bud, hold)
 		hold.ss = nil
 	end
 	-- Occupancy and friendly contacts are fixed until this search returns.
-	local legal = hold and hold.ss_legal or {}
-	local keys = hold and hold.ss_keys or {}
+	local legal = hold.ss_legal or {}
+	local keys = hold.ss_keys or {}
 	local stride = w.x1 - w.x0
 	local function tile_key(x, y)
 		local id = (y - w.y0) * stride + x - w.x0
@@ -323,31 +323,17 @@ local function search(w, net, friendly, sink, bud, hold)
 		if legal[id] == nil then legal[id] = plain_ok(w, friendly, x, y) end
 		return legal[id]
 	end
-	if hold then hold.ss_legal, hold.ss_keys = nil, nil end
+	hold.ss_legal, hold.ss_keys = nil, nil
 	while true do
-		if bud then
-			if bud.left <= 0 then
-				hold.ss_legal, hold.ss_keys = legal, keys
-				hold.ss = { dist = dist, prev = prev, open = open, seq = seq }
-				return SUSPEND
-			end
-			bud.left = bud.left - 1
-			bud.n = bud.n + 1
+		if bud.left <= 0 then
+			hold.ss_legal, hold.ss_keys = legal, keys
+			hold.ss = { dist = dist, prev = prev, open = open, seq = seq }
+			return SUSPEND
 		end
-		local cur
-		if fast then
-			cur = fpop(open)
-			if not cur then return nil end
-		else
-		-- smallest-distance frontier entry (maps are small; O(n) pop is fine)
-		local bi
-		for i, n in ipairs(open) do
-			if not n.dead and (not bi or n.d < open[bi].d) then bi = i end
-		end
-		if not bi then return nil end
-		cur = open[bi]
-		open[bi].dead = true
-		end
+		bud.left = bud.left - 1
+		bud.n = bud.n + 1
+		local cur = fpop(open)
+		if not cur then return nil end
 		if cur.d > (dist[cur.dk] or math.huge) then goto continue end
 		if joins_net(w, net, cur.x, cur.y) then
 			best = cur
@@ -360,22 +346,17 @@ local function search(w, net, friendly, sink, bud, hold)
 		for s = dir or 1, dir or 4 do
 			local nx, ny = cur.x + DX[s], cur.y + DY[s]
 			if landing(nx, ny) then
-				local nk = key(nx, ny)
+				local nk = tile_key(nx, ny)
 				local nd = cur.d + step_cost
 					+ ((turn_cost and cur.dir ~= 0 and cur.dir ~= s)
 						and turn_cost or 0)
-				local dk = dkey(nx, ny, with_dir and s or 0)
+				local dk = dkey(nk, s)
 				if nd < (dist[dk] or math.huge) then
 					dist[dk] = nd
 					prev[dk] = { k = cur.dk, at = nk, move = "step" }
-					if fast then
-						seq = seq + 1
-						fpush(open, { k = nk, dk = dk, dir = with_dir and s or 0,
-							x = nx, y = ny, d = nd, s = seq })
-					else
-					open[#open + 1] = { k = nk, dk = dk, dir = with_dir and s or 0,
-						x = nx, y = ny, d = nd }
-					end
+					seq = seq + 1
+					fpush(open, { k = nk, dk = dk, dir = with_dir and s or 0,
+						x = nx, y = ny, d = nd, s = seq })
 				end
 			end
 		end
@@ -388,7 +369,7 @@ local function search(w, net, friendly, sink, bud, hold)
 			local function ug_ok(x, y)
 				if not inb(w, x, y) then return false end
 				local k = tile_key(x, y)
-				return not w.occ[k] and not w.conn[k] and w.ugspan[k] ~= axis_of[s]
+				return not w.occ[k] and not w.conn[k] and w.ugspan[k] ~= axis_of[s] and w.ugspan[k] ~= "both"
 			end
 			if ug_ok(ex, ey) then
 				local buried = false
@@ -406,26 +387,20 @@ local function search(w, net, friendly, sink, bud, hold)
 						if q and q.kind == "ug" and (q.dir == s or q.dir == OPP[s]) then break end
 					end
 					if ug_ok(xx, xy) and landing(lx, ly) then
-						local nk = key(lx, ly)
+						local nk = tile_key(lx, ly)
 						local nd = cur.d + hop_cost + L * hop_l
 							+ ((turn_cost and cur.dir ~= 0 and cur.dir ~= s)
 								and turn_cost or 0)
 							+ ((hop_free and not buried) and hop_free or 0)
-						local dk = dkey(lx, ly, with_dir and s or 0)
+						local dk = dkey(nk, s)
 						if nd < (dist[dk] or math.huge) then
 							dist[dk] = nd
 							prev[dk] = { k = cur.dk, at = nk, move = "hop",
 								dir = s, len = L }
-							if fast then
-								seq = seq + 1
-								fpush(open, { k = nk, dk = dk,
-									dir = with_dir and s or 0,
-									x = lx, y = ly, d = nd, s = seq })
-							else
-							open[#open + 1] = { k = nk, dk = dk,
+							seq = seq + 1
+							fpush(open, { k = nk, dk = dk,
 								dir = with_dir and s or 0,
-								x = lx, y = ly, d = nd }
-							end
+								x = lx, y = ly, d = nd, s = seq })
 						end
 					end
 				end
@@ -436,7 +411,7 @@ local function search(w, net, friendly, sink, bud, hold)
 	-- unwind into an ordered move list, sink -> goal
 	local chain = {}
 	local k = best.dk
-	while k ~= dkey(sink.x, sink.y, 0) do
+	while k ~= dkey(start, 0) do
 		local p = prev[k]
 		chain[#chain + 1] = { at = p.at, move = p.move, dir = p.dir,
 			len = p.len }
@@ -505,7 +480,7 @@ local function nearest_sink(net, sinks, idx)
 	return bi
 end
 
--- lay a found chain (piper.route's commit; also the resumable route's)
+-- Publish the new network only after all pieces have been placed.
 local function commit_chain(params, w, net, friendly, res, chain)
 	local pieces, spans = {}, {}
 	local function add(x, y, dir)
@@ -528,8 +503,8 @@ local function commit_chain(params, w, net, friendly, res, chain)
 			-- protect the new buried span from pair stealing
 			local axis = (s == 2 or s == 4) and "h" or "v"
 			for i = 2, mv.len - 2 do
-				spans[key(x - DX[s] * (mv.len - i),
-					y - DY[s] * (mv.len - i))] = axis
+				mark_span(spans, key(x - DX[s] * (mv.len - i),
+					y - DY[s] * (mv.len - i)), axis)
 			end
 			add(x, y)
 		end
@@ -550,20 +525,20 @@ local function commit_chain(params, w, net, friendly, res, chain)
 		w.occ[k], net[k], friendly[k] = true, true, true
 		w.pipe[k] = { kind = p.dir and "ug" or "pipe", dir = p.dir }
 	end
-	for k, axis in pairs(spans) do w.ugspan[k] = axis end
+	for k, axis in pairs(spans) do mark_span(w.ugspan, k, axis) end
 	res.piped = res.piped + #pieces
 	return true
 end
 
 -- Reject a path if a pipe overlaps its own buried run or opening.
 -- Block the conflicting cell and try again.
-local function chain_conflict(chain, sink)
+local function chain_conflict(chain)
 	local pieces = {} -- cell -> axis ("h"/"v") or "p" (plain)
 	local spans = {}
 	local function hit(x, y, what)
 		local k = key(x, y)
 		if pieces[k] then return k end
-		if what ~= "p" and spans[k] == what then return k end
+		if what ~= "p" and (spans[k] == what or spans[k] == "both") then return k end
 		pieces[k] = what
 		return nil
 	end
@@ -585,7 +560,7 @@ local function chain_conflict(chain, sink)
 				local k = key(x - DX[s2] * (mv.len - i),
 					y - DY[s2] * (mv.len - i))
 				if pieces[k] == axis then return k end
-				spans[k] = axis
+				mark_span(spans, k, axis)
 			end
 		end
 	end
@@ -597,108 +572,10 @@ end
 -- cand: compact candidate (nil = classic); failed counts pipe placements
 -- that create_entity refused (observation only, both modes)
 function piper.route(params)
-	local plan = params.plan
-	local res = { piped = 0, unpiped = {}, failed = 0 }
-	local cand = params.cand
-	local pname = (cand and cand.costs and cand.costs ~= "classic") and "tidy"
-		or "classic"
-	res.costs = pname
-	if not plan.pipe_sinks[1] then return res end
-	local w = scan(params)
-	w.cfg = COSTS[pname]
-	w.fast = params.fast -- the compact engine's builds: heap frontier
-
-	-- sources per fluid
-	local src = {}
-	for _, s in ipairs(plan.pipe_sources) do
-		local list = src[s.fluid] or {}
-		list[#list + 1] = s
-		src[s.fluid] = list
-	end
-
-	-- fluids in deterministic order
-	local fluids, seen = {}, {}
-	for _, s in ipairs(plan.pipe_sinks) do
-		if not seen[s.fluid] then
-			seen[s.fluid] = true
-			fluids[#fluids + 1] = s.fluid
-		end
-	end
-	table.sort(fluids)
-	local all_sinks, seeds = join_sources(plan, src)
-	src = seeds
-	local pl = { pipe_sinks = all_sinks }
-
-	for _, fluid in ipairs(fluids) do
-		if not src[fluid] then
-			res.unpiped[#res.unpiped + 1] = fluid .. " (no source header)"
-		else
-			local net = net_from(w, src[fluid])
-			-- contact-allowed set: the network plus this fluid's sink
-			-- stubs (grazing an unconnected sibling sink merely joins it)
-			local friendly = {}
-			for k in pairs(net) do friendly[k] = true end
-			for _, sk in ipairs(pl.pipe_sinks) do
-				if sk.fluid == fluid then
-					friendly[key(sk.x, sk.y)] = true
-				end
-			end
-			local function commit(chain)
-				return commit_chain(params, w, net, friendly, res, chain)
-			end
-			local function pipe_sink(sk)
-				local k = key(sk.x, sk.y)
-				if not w.pipe[k] then
-					res.unpiped[#res.unpiped + 1] = string.format(
-						"%s to %d,%d (missing pipe)", fluid, sk.x, sk.y)
-				elseif joins_net(w, net, sk.x, sk.y) or net[k] then
-					net[key(sk.x, sk.y)] = true -- already touching
-				else
-					local chain, tries = nil, 0
-					local unblock = {}
-					repeat
-						chain = search(w, net, friendly, sk)
-						local c = chain and chain_conflict(chain, sk)
-						if c then
-							-- forbid the collision cell and retry
-							if not w.occ[c] then
-								w.occ[c] = true
-								unblock[#unblock + 1] = c
-							end
-							chain = nil
-							tries = tries + 1
-						else
-							break
-						end
-					until tries > 5
-					for _, c in ipairs(unblock) do w.occ[c] = nil end
-					if chain and commit(chain) then
-						net[key(sk.x, sk.y)] = true
-					else
-						res.unpiped[#res.unpiped + 1] = string.format(
-							"%s to %d,%d", fluid, sk.x, sk.y)
-					end
-				end
-			end
-			if w.cfg.prim then
-				-- tidy: the sink nearest the grown network first
-				local idx = sink_indices(pl, fluid)
-				while #idx > 0 do
-					local j = nearest_sink(net, pl.pipe_sinks, idx)
-					pipe_sink(pl.pipe_sinks[table.remove(idx, j)])
-				end
-			else
-				for _, sk in ipairs(pl.pipe_sinks) do
-					if sk.fluid == fluid then
-						pipe_sink(sk)
-					end
-				end
-			end
-		end
-	end
-	return res
+	local ps = piper.route_begin(params)
+	piper.route_step(params, ps)
+	return ps.res
 end
-
 
 -- Keep pipe search state between ticks, including the frontier and the
 -- next connection. Each completed route is placed immediately.
@@ -718,7 +595,6 @@ function piper.route_begin(params)
 	end
 	local w = scan(params)
 	w.cfg = COSTS[pname]
-	w.fast = true
 	-- sources per fluid
 	local src = {}
 	for _, s in ipairs(plan.pipe_sources) do
@@ -808,7 +684,7 @@ function piper.route_step(params, ps, budget)
 				ps.pops = ps.pops + bud.n
 				return false
 			end
-			local c = chain and chain_conflict(chain, sk)
+			local c = chain and chain_conflict(chain)
 			local finished = true
 			if c then
 				-- forbid the collision cell and retry

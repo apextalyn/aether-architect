@@ -3,6 +3,8 @@
 local P = require("__MOD__/scripts/pipeline")
 local Jobs = require("__MOD__/scripts/jobs")
 local Piper = require("__MOD__/scripts/piper")
+local Supply = require("__MOD__/scripts/supply")
+local Layout = require("__MOD__/scripts/layout")
 local Protos = require("__MOD__/scripts/protos")
 local Router = require("__MOD__/scripts/router")
 local Verify = require("__MOD__/scripts/verify")
@@ -53,6 +55,21 @@ local function clean_area()
 end
 
 local function check_external_fluid_network()
+	-- A blocked inlet cannot tunnel through a closer, unrelated underground mouth.
+	assert(lab.create_entity{name="pipe", position={6.5, 6.5}, force=force})
+	local consumer = assert(lab.create_entity{name="pipe", position={7.5, 6.5}, force=force})
+	assert(lab.create_entity{name="pipe-to-ground", position={4.5, 6.5},
+		direction=defines.direction.west, force=force})
+	local port = {type="fluid", name="water", x=6, y=6}
+	local bs = {area={left_top={x=4,y=4}, right_bottom={x=8,y=8}},
+		plan={placed=3, supply_ports={port}, blocked={{x=6,y=5},{x=6,y=7},{x=5,y=6}}}}
+	local ok, err = pcall(Supply.decorate, {force=force}, bs, lab)
+	local restored = lab.find_entity("pipe", {6.5,6.5})
+	check("reject-stolen-underground-inlet", not ok and tostring(err):find("No free external pipe",1,true)
+		and restored and restored.get_fluid_segment_id(1) == consumer.get_fluid_segment_id(1)
+		and port.x == 6 and bs.plan.placed == 3, err)
+	for _, e in pairs(lab.find_entities_filtered{area={{-6,4},{9,9}},force=force}) do e.destroy() end
+
 	local machine = assert(lab.create_entity{
 		name="chemical-plant", position={15.5,20.5}, force=force, recipe="sulfuric-acid"})
 	local function port(name)
@@ -259,6 +276,64 @@ local function setup()
 	fluid_args.prefs.external = { [fluid_key] = true }
 	check("fluid-external-wins", P.solve(fluid_args).missing[fluid_key])
 
+	-- Capacity must cover the whole order, including a fraction of the last machine.
+	for _, name in ipairs{"battery", "iron-gear-wheel"} do
+		local item = "item/" .. name
+		local order = shallow(args)
+		order.prefs = {unit="s", surplus="off", inserter="fast-inserter",
+			external={["item/iron-plate"]=true, ["item/copper-plate"]=true, ["fluid/sulfuric-acid"]=true}}
+		order.targets = {{kind="item", name=name, rate=1}}
+		local fixture = assert(P.solve(order)).steps[1]
+		local recipe = prototypes.recipe[fixture.recipe]
+		local yield = Protos.product_amount(recipe, 1, recipe.products[1], fixture.productivity)
+		for _, units in ipairs{4, 4.0000001, 4.1} do
+			local crafts = units * fixture.crafts_per_machine
+			order.targets[1].rate = crafts * yield
+			local result = assert(P.solve(order))
+			local step = result.steps[1]
+			local exact = step.count == math.ceil(units) and math.abs(step.crafts_per_sec - crafts) < 1e-9
+				and step.count * step.crafts_per_machine >= crafts - 1e-9
+			for _, ing in ipairs(recipe.ingredients) do
+				local k = ing.type .. "/" .. ing.name
+				exact = exact and math.abs(result.missing[k] - crafts * ing.amount) < 1e-9
+					and math.abs(result.edges[k][step.recipe] - result.missing[k]) < 1e-9
+			end
+			check("zero-reserve-" .. name .. "-" .. units, exact, step.count)
+		end
+	end
+
+	-- The underground mouth of an external third feed belongs inside the stamp.
+	local rails = shallow(args)
+	rails.targets = {{kind="item", name="rail", rate=240}}
+	rails.prefs = shallow(args.prefs)
+	rails.prefs.external = {["item/iron-stick"]=true, ["item/steel-plate"]=true, ["item/stone"]=true}
+	rails.result = assert(P.solve(rails))
+	local ctx = P.compact_ctx(rails, {inner=5, chan={profile="auto"}})
+	local geometry = Layout.geometry(rails.result.steps, ctx)
+	check("compact-external-spur-in-bounds", geometry.geos[1].spur and geometry.top >= 1, geometry.top)
+
+	-- A narrow, off-grid rectangle must not generate a square around its center.
+	local chunks, requests = {}, 0
+	local scratch = {
+		is_chunk_generated = function(c) return chunks[c[1] .. ":" .. c[2]] end,
+		request_to_generate_chunks = function(pos, radius)
+			assert(radius == 0)
+			chunks[math.floor(pos[1]/32) .. ":" .. math.floor(pos[2]/32)] = true
+			requests = requests + 1
+		end,
+		force_generate_chunk_requests = function() end,
+	}
+	local bs = {stage="gen", width=32, height=320, area={left_top={x=-7,y=-7}}}
+	repeat
+		local prior = requests
+		P.build_step({stamp_surface=scratch}, bs, {})
+		assert(requests - prior <= 4 and requests <= 36)
+	until bs.stage == "stamp"
+	bs.stage, bs.chunk = "gen", nil
+	P.build_step({stamp_surface=scratch}, bs, {})
+	check("narrow-stamp-reuses-chunks", requests == 36 and chunks["-1:-1"]
+		and chunks["1:10"] and bs.stage == "stamp", requests)
+
 	local segment_args = shallow(args)
 	segment_args.targets = { {kind="item", name="accumulator", rate=500} }
 	segment_args.prefs = shallow(args.prefs)
@@ -352,6 +427,15 @@ local function setup()
 			{head=lower_head,cells={lower_head},rate=1}}}},
 			sinks={{item=item,cells={tail},rate=1},
 				{item=item,cells={{x=34,y=8}},rate=1}},blocked=wall}}
+	-- Expanding the label bounds later must not change the cached routing grid.
+	route.cache = {}
+	local original = route.area.right_bottom
+	local snapshot = Router.route_begin(route)
+	route.area.right_bottom = {x=37,y=18}
+	local expanded = Router.route_begin(route)
+	route.area.right_bottom = original
+	check("route-cache-keeps-original-bounds",
+		helpers.table_to_json(snapshot.inputs.area) ~= helpers.table_to_json(expanded.inputs.area))
 	local uninterrupted = Router.route_begin(route)
 	while not uninterrupted.done do Router.route_pass(route,uninterrupted) end
 	local sliced, slices = Router.route_begin(route), 0
@@ -385,6 +469,15 @@ local function setup()
 		area={left_top={x=0,y=0},right_bottom={x=28,y=15}}}
 	params.plan.pipe_sources = {{x=2,y=4,fluid="water"}}
 	params.plan.pipe_sinks = {{x=2,y=5,fluid="water"}}
+	local crossing = {}
+	for _, spec in ipairs{{10,8,12},{18,8,4},{14,4,0},{14,12,8}} do
+		crossing[#crossing+1] = assert(lab.create_entity{name="pipe-to-ground", force=force,
+			position={spec[1]+.5,spec[2]+.5}, direction=spec[3]})
+	end
+	local spans = Piper.route_begin(params).w.ugspan
+	check("crossed-pipe-spans", spans["13:8"] == "h" and spans["14:7"] == "v"
+		and spans["14:8"] == "both", spans["14:8"])
+	for _, e in ipairs(crossing) do e.destroy() end
 	local missing = Piper.route(params)
 	check("piper-reports-missing-sink-stub", #missing.unpiped == 1 and missing.piped == 0)
 	local sliced_pipe = Piper.route_begin(params)

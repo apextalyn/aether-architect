@@ -49,8 +49,8 @@ of `control.lua`.
 
 - [Planner and blueprint recovery](game/planner_ui.lua) uses `__LOCALE__`,
   `__EXPECT_RECOVERY__`, and `__CHECKPOINT_RELOAD__`. The mining recovery
-  case still expects immediate delivery. In version 0.7.3, the test must
-  wait for the queued drill field to finish before checking for a saved blueprint.
+  case still expects immediate delivery. For 0.7.3 and later, wait for the
+  queued drill field to finish before checking for a saved blueprint.
 - [Mixed goals and blueprint books](game/planner_mixed.lua) uses
   `__MIXED_LOCALE__`, `__MIXED_RELOAD__`, and `__MIXED_AUTO_REPLAY__`.
   Setting `__MIXED_AUTO_REPLAY__` to `yes` also requires the

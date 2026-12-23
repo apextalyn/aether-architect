@@ -85,8 +85,7 @@ end
 
 -- Keep ranked choices, not just the fastest machine in each category:
 -- the leader may only accept a fixed recipe or have fewer item slots.
-local function build_machine_index(surface, force)
-	local buildable = protos.buildable_items(force)
+local function build_machine_index(surface, buildable)
 	local by_category = {}
 	for _, machine in pairs(prototypes.get_entity_filtered{ { filter = "crafting-machine" } }) do
 		if not machine.hidden and conditions_ok(machine.surface_conditions, surface) then
@@ -99,7 +98,7 @@ local function build_machine_index(surface, force)
 		end
 	end
 	for _, list in pairs(by_category) do table.sort(list, better_choice) end
-	return { by_category = by_category, by_recipe = {} }, buildable
+	return { by_category = by_category, by_recipe = {} }
 end
 
 -- A recipe may list several categories. Cache the best eligible machine
@@ -516,7 +515,8 @@ local function solve(params, retry)
 	local use_materials = params.material_routing == true
 	local material_auto = use_materials and params.material_auto == true
 	local opened = use_materials and {} or nil
-	local machines, buildable = build_machine_index(surface, force)
+	local buildable = params.buildable or protos.buildable_items(force)
+	local machines = build_machine_index(surface, buildable)
 	local by_product = build_recipe_index(force, surface)
 	local provided = params.provided or {}
 	local recipe_overrides = params.recipe_overrides or {}
@@ -537,6 +537,22 @@ local function solve(params, retry)
 	-- drill fields (resolved below, once recipe overrides can be read)
 	local mined = protos.mined_items(surface)
 
+	-- A selected spoil source replaces both automatic crafting and mining.
+	local spoil_from, spoil_picks = {}, {}
+	local chest = protos.chest_name(buildable, surface)
+	for name, item in pairs(prototypes.item or {}) do
+		local ok, res = pcall(function() return item.spoil_result end)
+		if ok and res and res.name then
+			local rk = key("item", res.name)
+			spoil_from[rk] = spoil_from[rk] or {}
+			table.insert(spoil_from[rk], name)
+			if chest and recipe_overrides[rk] == "spoil/" .. name then
+				spoil_picks[rk] = name
+			end
+		end
+	end
+	for _, list in pairs(spoil_from) do table.sort(list) end
+
 	-- OBTAINABLE HERE — the closure of what this planet yields on
 	-- its own (protos.native_items: ore, plants, trees, rocks, fish), what
 	-- the player provides or marks external, the planet's own fluids
@@ -553,18 +569,11 @@ local function solve(params, retry)
 		for k in pairs(external) do ob[k] = true end
 		for k in pairs(natives) do ob[k] = true end
 		for name in pairs(mined) do ob[key("item", name)] = true end
-		local spoil_src = {}
-		for name, item in pairs(prototypes.item or {}) do
-			local ok, res = pcall(function() return item.spoil_result end)
-			if ok and res and res.name then
-				local rk = key("item", res.name)
-				spoil_src[rk] = spoil_src[rk] or {}
-				table.insert(spoil_src[rk], key("item", name))
-			end
-		end
+		-- Revisit a blocked recipe only after its missing ingredient becomes available.
+		local waiting = {}
 		local keys = {}
 		for k in pairs(by_product) do keys[#keys + 1] = k end
-		for k in pairs(spoil_src) do
+		for k in pairs(spoil_from) do
 			if not by_product[k] then keys[#keys + 1] = k end
 		end
 		table.sort(keys)
@@ -575,19 +584,23 @@ local function solve(params, retry)
 				if not ob[k] then
 					local yes = false
 					for _, p in ipairs(by_product[k] or {}) do
+						local need = waiting[p.name]
+						if need and not ob[need] then goto next_recipe end
 						local psg = p.subgroup and p.subgroup.name
 						if psg ~= "fill-barrel" and psg ~= "empty-barrel"
 								and recipe_machine(machines, p) and net_output_per_craft(p, k) > EPS then
 							local all = true
 							for _, ing in pairs(p.ingredients) do
-								if not ob[key(ing.type, ing.name)] then all = false break end
+								local ik = key(ing.type, ing.name)
+								if not ob[ik] then waiting[p.name] = ik; all = false break end
 							end
 							if all then yes = true break end
 						end
+						::next_recipe::
 					end
 					if not yes then
-						for _, src in ipairs(spoil_src[k] or {}) do
-							if ob[src] then yes = true break end
+						for _, src in ipairs(spoil_from[k] or {}) do
+							if ob[key("item", src)] then yes = true break end
 						end
 					end
 					if yes then ob[k] = true changed = true end
@@ -800,22 +813,8 @@ local function solve(params, retry)
 
 	local demanded = {} -- non-provided item keys seen: candidate list domain
 
-	-- A selected spoil source replaces both automatic crafting and mining.
-	local spoil_from, spoil_picks = {}, {}
-	local chest = protos.chest_name(buildable, surface)
-	for name, item in pairs(prototypes.item or {}) do
-		local ok, res = pcall(function() return item.spoil_result end)
-		if ok and res and res.name then
-			local rk = key("item", res.name)
-			spoil_from[rk] = spoil_from[rk] or {}
-			table.insert(spoil_from[rk], name)
-			if chest and recipe_overrides[rk] == "spoil/" .. name then
-				spoil_picks[rk] = name
-				mined[res.name] = nil
-			end
-		end
-	end
-	for _, list in pairs(spoil_from) do table.sort(list) end
+	-- Only hide the deposit after computing what the planet can supply.
+	for k in pairs(spoil_picks) do mined[k:sub(6)] = nil end
 
 	-- MINING: a target that is an ore patch here gets a drill field
 	-- (scripts/miner.lua) — best electric drill, count from the rate. An
@@ -849,7 +848,7 @@ local function solve(params, retry)
 					machine_choices = drills, per_drill = per,
 					lane_load = total > nominal and load or nil,
 					nominal_per_drill = per < nominal and nominal or nil,
-					count = math.max(1, math.ceil(pending[k] / per - 1e-6)),
+					count = math.max(1, math.ceil(pending[k] / per - EPS)),
 					crafts_per_sec = pending[k],
 				}
 				pending[k] = nil
@@ -1577,11 +1576,11 @@ local function solve(params, retry)
 	while #topo < #list do
 		local pick
 		for i = 1, #list do
-			if not done[i] and indeg[i] == 0 and (not pick or i < pick) then pick = i end
+			if not done[i] and indeg[i] == 0 then pick = i break end
 		end
 		if not pick then -- recipe cycle (reprocessing): break at the smallest
 			for i = 1, #list do
-				if not done[i] and (not pick or i < pick) then pick = i end
+				if not done[i] then pick = i break end
 			end
 		end
 		done[pick] = true
@@ -1621,7 +1620,7 @@ local function solve(params, retry)
 				kind = "spoil", recipe = step.proto.name,
 				source_item = step.source_item,
 				machine = chest,
-				count = math.max(1, math.ceil(step.crafts / per - 1e-6)),
+				count = math.max(1, math.ceil(step.crafts / per - EPS)),
 				crafts_per_sec = step.crafts,
 				item = step.item,
 			})
@@ -1630,7 +1629,7 @@ local function solve(params, retry)
 			if not machine then error("no compatible machine for planned recipe: " .. step.proto.name, 0) end
 			local crafts_per_machine = effective_crafts(step.proto, machine)
 			local crafts = step.crafts
-			local count = math.max(1, math.ceil(crafts / crafts_per_machine - 1e-6))
+			local count = math.max(1, math.ceil(crafts / crafts_per_machine - EPS))
 			local exported, perishable, target_crafts = false, false, math.huge
 			local productivity = protos.prod_bonus(step.proto, machine, force)
 			for i, product in ipairs(step.proto.products) do
@@ -1643,25 +1642,6 @@ local function solve(params, retry)
 				local item = product.type == "item" and prototypes.item[product.name]
 				if item and item.get_spoil_ticks() > 0 then perishable = true end
 			end
-			-- Save a building only when it saves at least a tenth of the row
-			-- and the smaller plan still covers 95% without shared demand.
-			local all_external = not step.fuel
-			for _, ingredient in ipairs(step.proto.ingredients) do
-				if not missing[key(ingredient.type, ingredient.name)] then all_external = false break end
-			end
-			if not use_materials and all_external and not step.seeder and exported
-				and (not mode or mode == 0) and count >= 2 and count <= 10
-				and (count - 1) * crafts_per_machine >= crafts * 0.95
-				and not edges[step.item] and #step.proto.products == 1 then
-				count = count - 1
-				crafts = count * crafts_per_machine
-				for _, ingredient in ipairs(step.proto.ingredients) do
-					local k = key(ingredient.type, ingredient.name)
-					missing[k] = missing[k] - (step.crafts - crafts) * ingredient.amount
-					edges[k][step.proto.name] = edges[k][step.proto.name] - (step.crafts - crafts) * ingredient.amount
-				end
-			end
-
 			table.insert(result.steps, {
 				recipe = step.proto.name,
 				machine = machine.name,

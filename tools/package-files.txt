@@ -31,6 +31,8 @@ docs/releases/0.7.2-mod-portal.md
 docs/releases/0.7.2.md
 docs/releases/0.7.3-mod-portal.md
 docs/releases/0.7.3.md
+docs/releases/0.7.4-mod-portal.md
+docs/releases/0.7.4.md
 docs/social-preview.jpg
 src/aether-architect/LICENSE
 src/aether-architect/README.md

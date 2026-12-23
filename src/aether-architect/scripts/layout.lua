@@ -262,7 +262,7 @@ end
 
 -- Compact can omit space for poles on powered platforms, pair supply chests
 -- when the configured inserter is fast enough, and leave spare belt capacity.
-local function step_geometry(step, ctx, si)
+local function compute_step_geometry(step, ctx, si)
 	local mw, mh = protos.footprint(prototypes.entity[step.machine])
 	local recipe = step_recipe(step)
 	local cand = ctx and ctx.cand
@@ -1053,6 +1053,16 @@ local function step_geometry(step, ctx, si)
 		out_items = out_items, out_names = out_names }
 end
 
+-- Row planning, margins and drains read the same geometry within a candidate.
+local function step_geometry(step, ctx, si)
+	local cache = ctx and ctx.geos
+	if not cache or (si and ctx.cand and ctx.cand.demote and ctx.cand.demote[si]) then
+		return compute_step_geometry(step, ctx, si)
+	end
+	if not cache[step] then cache[step] = compute_step_geometry(step, ctx, si) end
+	return cache[step]
+end
+
 -- Supply and demand normally use the same trunk. Preserve the full routing
 -- margin when many parallel lanes and their joins compete for space.
 local EXTRA_MARGIN_LIMIT = 4
@@ -1103,7 +1113,7 @@ local function extra_trunks(steps, belt_ips)
 	local capacity = belt_ips * 1.02
 	local crowded = internal > MARGIN_X or combined > EXTRA_MARGIN_LIMIT * capacity
 	if crowded then peak = math.max(peak, combined) end
-	return math.max(0, math.ceil(peak / capacity) - 1), crowded
+	return math.max(0, math.ceil(peak / capacity) - 1), crowded, internal > 0
 end
 
 -- Routing margin scales with parallel trunks: each extra belt-width of a
@@ -1217,7 +1227,7 @@ function strip_mixed(steps, ctx)
 	end
 	local c2 = {}
 	for k, v in pairs(ctx) do c2[k] = v end
-	c2.externals = ext
+	c2.externals, c2.geos = ext, ctx.geos and {}
 	return mixed, c2
 end
 
@@ -2348,6 +2358,10 @@ function layout.geometry(steps, ctx)
 		error("compact-repairerror: injected Lua error in layout.geometry", 0)
 	end
 	local K = layout.consts(ctx)
+	-- The caller reuses its context across candidates, including failed attempts.
+	local local_ctx = { geos = {} }
+	for k, v in pairs(ctx) do local_ctx[k] = v end
+	ctx = local_ctx
 	local mixed, sctx = strip_mixed(steps, ctx)
 	local margin = plan_margin(steps, sctx)
 	-- classic inner basis (suggest_width's): the widest step's row
@@ -2422,8 +2436,8 @@ function layout.geometry(steps, ctx)
 	-- producing it passes flowable's other checks (a mixed east/west
 	-- delivery of one item merges into one trunk anyway).
 	local tracked
-	if cand.flow == "west" and cand.tracks
-		and layout.flood_count(steps, ctx) <= 1 then
+	local floodk = layout.flood_count(steps, ctx)
+	if cand.flow == "west" and cand.tracks and floodk <= 1 then
 		local spur_or_fuel = {}
 		for _, step in ipairs(steps) do
 			if step.fuel and step.fuel.per_craft > 0 then
@@ -2489,14 +2503,9 @@ function layout.geometry(steps, ctx)
 	-- excluded steps (D-003: without the export the exclusion reasons
 	-- are never verifiable to fire)
 	local flow_of, west_excluded = {}, nil
-	-- S11: the authoritative fused-pair map for THIS candidate at this
-	-- inner width (the same di_scan all_row_plans below re-derives from
-	-- identical inputs - one ctx, invariant 3; the block list mints
-	-- the di entries the stamp matches, exactly like the pair blocks).
-	local di_of
-	if cand.di then
-		di_of = layout.di_scan(steps, geos, cand, sctx, inner)
-	end
+	-- Use the same fused pairs for row planning and output direction.
+	local rows, short, pair_plans, di_of, extras, lanes_of, rpm_of =
+		all_row_plans(steps, inner, sctx, 0, cand.balanced)
 	if cand.flow == "west" then
 		for si2 = 1, #steps do
 			local demoted = cand.demote and cand.demote[si2]
@@ -2528,10 +2537,6 @@ function layout.geometry(steps, ctx)
 		for si2 in pairs(flow_of) do any_west = true break end
 		if any_west and west < 3 then west = 3 end
 	end
-	-- rows: per_row = floor(inner / pitch) capped by row_cap, bin-aligned
-	-- (all_row_plans with width = inner and no margin); A4 balances them
-	local rows, short, pair_plans, _, extras, lanes_of, rpm_of =
-		all_row_plans(steps, inner, sctx, 0, cand.balanced)
 	-- V14's forecast: the items whose producer rows leave a consumer bin
 	-- short, and the steps consuming them on a belt (whose row sizes made
 	-- those bins: the engine keeps them greedy)
@@ -2588,7 +2593,6 @@ function layout.geometry(steps, ctx)
 	-- lane races the pickup inserters and starves one producer; S4 G-NOREG
 	-- platform thruster fuel) and the classic channel rows that give the
 	-- feed zone its room.
-	local floodk = layout.flood_count(steps, ctx)
 	local profile = cand.chan and cand.chan.profile
 	local b1 = profile ~= nil and profile ~= "classic" and floodk <= 1
 	local chans, b1_bottom
@@ -2829,9 +2833,8 @@ end
 -- ({ si, k, n, h }); returns chans (chans[i] = rows above block i; for
 -- i = 1 the top channel, or after_mixed below a sushi loop) and the rows
 -- below the last block. Per block, what the routes and pipes need:
---   top        1 if the first block has a routed sink (or a seeder's junk
---              stubs, which climb out through their gap columns), 2 with
---              routed spur sinks, else 0; with a sushi loop 1 (after_mixed;
+--   top        1 for a routed sink, external spur or seeder junk stubs,
+--              2 for routed spur sinks, else 0; with a sushi loop 1 (after_mixed;
 --              the loop needs nothing above it)
 --   escape     2 below a fluid_out block whose internal fluid ingredient
 --              escapes under its export header (pipes at r_out+1..+2)
@@ -2865,7 +2868,8 @@ local function channel_requirements(steps, si, geo, ctx, primed, targets, nrows,
 	local f = {
 		near = #geo.ings >= 1 and routed(1),
 		far = geo.two and not geo.chest_pair and routed(2),
-		spur = geo.spur and routed(geo.spur_i or 3),
+		-- An external spur needs one underground entrance, an internal spur also needs a turn.
+		spur = geo.spur and (routed(geo.spur_i or 3) and 2 or 1),
 		prime = (geo.catalyst and not geo.catalyst.partial
 			and primed["item/" .. geo.catalyst.name]) and true or false,
 	}
@@ -3050,16 +3054,10 @@ function layout.channels(steps, geos, rows, list, ctx, mixed, chan, will_drain, 
 				v = 0
 			end
 		end
-		if f.spur and v < 2 then v = 2 end
-		-- S8a (DESIGN 4.6): a mirrored pair whose step rides a spur feeds
-		-- its LOWER spur sink (dir = north) from the channel BELOW the
-		-- block by the mirrored comb at the same x - that boundary needs
-		-- the same 2 rows as the one above (C = 2 on both sides). The
-		-- spur must be router-fed (F.spur: not an external chest spur).
+		if f.spur then v = math.max(v, f.spur) end
+		-- Mirrored lower rows feed from below.
 		local prevb = list[i - 1]
-		if prevb and prevb.pair and F(prevb.si).spur and v < 2 then
-			v = 2
-		end
+		if prevb and prevb.pair then v = math.max(v, F(prevb.si).spur or 0) end
 		local o = over[b.si .. "." .. b.k]
 		if o and o > v then v = o end
 		chans[i] = v
@@ -3071,12 +3069,7 @@ function layout.channels(steps, geos, rows, list, ctx, mixed, chan, will_drain, 
 		bottom = stub_below(n)
 		if will_drain and bottom < 2 then bottom = 2 end
 		if F(list[n].si).escape and bottom < 2 then bottom = 2 end
-		-- S8a (DESIGN 4.6): mirror of the f.spur rule for the LAST block -
-		-- a spur pair's lower half is fed from the channel below, so the
-		-- bottom boundary carries the comb's feed rows too.
-		if list[n].pair and F(list[n].si).spur and bottom < 2 then
-			bottom = 2
-		end
+		if list[n].pair then bottom = math.max(bottom, F(list[n].si).spur or 0) end
 		-- a lane2-packed block's B sink and near feeder climb
 		-- from the channel BELOW it (the junction walls the margin's
 		-- feed rows off from above); the last block needs that row too
@@ -3169,7 +3162,8 @@ function layout.compact_facts(steps, ctx)
 	-- extra trunks at the candidate's trunk-bin cap (bins open past
 	-- cap * 1.02, layout.bin_cap)
 	local cap = layout.bin_cap(sctx.belt_ips, cand.u and cand or nil) or 0
-	f.extra = extra_trunks(steps, cap)
+	local extra, _, internal = extra_trunks(steps, cap)
+	f.extra, f.internal = extra, internal
 	f.drains = layout.needs_drain(steps, sctx)
 	f.spoily = layout.needs_drain_spoily(steps, sctx)
 	return f
@@ -3644,17 +3638,17 @@ function layout.stamp(params)
 			x=port_x,y=port_y,direction=port_direction,rate=rate}
 	end
 
-	-- Infinity loader (Editor Extensions) at a raw-input belt's west tail:
-	-- feeds a fully compressed belt of the item from nothing.
-	local function input_loader(item_name, r, right, rate)
-		-- One local row input, extended only across the existing routing margin.
+	-- A standalone row needs no branch in the west margin. Keep the approach clear.
+	local function input_loader(item_name, r, right, rate, lead)
+		local start = lead and math.max(x0, bx - lead) or x0
 		for x=x0,bx-1 do
-			put(belt,x+0.5,r+0.5,east);block(x,r)
+			if x >= start then put(belt,x+0.5,r+0.5,east) end
+			block(x,r)
 		end
 		block(right+1,r)
 		plan.loaders=plan.loaders+1
 		plan.supply_ports[#plan.supply_ports+1]={type="item",name=item_name,
-			x=x0,y=r,direction=east,rate=rate,tail=math.min(bx+4,right-1)}
+			x=start,y=r,direction=east,rate=rate,tail=math.min(bx+4,right-1)}
 	end
 
 	-- Channel pole rows span only their adjacent blocks (right_limit), not
@@ -3998,8 +3992,8 @@ function layout.stamp(params)
 	-- drain columns will claim the three outermost east columns (plus
 	-- the underground approach at x1-4): output-belt run-outs must stop
 	-- west of them, exactly like the fluid headers and spur drains
-	local will_drain = layout.needs_drain(params.steps, geo_ctx)
-	if compact then will_drain = G.will_drain end
+	local will_drain
+	if compact then will_drain = G.will_drain else will_drain = layout.needs_drain(params.steps, geo_ctx) end
 	-- compact: G's row plans (sized with G's inner width and one ctx)
 	local row_plans, extras, lanes, rpm
 	if compact then
@@ -4129,6 +4123,11 @@ function layout.stamp(params)
 		-- (the port test below excludes them); input belts never extend
 		-- (invariant 7).
 		local row_sizes = row_plans[si]
+		local final_row = sole_product and #row_sizes == 1 and not consumed[out_product.name]
+			and not will_drain and not geo_ctx.heating
+		-- Keep paired labels clear of the pole and inserter beside the first machine.
+		local lead = final_row and #params.steps == 1 and not geo.extended
+			and #geo.fluid_names == 0 and (two and 3 or 1)
 		local head_x
 		if compact and cand.heads == "aligned" then
 			local maxn = 0
@@ -4163,6 +4162,7 @@ function layout.stamp(params)
 			-- extras stamp once per row (machine 0's iteration), not per
 			-- machine
 			local header_dropped = false
+			local first_drop
 			-- this row-block's craft rate, for trunk partitioning (parallel
 			-- belts when a flow exceeds one belt's throughput)
 			local row_crafts = row_cpm() * n
@@ -4242,7 +4242,7 @@ function layout.stamp(params)
 					if crossing ~= "gap" then cells[#cells + 1] = {x = x, y = r} end
 				end
 				if externals[item_key] then
-					input_loader(item_name, r, last_pick, row_crafts * (amount or 1))
+					input_loader(item_name, r, last_pick, row_crafts * (amount or 1), lead)
 				elseif not packed3 then
 					plan.sinks[#plan.sinks + 1] = { item = item_key,
 						cells = cells, serve_x = serve_x,
@@ -5227,6 +5227,7 @@ function layout.stamp(params)
 					block(oc, r_outins)
 					slot("out", inserter, oc, r_outins)
 				end
+				if i == 0 then first_drop = oc end
 				-- catalyst re-pickup: the loop closes AT the machine — a
 				-- REVERSE inserter one cell downstream of the drop lifts the
 				-- catalyst share back off the output belt (still fresh; a
@@ -5416,6 +5417,8 @@ function layout.stamp(params)
 			if head_x then
 				out_right = head_x
 			end
+			-- A single final row needs a pickup point, with no merge past the last drop.
+			if final_row then out_right = math.min(out_right, last_drop + 1) end
 			if item_side then
 				out_right = math.min(right + 1, x1 - (will_drain and 11 or 8))
 				assert(out_right >= last_drop, "material splitter has no clear run-out: " .. item_side.key)
@@ -5444,7 +5447,7 @@ function layout.stamp(params)
 				-- registration).
 				if part ~= "lower" then
 					local port_from = bx + drop_off
-					for x = bx - 2, right do
+					for x = bx - 2, final_row and last_drop or right do
 						put(belt, x + 0.5, r_out + 0.5, west_dir)
 						block(x, r_out)
 						cells[#cells + 1] = { x = x, y = r_out,
@@ -5459,7 +5462,9 @@ function layout.stamp(params)
 						heat_crossing[x - 1], heat_crossing[x], heat_crossing[x + 1] = "input", "gap", "output"
 					end
 				end
-				for x = bx, out_right do
+				-- Nothing feeds the tiles before the first drop on a plain product row.
+				local start = final_row and first_drop or bx
+				for x = start, out_right do
 					local crossing = heat_crossing[x]
 					belt_with_heat_gap(x, r_out, crossing)
 					if x >= first_src and crossing ~= "gap" then
@@ -6427,15 +6432,12 @@ function layout.stamp(params)
 		end
 	end
 
-	-- far-left pole column ties the channel rows into one grid (compact:
-	-- only on cells the stamp left free, a narrow west margin may hold an
-	-- input loader there, and inside the area: a B1 area ends at the last
-	-- boundary, where y_used may be the row past it)
+	-- The west edge may already carry an external belt.
 	if pole then
-		for py = y0, y_used, POLE_SPACING do
-			if not ((compact or plan.extended_feeds) and (blocked_set[x0 .. ":" .. py] or py >= y1)) then
-			put(pole, x0 + 0.5, py + 0.5)
-			block(x0, py)
+		for py = y0, math.min(y_used, y1 - 1), POLE_SPACING do
+			if not blocked_set[x0 .. ":" .. py] then
+				put(pole, x0 + 0.5, py + 0.5)
+				block(x0, py)
 			end
 		end
 	end
@@ -6684,90 +6686,9 @@ end
 -- margin. Supply/wire reach are 2.0 METHODS (quality-parameterized) —
 -- the attribute spellings don't exist on LuaEntityPrototype.
 function layout.prune_poles(surface, area)
-	local poles, tiles = {}, {}
-	for _, e in pairs(surface.find_entities_filtered{ area = area }) do
-		-- ghost_* RAISES on non-ghosts ("Entity is not ghost.") — gate on
-		-- the type, never read-and-fall-through
-		local is_ghost = e.type == "entity-ghost"
-		local etype = is_ghost and e.ghost_type or e.type
-		if etype == "electric-pole" then
-			local proto = prototypes.entity[is_ghost and e.ghost_name or e.name]
-			local ok_s, supply = pcall(function()
-				return proto.get_supply_area_distance() end)
-			local ok_w, reach = pcall(function()
-				return proto.get_max_wire_distance() end)
-			poles[#poles + 1] = {
-				e = e,
-				x = math.floor(e.position.x), y = math.floor(e.position.y),
-				supply = math.floor(ok_s and supply or 3),
-				reach = ok_w and reach or 9,
-			}
-		elseif etype == "inserter" or etype == "assembling-machine"
-			or etype == "furnace" or etype == "mining-drill" then
-			local bb = e.bounding_box
-			for x = math.floor(bb.left_top.x + 0.01),
-				math.ceil(bb.right_bottom.x - 0.01) - 1 do
-				for y = math.floor(bb.left_top.y + 0.01),
-					math.ceil(bb.right_bottom.y - 0.01) - 1 do
-					tiles[#tiles + 1] = { x = x, y = y }
-				end
-			end
-		end
-	end
-	local useful = {}
-	for pi, p in ipairs(poles) do
-		for _, t in ipairs(tiles) do
-			if math.abs(t.x - p.x) <= p.supply
-				and math.abs(t.y - p.y) <= p.supply then
-				useful[pi] = true
-				break
-			end
-		end
-	end
-	local alive = {}
-	for pi in ipairs(poles) do alive[pi] = true end
-	local function one_grid()
-		local start
-		for pi in ipairs(poles) do
-			if alive[pi] and useful[pi] then start = pi break end
-		end
-		if not start then return true end
-		local seen, q = { [start] = true }, { start }
-		while #q > 0 do
-			local a = poles[table.remove(q)]
-			for j, b in ipairs(poles) do
-				if alive[j] and not seen[j] then
-					local dx, dy = a.x - b.x, a.y - b.y
-					local r = math.min(a.reach, b.reach)
-					if dx * dx + dy * dy <= r * r then
-						seen[j] = true
-						q[#q + 1] = j
-					end
-				end
-			end
-		end
-		for pi in ipairs(poles) do
-			if alive[pi] and useful[pi] and not seen[pi] then return false end
-		end
-		return true
-	end
-	local pruned, changed = 0, true
-	while changed do
-		changed = false
-		for pi, p in ipairs(poles) do
-			if alive[pi] and not useful[pi] then
-				alive[pi] = false
-				if one_grid() then
-					p.e.destroy()
-					pruned = pruned + 1
-					changed = true
-				else
-					alive[pi] = true
-				end
-			end
-		end
-	end
-	return pruned
+	local ps = layout.prune_begin(surface, area)
+	layout.prune_step(ps)
+	return ps.pruned
 end
 
 -- Prune poles in batches so generation can resume on the next tick.
@@ -6821,7 +6742,7 @@ function layout.prune_begin(surface, area)
 	local alive = {}
 	for pi in ipairs(poles) do alive[pi] = true end
 	return { poles = poles, useful = useful, alive = alive, pi = 1,
-		changed = false, pruned = 0, checks = 0 }
+		pruned = 0, checks = 0 }
 end
 
 local function prune_one_grid(ps)
@@ -6856,14 +6777,8 @@ function layout.prune_step(ps, budget)
 		for _, neighbours in ipairs(ps.adj) do ps.work = ps.work + #neighbours end
 	end
 	local calls = budget and math.max(1, math.floor(budget * 8 / math.max(1, ps.work)))
-	while true do
-		if ps.pi > n then
-			-- prune_poles' `while changed`: another sweep after one that
-			-- removed a pole
-			if not ps.changed then return true end
-			ps.changed = false
-			ps.pi = 1
-		end
+	-- Once a relay is essential, further deletions cannot reconnect its clients.
+	while ps.pi <= n do
 		local pi = ps.pi
 		local p = poles[pi]
 		if ps.alive[pi] and not ps.useful[pi] then
@@ -6876,13 +6791,13 @@ function layout.prune_step(ps, budget)
 			if prune_one_grid(ps) then
 				p.e.destroy()
 				ps.pruned = ps.pruned + 1
-				ps.changed = true
 			else
 				ps.alive[pi] = true
 			end
 		end
 		ps.pi = pi + 1
 	end
+	return true
 end
 
 -- REDUNDANT POLE PRUNE (stage S4; compact exact poles, after

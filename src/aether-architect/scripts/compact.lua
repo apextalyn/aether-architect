@@ -339,12 +339,8 @@ function compact.seeds_begin(args, P, F, u)
 	-- S4: every width with every B1 channel profile (one margin seed each)
 	local profiles = F.channels and compact.PROFILES or { "classic" }
 	if flood then profiles = { "classic" } end
-	-- S7c (DESIGN 4.5): tracks is a searched knob like pairs and flow -
-	-- off/on crossed with every width and channel profile. A plan with
-	-- nothing to track produces the identical geometry either way
-	-- (layout.geometry gates tracks on tracked flows), and chan_sig's
-	-- dedup drops the duplicate seed.
-	local trackknob = (F.tracks and F.flow) and { false, true } or { false }
+	-- With no internally supplied items the two track choices are identical.
+	local trackknob = (F.tracks and F.flow and facts.internal) and { false, true } or { false }
 	-- Keep paired and unpaired seeds only when the layout can stamp a pair.
 	local cross = F.spur_pair and F.spur_cross ~= false
 	if cross then
@@ -988,6 +984,7 @@ function EV.metrics(job, args, P, ev)
 	rec.usable_classic = rec.comparable_classic
 		and (not rec.lane_worst or rec.lane_worst * job.st.u <= 1.00005)
 	rec.W, rec.H, rec.WH = built.w, built.h, built.w * built.h
+	rec.pred_area = built.geometry and built.geometry.pred_area
 	rec.west_excluded = built.geometry and built.geometry.west_excluded
 	rec.expansions = built.routes and built.routes.expansions
 	rec.budget_exhausted = built.routes and built.routes.budget_exhausted
@@ -2742,14 +2739,8 @@ function PHASE.P2(job, args, P)
 		local limit = rec.A * (1 + compact.EPSILON) / (c.lane2 and (1 - compact.L2_MARGIN) or 1)
 		job.area_limit = math.min(job.area_limit or limit, limit)
 	end
-	if rec.ok and rec.A then
-		local okg, G = pcall(layout.geometry, args.result.steps,
-			P.compact_ctx(a, c))
-		if not okg then
-			log_bug(c.key, "prediction: " .. tostring(G))
-		elseif not job.best_pred or G.pred_area < job.best_pred then
-			job.best_pred = G.pred_area
-		end
+	if rec.ok and rec.pred_area and (not job.best_pred or rec.pred_area < job.best_pred) then
+		job.best_pred = rec.pred_area
 	end
 	advance(job)
 end

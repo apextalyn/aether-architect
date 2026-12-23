@@ -15,7 +15,7 @@
 
 <p align="center">
   <a href="https://github.com/apextalyn/aether-architect/actions/workflows/offline.yml"><img src="https://github.com/apextalyn/aether-architect/actions/workflows/offline.yml/badge.svg?branch=main&amp;event=push" alt="Offline CI on main"></a>
-  <a href="https://github.com/apextalyn/aether-architect/releases/tag/v0.7.3"><img src="assets/release-badge.svg" alt="Release v0.7.3"></a>
+  <a href="https://github.com/apextalyn/aether-architect/releases/tag/v0.7.4"><img src="assets/release-badge.svg" alt="Release v0.7.4"></a>
   <a href="#install"><img src="assets/factorio-badge.svg" alt="Factorio 2.1"></a>
   <a href="LICENSE"><img src="assets/license-badge.svg" alt="Code license MIT"></a>
 </p>
@@ -43,19 +43,20 @@ Requires **Factorio 2.1**. Space Age is optional.
 
 - In **Mods → Explore**, search for **Aether Architect** and select **Install**.
   You can also find the mod on the [Factorio Mod Portal](https://mods.factorio.com/mod/aether-architect).
-- To install manually, download the [v0.7.3 mod ZIP](https://github.com/apextalyn/aether-architect/releases/download/v0.7.3/aether-architect_0.7.3.zip),
+- To install manually, download the [v0.7.4 mod ZIP](https://github.com/apextalyn/aether-architect/releases/download/v0.7.4/aether-architect_0.7.4.zip),
   place it in your Factorio mods folder without extracting it, and enable
   **Aether Architect** in **Mods → Manage**.
 
-Before updating to v0.7.3, finish or cancel running builds. The update cancels
-unfinished builds without restarting them. Your targets, compatible settings,
-and finished blueprints and books waiting for delivery carry over.
+Before updating from v0.7.3 to v0.7.4, finish or cancel running builds.
+The update cancels unfinished builds without restarting them. Your targets,
+compatible settings, and finished blueprints and books waiting for delivery
+carry over.
 
 To update in game, open **Mods → Updates**, select **Aether Architect**, and
 choose **Update selected**.
 
-[v0.7.3 release notes](docs/releases/0.7.3.md) ·
-[Guide for v0.7.3](https://github.com/apextalyn/aether-architect/blob/v0.7.3/src/aether-architect/README.md) ·
+[v0.7.4 release notes](docs/releases/0.7.4.md) ·
+[Guide for v0.7.4](https://github.com/apextalyn/aether-architect/blob/v0.7.4/src/aether-architect/README.md) ·
 [Changelog](src/aether-architect/changelog.txt)
 
 ## Use
@@ -68,6 +69,10 @@ choose **Update selected**.
 3. Under **Layout**, choose **Classic** or **Compact** and select **Create blueprint**.
    Place the blueprint, supply power, connect the marked inputs, and keep the
    outputs clear.
+
+With **Reserve** set to **Off**, the planner sizes each step for the full
+target. To apply the corrected rates to an older design, calculate the plan
+again and create a new blueprint.
 
 **Classic** builds the standard layout. **Compact** compares verified layouts
 and uses Classic if none offers a practical improvement.

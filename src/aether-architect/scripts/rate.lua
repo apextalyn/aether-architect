@@ -311,7 +311,7 @@ function rate.apply(args, surface, area, plan, belt_set, output_ports)
 			-- Perishable intermediates cannot use a full belt as a reserve.
 			-- Give them a small replenishment margin for spoilage and bursts.
 			local target_crafts = step.rate_target_crafts
-			local margin = target_crafts and target_crafts * 0.01 or step.crafts_per_sec * 0.15
+			local margin = target_crafts and 0 or step.crafts_per_sec * 0.15
 			local tolerance = target_crafts and target_crafts * 0.05 or step.crafts_per_sec * 0.20
 			local desired = step.crafts_per_sec + margin
 			local reason = "machine-count"
@@ -333,10 +333,14 @@ function rate.apply(args, surface, area, plan, belt_set, output_ports)
 					local duty = (per_machine - excess / clocks) / physical
 					local period = step.rate_perishable and MIN_PERIOD
 						or math.min(MAX_PERIOD, math.max(MIN_PERIOD, math.ceil(25 / duty)))
-					local on = math.min(period, math.ceil(period * duty))
+					local on = math.max(1, math.min(period, math.ceil(period * duty - 1e-9)))
+					-- Throttle the downstream machine so full-speed inserters get a clear lane.
+					local flow = transport_limited and plan.flows[step.item]
+					local west = flow and #flow.sources == 1 and flow.sources[1].dir == direction.west
 					local added = 0
-					for i = #machines, 1, -1 do
+					for j = 1, #machines do
 						if added == clocks then break end
+						local i = west and j or #machines - j + 1
 						if on < period and add_clock(surface, args.created, area,
 							args.force, machines[i], period, on, args.result.global_power, protected) then
 							added = added + 1
