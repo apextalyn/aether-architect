@@ -1,7 +1,12 @@
 # Security policy
 
-[Contributing](CONTRIBUTING.md) · [Русский](SECURITY_RU.md)
+**English** · [Русский](https://github.com/apextalyn/aether-architect/blob/main/docs/SECURITY_RU.md)
 
-Security fixes target the latest release and the current `main` branch.
+Security fixes target the latest release and the `main` branch.
 
-[Report vulnerabilities privately on GitHub](https://github.com/apextalyn/aether-architect/security/advisories/new). Include the affected mod and Factorio versions, steps to reproduce the issue, and its impact. Review any attachments for credentials or personal information before sending.
+[Report a vulnerability privately on GitHub](https://github.com/apextalyn/aether-architect/security/advisories/new).
+Include the mod and Factorio versions, steps to reproduce the issue, and its
+impact. Remove credentials and personal information from attachments before
+sending them.
+
+For other bugs and feature requests, see [Contributing](https://github.com/apextalyn/aether-architect/blob/main/docs/CONTRIBUTING.md).

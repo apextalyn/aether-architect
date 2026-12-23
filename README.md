@@ -22,69 +22,86 @@
 
 <p align="center">
   <a href="#install">Install</a> ·
-  <a href="#use">Play</a> ·
+  <a href="#use">Use</a> ·
   <a href="#development">Development &amp; API</a>
 </p>
 
 <p align="center">
   <img src="assets/screenshots/planner.png" width="610" alt="Planner for 120 electronic circuits per minute, with Settings open and Material routing set to Standard">
   <br>
-  <em>In-game planner</em>
+  <em>Planning 120 electronic circuits per minute</em>
 </p>
 
-The planner uses unlocked recipes and prefers machines you can build on your
-current surface. It warns you if a plan needs a machine you cannot craft yet. Classic
-builds the standard layout. Compact compares verified layouts and uses Classic
-if it finds no practical improvement. The planner supports English and Russian.
+Choose a product and a target rate. The planner uses unlocked recipes that
+work on your current surface. It prefers machines you can craft and warns
+you if the plan needs a machine you cannot craft yet. You can still plan
+ahead. The interface is available in English and Russian.
 
 ## Install
 
 Requires **Factorio 2.1**. Space Age is optional.
 
-- **In game:** Open **Mods → Explore**, search for **Aether Architect**, and select
-  **Install**. See the [Factorio Mod Portal](https://mods.factorio.com/mod/aether-architect).
-- **Manually:** Download the [v0.7.3 mod ZIP](https://github.com/apextalyn/aether-architect/releases/download/v0.7.3/aether-architect_0.7.3.zip),
-  place it in your Factorio mods folder without extracting it, and enable the mod.
+- In **Mods → Explore**, search for **Aether Architect** and select **Install**.
+  You can also find the mod on the [Factorio Mod Portal](https://mods.factorio.com/mod/aether-architect).
+- To install manually, download the [v0.7.3 mod ZIP](https://github.com/apextalyn/aether-architect/releases/download/v0.7.3/aether-architect_0.7.3.zip),
+  place it in your Factorio mods folder without extracting it, and enable
+  **Aether Architect** in **Mods → Manage**.
 
 Before updating to v0.7.3, finish or cancel running builds. The update cancels
-unfinished builds without restarting them. Goals, compatible settings, and finished
-blueprints and books waiting for delivery stay available.
+unfinished builds without restarting them. Your targets, compatible settings,
+and finished blueprints and books waiting for delivery carry over.
+
+To update in game, open **Mods → Updates**, select **Aether Architect**, and
+choose **Update selected**.
 
 [v0.7.3 release notes](docs/releases/0.7.3.md) ·
 [Guide for v0.7.3](https://github.com/apextalyn/aether-architect/blob/v0.7.3/src/aether-architect/README.md) ·
-[Mod changelog](src/aether-architect/changelog.txt)
-
-For remote builds in v0.7.3, always use a separate, disposable `stamp_surface`.
-An empty area on a live surface is not enough. See the
-[API guide](src/aether-architect/README.md#remote-builds).
+[Changelog](src/aether-architect/changelog.txt)
 
 ## Use
 
-1. Open **Aether Architect planner** from the shortcut bar. Add a product and
-   its target rate.
-2. In **Settings**, choose belts, inserters, or the number of segments. Select
-   **Calculate** to review the plan. Recalculate if you change these settings.
-3. Choose **Classic** or **Compact** and select **Create blueprint**. Place it,
-   supply power, connect the marked inputs, and keep the outputs clear.
+1. Open **Aether Architect planner** from the shortcut bar. Select **Add product**,
+   choose a product, and enter the target rate.
+2. In **Settings**, choose the belt, inserter, reserve, and number of segments.
+   Select **Calculate** to review recipes, machines, and external inputs.
+   Recalculate after changing these settings.
+3. Under **Layout**, choose **Classic** or **Compact** and select **Create blueprint**.
+   Place the blueprint, supply power, connect the marked inputs, and keep the
+   outputs clear.
 
-For several drill fields or mixed mining and manufacturing, select **Calculate**
-and then **Create blueprint book**. Place the layouts separately and connect
-the factory's marked inputs yourself. The planner builds drill fields over
-several ticks. Exporting a large blueprint can still briefly pause the game.
+**Classic** builds the standard layout. **Compact** compares verified layouts
+and uses Classic if none offers a practical improvement.
+
+For multiple drill fields or a mix of mining and manufacturing, select
+**Calculate**, then **Create blueprint book**. Place each drill field over
+its deposit. Place the factory separately and connect its inputs yourself.
+
+The planner builds drill fields over several ticks, so you can cancel generation
+while it runs. Exporting a large blueprint can still briefly pause the game.
 
 The [player guide on `main`](src/aether-architect/README.md) covers placement,
-shifted labels, and segmented plans. See [material routing details](docs/MATERIAL_ROUTING.md)
-for routing modes and their limits.
+offset labels, and segmented plans. The [material routing guide](docs/MATERIAL_ROUTING.md)
+explains when you can reuse co-products.
 
 ### Example factory
 
+The example in the planner targets 120 electronic circuits per minute.
+Supply 3 copper plates and 2 iron plates per second at the marked inputs.
+The upper machines make copper cable and the lower machines make circuits.
+To check the actual output, let the factory warm up and count circuits over
+several production cycles.
+
 <p align="center">
-  <img src="assets/screenshots/factory.png" width="520" alt="Classic factory with marked input and output belts">
+  <img src="assets/screenshots/factory.png" width="520" alt="Copper and iron plates enter on the left. Electronic circuits leave at the lower right.">
   <br>
-  <em>Classic factory in Factorio Sandbox with a target of 120 electronic circuits per minute</em>
+  <em>Classic layout in Factorio Sandbox</em>
 </p>
 
 ## Development
+
+For remote builds, use a separate, disposable `stamp_surface`. Factory builds
+copy properties from `plan_surface` to the entire `stamp_surface` and clear
+the build area. Never use a live game surface, even if the area is empty.
 
 - [Contributing](docs/CONTRIBUTING.md) · [Build and test](docs/BUILD.md)
 - [Remote builds API](src/aether-architect/README.md#remote-builds)

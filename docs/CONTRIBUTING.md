@@ -2,110 +2,135 @@
 
 **English** · [Русский](https://github.com/apextalyn/aether-architect/blob/main/docs/CONTRIBUTING_RU.md)
 
-Open an [issue](https://github.com/apextalyn/aether-architect/issues) for a
-bug or feature request. For a planner bug, include the mod and Factorio
-versions, enabled mods, the surface, and the target products and rates.
-A small blueprint string or the report from **Settings → Save diagnostics**
-helps when it illustrates the problem. Review attachments before sharing.
-Send security reports [privately](https://github.com/apextalyn/aether-architect/blob/main/docs/SECURITY.md).
+## Report a problem
 
-Keep pull requests focused and include the checks you ran. The Factorio
-mod lives in `src/aether-architect/`, the Python tooling in `tools/`, and
-the tests in `tests/`.
+[Open an issue](https://github.com/apextalyn/aether-architect/issues) to report a bug or suggest a feature.
+[Report security vulnerabilities privately](https://github.com/apextalyn/aether-architect/blob/main/docs/SECURITY.md).
+
+For a planner bug, include the Factorio and mod versions, the enabled mods,
+the surface, and the target products and rates. Describe what you expected,
+what happened, and how to reproduce it. If it helps, attach a short blueprint
+string or a report from **Settings → Save diagnostics**. Review attachments
+before sharing them.
 
 ## Build and test
 
-Start with the [build guide](https://github.com/apextalyn/aether-architect/blob/main/docs/BUILD.md#build) and run its offline checks.
-It also covers [release verification](https://github.com/apextalyn/aether-architect/blob/main/docs/BUILD.md#verify-a-release),
-[isolated Factorio profiles](https://github.com/apextalyn/aether-architect/blob/main/docs/BUILD.md#test-in-factorio),
-[LuaLS diagnostics](https://github.com/apextalyn/aether-architect/blob/main/docs/BUILD.md#check-lua), and
-[queue timing comparisons](https://github.com/apextalyn/aether-architect/blob/main/docs/BUILD.md#compare-queue-timings). Use the
-[test harness inventory](https://github.com/apextalyn/aether-architect/blob/main/tests/README.md) to choose checks for the
-behavior you changed.
+Keep each pull request focused on one change. Describe the checks you ran
+and their results. The mod is in `src/aether-architect/`, the Python tools
+are in `tools/`, and the tests are in `tests/`.
+
+1. Follow the [build guide](https://github.com/apextalyn/aether-architect/blob/main/docs/BUILD.md#build) and run the offline tests.
+2. For Lua changes, [compare LuaLS diagnostics](https://github.com/apextalyn/aether-architect/blob/main/docs/BUILD.md#check-lua).
+   Choose the [test harnesses](https://github.com/apextalyn/aether-architect/blob/main/tests/README.md) that cover the
+   changed behavior and run them in
+   [isolated Factorio profiles](https://github.com/apextalyn/aether-architect/blob/main/docs/BUILD.md#test-in-factorio).
+3. For changes to generation speed or scheduling,
+   [compare queue timings](https://github.com/apextalyn/aether-architect/blob/main/docs/BUILD.md#compare-queue-timings).
+   For changes to production rates,
+   [measure output in a placed factory](https://github.com/apextalyn/aether-architect/blob/main/docs/BUILD.md#external-supply-and-throughput).
 
 ## Remote interface
 
+Use a separate, disposable `stamp_surface`. Factory builds copy properties
+from `plan_surface` to the entire `stamp_surface` and clear the build area.
+Never pass a live game surface, even if the area is empty.
 See [Remote builds](https://github.com/apextalyn/aether-architect/blob/main/src/aether-architect/README.md#remote-builds)
-for arguments, job types, and result fields. Always use a separate,
-disposable `stamp_surface`. Factory builds copy properties from
-`plan_surface` to the whole `stamp_surface` and clear the build area. Do not
-pass a live game surface, even if the build area is empty.
+for arguments, job types, and result fields.
 
 ## Editorial style
 
-Use plain, natural language. Say what happens and what the reader can do.
-Keep technical detail where it helps the reader. Use descriptive names for
-modules, functions, and variables. Keep identifiers that saves, interfaces,
-or diagnostics rely on. Use comments to explain a constraint or decision.
+Write in plain language. Tell the reader what happens and what they can do.
+Put player instructions and limits in the user guides and testing steps in
+the build guide. Keep technical details that help the reader make a decision.
 
-English is the source of truth for all documentation. Update the English page
-first, then translate it into Russian. Keep the same sections, facts, commands,
-examples, links, captions, and limits. Do not add information absent from the
-English version. Link to pages in the same language except for the language
-switch or shared English-language references and publication artifacts.
+Choose descriptive names for modules, functions, and variables. Keep identifiers
+that saves, interfaces, or diagnostics rely on. Use comments to explain a
+constraint or decision.
 
-Use the repository as the source of truth for public materials. Keep GitHub
-and the Factorio Mod Portal consistent in descriptions, features, terminology,
-screenshots, and release information. Adapt content to each platform without
-changing its meaning. Publish the same installation ZIP on both platforms.
-For an authorized release, publish the commit, tag, release notes, and verified
-ZIP on GitHub first. Verify the tag and downloadable ZIP, then update the Mod
-Portal from that release using the same ZIP, descriptions, and screenshots.
-Verify the portal version and ZIP checksum against GitHub after publication.
-If the checksums differ, investigate before publishing another version. Never
-replace a published ZIP with a different build of the same version.
-Keep shared sections in the same order. On the Mod Portal, let paragraphs
-wrap naturally.
+### English and Russian
 
-Use this sentence as the main English public description.
+- Update the English version first. Translate the same sections, facts, commands,
+  examples, captions, links, and limits into Russian in the same order. Add new
+  information to the English original before translating it.
+- Use American English and sentence case for headings. In Russian guides,
+  address the reader directly. Use neutral, impersonal wording in Russian
+  change summaries. Preserve dates, measurements, and links.
+- Use one page title and nest headings in order. Keep section names, list
+  structure, and indentation consistent. Choose descriptive link text.
+  Link to pages in the reader's language except for the language switch,
+  shared English references, and release materials.
+- Put the exact names of controls in **bold**. After a text change, check the
+  affected strings in both languages, exported blueprint names and descriptions,
+  and links. Update any affected guides, localization files, screenshots,
+  and public descriptions.
+
+### Public descriptions
+
+Use the following English description on both platforms.
 
 > Plan production in Factorio and generate factory blueprints from target rates.
 
 Keep the English slogan **From production goals to factory blueprints.**
-Introduce mining as an additional use. Use American English, sentence-case
-headings, and consistent terms. Distinguish the total target, target per copy,
-estimated output per copy, and measured output.
+Introduce mining as an additional use. Distinguish the total target, target
+per copy, estimated output per copy, and measured output.
 
-Use one page title and nest headings in order. Use the same section names,
-list grammar, and indentation for the same kind of content. Match section
-order in both guides and add sections only when they help the reader. Use
-neutral, impersonal wording in Russian change summaries. Keep facts, dates,
-measurements, and links. Write user guides as natural instructions.
+Keep descriptions, features, terms, screenshots, and release information
+consistent across GitHub and the Factorio Mod Portal. Adapt the presentation
+to each platform while preserving the meaning and order of shared sections.
+Let paragraphs wrap naturally on the Mod Portal. Keep installation steps,
+instructions, and examples easy to scan.
 
-Keep install, use, and example sections easy to scan. Use descriptive link
-text and bold for visible controls. Keep the logo, social preview, and
-existing badge row. When publishing a new version, update the release badge,
-the pinned ZIP link, and the guide link for that version on both landing pages.
-Use real gameplay screenshots with useful alt text and short captions. Crop
-planner screenshots to the outer border of the Aether Architect window. Exclude
-the Factorio HUD, shortcut bar, minimap, chat, and surrounding map. Factory
-examples can show the factory and its labels with the game HUD hidden. Capture
-both languages at the same scale and use a fast transport belt and fast
-inserter. The screenshot profile is documented in the build guide. Keep
-controls aligned and use consistent spacing, typography, and emphasis. Check
-both English and Russian layouts. Update images when what they show changes. Check rendered pages and badges in
-GitHub's light and dark themes. Keep credits and upstream attribution with
-the work they describe.
+Keep the logo, social preview, and badge row. For each new release, update
+the release badge, installation ZIP link, and version-specific guide link on
+both landing pages. Check the pages and badges in GitHub's light and dark
+themes. Keep credits with the work they describe.
 
-Put player instructions and limits in the user guides and testing steps in the
-build guide. Match both locales for meaning and use the exact button labels
-in the guides. After a text change, check the affected EN/RU strings, exported
-blueprint names and descriptions, and links. Update the guides, localization,
-screenshots, and public copy where the change affects them.
+### Screenshots
+
+Use the [screenshot profile](https://github.com/apextalyn/aether-architect/blob/main/docs/BUILD.md#check-the-planner-and-capture-screenshots)
+with a fast transport belt and a fast inserter. Capture both languages at
+the same scale and size. Check control alignment, spacing, typography, and
+emphasis in both interfaces.
+
+- Crop planner screenshots to the outer border of the Aether Architect
+  window. Exclude the Factorio HUD, shortcut bar, minimap, chat, and map.
+- Show the factory and its labels with the HUD hidden in factory examples.
+
+Use real gameplay screenshots with descriptive alt text and short captions.
+Replace screenshots when the interface or example changes.
+
+## Prepare a release
+
+Use the repository as the source for public materials. For an authorized release,
+follow these steps.
+
+1. [Verify the release](https://github.com/apextalyn/aether-architect/blob/main/docs/BUILD.md#verify-a-release) and
+   [test the upgrade](https://github.com/apextalyn/aether-architect/blob/main/docs/BUILD.md#verify-an-upgrade).
+2. Push the verified commit to `main` and wait for CI to pass. Publish the
+   tag and GitHub release with the release notes and installation ZIP.
+3. Check that the tag points to the verified commit. Download the ZIP from
+   GitHub and compare its SHA-256 with the verified file.
+4. Upload the identical ZIP to the Factorio Mod Portal. Use the description,
+   changelog, and screenshots from the tagged revision.
+5. Check the version and public pages on both platforms. Download the ZIP
+   from the portal and compare its SHA-256 with the GitHub download.
+
+If the checksums differ, investigate before publishing another version.
+Never replace a published ZIP with a different build of the same version.
 
 ### Release notes
 
-Write the GitHub release notes in English, separately from the corresponding
-changelog entry. Use the title `Aether Architect X.Y.Z`. Start with one
-sentence about the player benefit, then use **What's changed** and
-**Install and update**. Use **What's included** for a first release. Start
-every bullet in the change or inclusion list with a past-tense verb, such as **Added**,
-**Fixed**, or **Updated**. Under **Install and update**, use the shared
-compatibility and install copy. Add update steps only for the versions they
-affect. Link the ZIP attached to that release. Place version-specific update
-notes after the shared install copy, followed by any remote API cautions.
-Keep the title in the release title field. Use the notes to highlight what
-matters to players and the changelog to keep the detailed record.
+Write GitHub release notes in English. Highlight what matters to players
+and keep the detailed record in the changelog.
+
+- Use `Aether Architect X.Y.Z` in the release title field. Start the body with
+  one sentence about the benefit to players.
+- Use **What's changed** or, for the first release, **What's included**.
+  Start each bullet with a past-tense verb such as **Added**, **Fixed**, or
+  **Updated**.
+- Under **Install and update**, use the shared text below and link to that
+  release's installation ZIP. Follow it with update steps for the affected
+  versions and any remote API cautions.
 
 ```markdown
 This update makes factory connections easier to identify.
@@ -125,14 +150,21 @@ For the latest published version, install or update Aether Architect through the
 
 ### Factorio changelog
 
-Use the English [changelog.txt](https://github.com/apextalyn/aether-architect/blob/main/src/aether-architect/changelog.txt) as the
-single changelog for the repository, the game, and the Mod Portal. Follow the
-[Factorio changelog format](https://lua-api.factorio.com/latest/auxiliary/changelog-format.html)
-and date each entry as `YYYY-MM-DD`. Keep the order **Features**, **Changes**,
-**Bugfixes**, **Compatibility**, **Known limitations**. Include only relevant
-categories. Start every entry with a past-tense verb. Explain player-facing
-effects and retain significant limitations. Keep historical facts tied to
-their version.
+Use the English [changelog.txt](https://github.com/apextalyn/aether-architect/blob/main/src/aether-architect/changelog.txt)
+as the single changelog for the repository, the game, and the Mod Portal.
+Follow the [Factorio changelog format](https://lua-api.factorio.com/latest/auxiliary/changelog-format.html)
+and date each entry as `YYYY-MM-DD`.
+
+Include only the relevant categories, in this order.
+
+1. **Features**
+2. **Changes**
+3. **Bugfixes**
+4. **Compatibility**
+5. **Known limitations**
+
+Start each entry with a past-tense verb. Explain the effect on players and
+retain significant limitations. Keep historical facts tied to their version.
 
 ```text
 ---------------------------------------------------------------------------------------------------

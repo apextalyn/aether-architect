@@ -4,47 +4,47 @@
 
 ## Build
 
-Run the build from the repository root with Python 3.11 or later. Choose a new
-output directory. Command examples use PowerShell unless marked otherwise.
+Run the commands from the repository root with Python 3.11 or later. The
+examples use PowerShell unless marked otherwise. Choose a new output directory
+under an existing directory. Even an empty destination will stop the build.
 
 ```powershell
 $buildOut = Join-Path ([IO.Path]::GetTempPath()) "aether-build-$(New-Guid)"
 python tools/build.py --out $buildOut
 ```
 
-The builder checks that the mod license matches the repository license,
-validates the icon PNG headers and dimensions, and checks both localizations.
-It takes the version from `src/aether-architect/info.json` and the
-`upstream_sha256` manifest field from
-[UPSTREAM.json](../src/aether-architect/UPSTREAM.json). The original AutoPrint
-Fixed archive is in Git history at `v0.6.0:vendor/autoprint-fixed_0.2.2.zip`.
+The builder writes the install ZIP, development ZIP, and `manifest.json`
+to the directory specified by `--out`. The default is `dist/aether-architect/<version>/`.
+Keep published ZIPs separate from development and test builds.
 
-The install ZIP, development ZIP, and checksum manifest go to `--out`, or
-`dist/aether-architect/<version>/` if you omit it. The destination must not
-exist, even if it is empty; if you use `--out`, its parent must exist. The
-install ZIP contains only the files under the mod directory from the
-[package file list](../tools/package-files.txt). The development archive
-contains the full list and the install ZIP. Update the list when adding or
-removing a file that belongs in an archive. Keep published installers out of
-developer and test build directories.
+- The install ZIP includes only files under `src/aether-architect/` from the
+  [package file list](../tools/package-files.txt).
+- The development ZIP includes every listed file and the install ZIP. Update
+  the list when adding or removing files from either archive.
+- The manifest records both ZIP checksums, the version from
+  [info.json](../src/aether-architect/info.json), and `upstream_sha256` from
+  [UPSTREAM.json](../src/aether-architect/UPSTREAM.json). The original AutoPrint
+  Fixed archive is in Git history at `v0.6.0:vendor/autoprint-fixed_0.2.2.zip`.
 
-Run the offline suite before starting Factorio checks:
+The builder compares the mod and repository licenses, checks the PNG icon
+headers and dimensions, and validates both localizations. Run the offline
+suite before testing in Factorio.
 
 ```powershell
 python -m unittest discover -s tests
 ```
 
-It builds the mod in a temporary copy, checks the ZIP contents, and rebuilds
-from the extracted development archive.
+The suite builds the mod in a temporary copy, checks the ZIP contents, and
+rebuilds the mod from the extracted development archive.
 
 ### Verify a release
 
-From the root of a separate checkout at the approved revision, record the
-exact files and bytes for the build. The PowerShell example creates
-`source.json` from the [package file list](../tools/package-files.txt).
-The `tree` array records each repository-relative `path` with forward slashes,
-`mode` as `"100644"`, the byte count in `bytes`, and a lowercase `sha256`.
-The file uses UTF-8 without a BOM.
+Use a separate checkout at the approved revision. From its root, run the
+PowerShell example to create `source.json` from the
+[package file list](../tools/package-files.txt). For each file, the `tree`
+array records the repository-relative `path` with `/` separators, `mode`
+set to `"100644"`, the size in `bytes`, and a lowercase `sha256`. The file
+uses UTF-8 without a BOM.
 
 ```powershell
 $releaseWork = Join-Path ([IO.Path]::GetTempPath()) "aether-release-$(New-Guid)"
@@ -68,10 +68,10 @@ git rev-parse HEAD
 $manifestSha256
 ```
 
-Keep the revision and `$manifestSha256` with the build. Run the next command
-in the same shell and checkout. The version must match `info.json` and the
-first entry in `changelog.txt`. Choose a new `--out` directory outside the
-source tree with an existing parent.
+Keep the revision and `$manifestSha256` with the build. Run the following
+commands in the same shell and checkout. The version must match `info.json`
+and the first entry in `changelog.txt`. Choose a new `--out` directory outside
+the source tree under an existing directory.
 
 ```powershell
 $modVersion = (Get-Content -Raw -LiteralPath 'src/aether-architect/info.json' | ConvertFrom-Json).version
@@ -79,67 +79,80 @@ $releaseOut = Join-Path $releaseWork 'verified-install'
 python tools/release_check.py --manifest $sourceManifest --manifest-sha256 $manifestSha256 --version $modVersion --out $releaseOut
 ```
 
-In a POSIX shell, set `SOURCE_MANIFEST_SHA256` to the recorded hash and
-`MOD_VERSION` to the version in `info.json`. Point the command at the same
-manifest:
+For a POSIX shell, set `SOURCE_MANIFEST` to the path to the same `source.json`,
+`SOURCE_MANIFEST_SHA256` to its recorded hash, and `MOD_VERSION` to the
+version in `info.json`.
 
 ```sh
-python tools/release_check.py --manifest ../source.json --manifest-sha256 "$SOURCE_MANIFEST_SHA256" --version "$MOD_VERSION" --out ../verified-release
+python tools/release_check.py --manifest "$SOURCE_MANIFEST" --manifest-sha256 "$SOURCE_MANIFEST_SHA256" --version "$MOD_VERSION" --out ../verified-release
 ```
 
 The tool checks source bytes before and after two independent builds. It
-compares both archives and retains the install ZIP, `manifest.json`, and
-`reproducibility.json` in `--out`. Do not replace a published ZIP with a new
-build of the same version. Use the English [Factorio changelog](../src/aether-architect/changelog.txt)
-for the repository, the game, and the Mod Portal. Prepare separate
-[GitHub release notes](CONTRIBUTING.md#release-notes) from each entry.
+compares both ZIPs and the manifest byte for byte, then saves the install ZIP,
+`manifest.json`, and `reproducibility.json` in `--out`. Never replace a
+published ZIP with a different build of the same version. Use the English
+[Factorio changelog](../src/aether-architect/changelog.txt) for the repository,
+the game, and the Mod Portal. Prepare separate
+[GitHub release notes](CONTRIBUTING.md#release-notes) for each release.
 
 ## Test in Factorio
 
 Aether Architect runs in Factorio 2.1 with or without Space Age. Use
-Factorio 2.1.24 or later in the 2.1 series for the harnesses. The blueprint
-and stability harnesses enable Space Age. The supply harness also enables it
-unless you pass `supply_check.py --base-only`. The solver and co-product
-harnesses always run without Space Age.
+Factorio 2.1.24 or later in the 2.1 series for the tests. Choose a harness
+from the [test inventory](../tests/README.md).
 
-For a nondefault installation, pass `--factorio <directory>` or set
-`FACTORIO_ROOT`. The harnesses use `bin/x64/factorio.exe` on Windows and
-`bin/x64/factorio` on Linux. On Linux, the default root is `/opt/factorio`;
-you can extract the official headless archive there. The
-`blueprint_check.py --locale` check uses a graphical client in Sandbox.
+| Harness in `tools/` | Mod under test | Space Age | JSON report |
+| --- | --- | --- | --- |
+| `stability_check.py` | Source or ZIP | Enabled | `stability-acceptance.json` |
+| `blueprint_check.py` | Source or ZIP | Enabled | `blueprints-acceptance.json` or `gui-<locale>-acceptance.json` |
+| `supply_check.py` | Source or ZIP | Enabled unless you pass `--base-only` | `supply-<options>.json` |
+| `solver_material_check.py` | Source only | Disabled | `userdata/script-output/solver-material.json` |
+| `material_routing_check.py` | ZIP only | Disabled | Required `--out` path |
 
-To test an install ZIP with the current blueprint, stability, supply, or
-co-product harness, pass `--package <path-to-zip>` and
-`--package-sha256 <expected-sha256>` from that exact build's
-`install_zip.sha256` in `manifest.json`. The archive name and embedded version
-must match the checkout's `info.json`. A mismatch stops the check before it
-creates a game profile. Without these flags, the blueprint, stability, and
-supply harnesses use the current source; the co-product harness requires a ZIP.
+### Set up an isolated profile
 
-To retest a published release, use a separate checkout at its tag, the
-original ZIP, and that build's manifest. Source bytes can differ even when
-the version number is the same. Use the harness options from that revision
-(`--help`). For example, in `v0.7.1`, `--package` took no argument and
-loaded the ZIP from `dist/aether-architect/0.7.1/` in the blueprint,
-stability, and supply harnesses. When a harness does not accept
-`--package-sha256`, verify the ZIP checksum before running it.
+The harnesses look for `bin/x64/factorio.exe` under
+`C:\Program Files (x86)\Steam\steamapps\common\Factorio` on Windows and
+`bin/x64/factorio` under `/opt/factorio` on Linux. For another installation,
+pass `--factorio <directory>` or set `FACTORIO_ROOT`. A headless installation
+works for the command-line tests. The `--locale` checks need a graphical
+client in Sandbox.
 
-Each run creates a separate `aa-*` profile with its own mods, settings, and
-save. Keep your main profile, saves, and installed mods out of test runs.
-Use a disposable profile for manual Sandbox or map editor checks too. The
-default root is `aether-architect` in the system temporary directory. To
-change it, set `AETHER_RUNTIME` to an absolute path. The report records the
-profile path. The blueprint, stability, and supply harnesses save their
-report there unless you pass `--out <new-report.json>`. The co-product
-harness requires `--out`. Use a new file under an existing directory; an
-existing report is never replaced.
+Each run creates an isolated `aa-*` profile under `aether-architect` in the
+system temporary directory. To change the root, set `AETHER_RUNTIME` to an
+absolute path. Keep your main profile, saves, and installed mods out of test
+runs. Use a disposable profile for manual Sandbox and map editor checks too.
 
 ```powershell
 $env:AETHER_RUNTIME = 'D:\Factorio-dev\aether-architect'
 ```
 
-Use `$buildOut` from the build example, or point it at the directory
-containing the selected ZIP and manifest:
+The harnesses print the report path. The table lists default paths relative
+to the profile. For `--out <new-report.json>`, choose a new file under an
+existing directory. The solver harness always writes to its own profile and
+does not accept `--out`.
+
+### Select the build
+
+To test an install ZIP, pass `--package <path-to-zip>` and
+`--package-sha256 <expected-sha256>` together. Take the hash from
+`install_zip.sha256` in that build's `manifest.json`. Before creating a
+profile, the harness checks the hash and verifies that the archive name and
+embedded mod name and version match the checkout's `info.json`. Omit both
+flags to test the current source where supported.
+
+To retest a published release, use a separate checkout at its tag, the
+original ZIP, and that build's manifest. Source bytes can differ even with the
+same version number. Check the options for that revision with `--help`.
+In `v0.7.1`, for example, the blueprint, stability, and supply harnesses used
+`--package` without an argument to load the ZIP from
+`dist/aether-architect/0.7.1/`. If a harness does not accept
+`--package-sha256`, verify the ZIP checksum before running it.
+
+Use `$buildOut` from the [build example](#build). To test a verified release
+instead, set `$buildOut = $releaseOut` or point it at the directory containing
+the selected ZIP and manifest. Keep `$package` and `$packageSha256` for the
+remaining examples. The last command checks the solver from source.
 
 ```powershell
 $manifest = Get-Content -Raw -LiteralPath (Join-Path $buildOut 'manifest.json') -Encoding UTF8 | ConvertFrom-Json
@@ -147,42 +160,66 @@ $package = Join-Path $buildOut $manifest.install_zip.name
 $packageSha256 = $manifest.install_zip.sha256
 python tools/stability_check.py --package $package --package-sha256 $packageSha256
 python tools/blueprint_check.py --package $package --package-sha256 $packageSha256
-python tools/blueprint_check.py --package $package --package-sha256 $packageSha256 --locale ru
-python tools/blueprint_check.py --package $package --package-sha256 $packageSha256 --locale en
+python tools/solver_material_check.py
 ```
 
-The stability harness checks the size limit, staged builds, cancellation,
-and cleanup after failures. Queued Classic and Compact runs with
-`blueprint_out=false` call the completion handler with a summary but no
-blueprint string or entity count. With `blueprint_out=true`, the result
-includes the exported blueprint. Expected routing rejections are reported as
-`refused`; unexpected exceptions are reported as `bug`.
+The stability harness checks the 2,000-machine limit, staged builds of
+factories and drill fields, blueprint books, cancellation, and cleanup after
+failures. It also checks heating failures on Aquilo and Compact footprint
+comparisons with and without export. For successful single-layout
+[remote builds](../src/aether-architect/README.md#remote-builds), queued
+Classic and Compact jobs return a summary with `blueprint_out=false`.
+Setting `blueprint_out=true` adds the blueprint string and entity count.
+The job log marks recognized routing refusals as `refused` and unexpected
+exceptions as `bug`.
 
-The blueprint harness checks export and reimport, placement, input access,
-and output labels. Graphical runs use the real planner handlers in Sandbox.
-They check goal entry, unit and machine changes, external supply, segments,
-cancellation, diagnostics, and blueprint delivery. The English run uses
-1280 × 900 at 100% scale, and the Russian run uses 1024 × 768 at 125%.
-Screenshots go to `userdata/script-output/` under the profile in the report.
-For matching public screenshots, run
-`python tools/blueprint_check.py --locale en --screenshot-profile` and repeat with
-`--locale ru`. The profile uses a 1100 × 1000 viewport at 100% scale, a fast
-transport belt, and a fast inserter. The electronic-circuit example uses
-assembling machine 2 and writes `factory-example.png` with the game HUD hidden.
-Crop planner captures to the outer border of the Aether Architect window before
-publishing. Exclude the Factorio HUD and surrounding map.
-See the [test harness inventory](../tests/README.md) for the other checks.
+The blueprint harness checks export, reimport, placement, input access, and
+output labels. The solver harness uses test prototypes to check recipe and
+machine selection, machine counts, and material flows.
+
+### Check the planner and capture screenshots
+
+Run the graphical checks in both languages. When testing a ZIP, the harness
+unpacks it in the isolated profile and adds test hooks to that copy.
+
+```powershell
+python tools/blueprint_check.py --package $package --package-sha256 $packageSha256 --locale en
+python tools/blueprint_check.py --package $package --package-sha256 $packageSha256 --locale ru
+```
+
+The checks exercise the planner's handlers for target entry, unit and machine
+changes, external supply, segments, cancellation, diagnostics, and blueprint
+delivery. They also check player removal and ownership of temporary surfaces.
+The English run uses 1280 × 900 at 100% scale and the Russian run uses
+1024 × 768 at 125%. Screenshots go to `userdata/script-output/` in the
+profile named in the report.
+
+For matching public screenshots from the current source, use the screenshot
+profile in both languages.
+
+```powershell
+python tools/blueprint_check.py --locale en --screenshot-profile
+python tools/blueprint_check.py --locale ru --screenshot-profile
+```
+
+The profile uses a 1100 × 1000 viewport at 100% scale, a fast transport belt,
+and a fast inserter. The electronic circuit example uses assembling machine 2
+and saves `factory-example.png` with the game HUD hidden. Before publishing,
+crop planner captures to the outer border of the Aether Architect window.
+Exclude the HUD, shortcut bar, minimap, chat, and surrounding map.
 
 ### Verify an upgrade
 
 Use separate copies of saves made with the published 0.7.2 ZIP to check the
-upgrade to 0.7.3.
+upgrade to 0.7.3. Keep the originals unchanged. Reloading the same version
+tests queue recovery.
 
-1. Leave a generation job unfinished. After loading with the new ZIP, check
-   the version change and one-time cancellation. Check that the remote
-   build area is clean and that the planner leaves older surfaces alone
-   when it cannot verify ownership. Check the goals, settings, and manual
-   recipe choices. Start generation again and check the blueprint.
+1. Leave a generation job unfinished. After loading with the new ZIP, verify
+   the version change and one-time cancellation. For a remote build, check
+   that the build area on the disposable surface is clean. Confirm that the
+   planner leaves older surfaces alone if it cannot verify ownership.
+   Review the targets, settings, and manual recipe choices. Start generation
+   again and check the blueprint.
 2. Leave a finished blueprint waiting for delivery with a full inventory and
    an occupied cursor. After the upgrade, make room or clear the cursor, open
    the planner, and select **Take blueprint**. Repeat with a finished book
@@ -190,18 +227,15 @@ upgrade to 0.7.3.
    exactly once and is not offered again when reopening the planner or
    reloading the save.
 
-Do not change the original saves. Reloading without a version change checks
-queue recovery, not an upgrade.
-
 ## Check Lua
 
-This example is for Windows. LuaLS and the API definitions are not included
-in a fresh checkout. Set them up under `dev-tools/` inside `AETHER_RUNTIME`,
-or under `aether-architect` in the system temporary directory if the variable
-is unset. The example uses Lua 5.2, `dev-tools/luals/bin/lua-language-server.exe`,
-and the Factorio 2.1.24 API definitions in `dev-tools/factorio-api-2.1.24/`.
-Use the same LuaLS and definitions for both revisions. From the repository
-root:
+This Windows example uses Lua 5.2, LuaLS, and the Factorio 2.1.24 API
+definitions. A fresh checkout does not include LuaLS or the definitions.
+Prepare `dev-tools/luals/bin/lua-language-server.exe` and
+`dev-tools/factorio-api-2.1.24/` under `AETHER_RUNTIME`. If the variable is
+unset, use `aether-architect` in the system temporary directory. Run the
+commands from each revision's repository root using the same LuaLS and
+definitions.
 
 ```powershell
 $aetherRuntime = if ($env:AETHER_RUNTIME) { $env:AETHER_RUNTIME } else {
@@ -210,8 +244,8 @@ $aetherRuntime = if ($env:AETHER_RUNTIME) { $env:AETHER_RUNTIME } else {
 $dev = (Resolve-Path -LiteralPath (Join-Path $aetherRuntime 'dev-tools')).Path
 $mod = (Resolve-Path -LiteralPath 'src/aether-architect').Path
 $api = (Resolve-Path -LiteralPath (Join-Path $dev 'factorio-api-2.1.24')).Path
-$log = Join-Path $dev 'luals-log'
-New-Item -ItemType Directory -Force -Path $log | Out-Null
+$log = Join-Path $dev "luals-log-$(New-Guid)"
+New-Item -ItemType Directory -Path $log -ErrorAction Stop | Out-Null
 $config = Join-Path $log 'check-config.json'
 $luaConfig = @{ 'runtime.version' = 'Lua 5.2'; 'workspace.library' = @($api); 'workspace.checkThirdParty' = $false } |
     ConvertTo-Json
@@ -219,37 +253,40 @@ $luaConfig = @{ 'runtime.version' = 'Lua 5.2'; 'workspace.library' = @($api); 'w
 & "$dev/luals/bin/lua-language-server.exe" "--check=$mod" "--configpath=$config" "--logpath=$log" "--metapath=$dev/luals-meta" --checklevel=Warning --check_format=json
 ```
 
-LuaLS writes `check.json` in `dev-tools/luals-log/` and exits with status 1
+LuaLS writes `check.json` in the new `$log` directory and exits with status 1
 when it reports diagnostics at the selected threshold. Compare the diagnostics
-against the starting revision of the affected Lua code. The command resolves
-the library paths at run time, so you can rerun it after moving the directory.
+against the starting revision of the affected Lua code. The commands resolve
+the library paths at run time, so you can rerun them after moving the directory.
 
 ## Compare queue timings
 
-To measure a change without changing the blueprint, compare two successful
-`--queued` [supply runs](#external-supply-and-throughput) of the same mod
-version with the same harness, cases, and conditions. Run each candidate from
-a checkout whose Lua files match the tested mod byte for byte. This matters
-even for different builds with the same version number.
-`perf_compare.py` only accepts reports with `"source_matches_tested_lua": true`.
-Check the engine build, input rates, harness settings, and accuracy checks
-separately:
+Compare two successful [supply runs](#external-supply-and-throughput) with
+`--queued`, the same mod version, harness, cases, and conditions. Run each
+build from a checkout whose Lua files match the tested mod byte for byte.
+`perf_compare.py` accepts only reports with `"source_matches_tested_lua": true`.
+Use `--out before.json` and `--out after.json` for the two runs or substitute
+the paths to their reports.
 
 ```powershell
 python tools/perf_compare.py before.json after.json --require-same-outcome
 ```
 
-The flag checks the exported blueprint, routing work, and average production
-and delivery over the full measurement window. It does not compare the five
-delivery intervals or the actual input rates. Check the underlying reports if
-they matter for the conclusion. Without the flag, differences in those
-checked fields appear in `outcome_changes`. This command does not launch
-Factorio.
+The tool compares the recorded engine and mod versions, active mods,
+scenarios, settings, and measurement periods. It shows timing changes by
+scenario and stage without launching Factorio. With `--require-same-outcome`,
+it also requires identical blueprint checksums, routing work, and average
+production and delivery over the full measurement window. Without the flag,
+these differences appear in `outcome_changes`. Check the exact engine build,
+harness version, accuracy settings, actual supply rates, and five delivery
+intervals separately.
 
 ## External supply and throughput
 
-To test the ZIP, use `$package` and `$packageSha256` from the
-[Factorio test example](#test-in-factorio).
+Use `$package` and `$packageSha256` from [Select the build](#select-the-build).
+The harness reimports each blueprint, feeds raw materials through the marked
+inputs, and measures production and delivery separately. Without
+`--mode`, it tests both Classic and Compact. Repeat `--case` to select several
+cases for the same surface.
 
 ```powershell
 python tools/supply_check.py --package $package --package-sha256 $packageSha256 --case battery-chain --measure-minutes 16 --accuracy --require-target
@@ -258,87 +295,92 @@ python tools/supply_check.py --package $package --package-sha256 $packageSha256 
 python tools/supply_check.py --package $package --package-sha256 $packageSha256 --planet vulcanus --case molten-copper-export --case molten-iron-export-reuse --measure-minutes 40 --accuracy --require-target
 ```
 
-Without `--package` and `--package-sha256`, the harness runs the current
-source. Without `--mode`, it checks Classic and Compact. Use `--planet` to run
-the cases on the selected planet. Cases are available for Nauvis, Vulcanus,
-Fulgora, Gleba, and Aquilo. Use `--measure-minutes 60` to measure the
-co-produced stone bricks on Vulcanus.
+With `--queued`, both modes use the planner's generation queue. For each stage,
+the report shows the median (P50), 95th percentile (P95), and maximum slice duration.
+`wait_ms` measures elapsed time from the start of planning until the harness
+receives the blueprint. The graphical tests report GUI timings separately.
 
-With `--queued`, both modes use the planner's generation queue. The report
-gives queue wait and work-slice durations, including median (P50), P95, and
-maximum by stage. This run is headless; the graphical harness reports slice
-durations separately. `--base-only --case circuits` checks the base game.
-With `--case god-module --god-module <ZIP>`, the harness checks the original
-God Module recipes in a new profile. Use `--warmup-minutes 50 --measure-minutes 16`
-for that chain. The `four-input-module`, `five-input-armor`, and
-`five-input-silo` cases check every item input on standard recipes.
+Use `--planet` to select cases for Nauvis, Vulcanus, Fulgora, Gleba, or Aquilo.
+For `casting-lava-reuse` on Vulcanus, use `--measure-minutes 60` to measure
+the additional target of one stone brick per minute. On Aquilo, heating
+towers feed the marked heat inlets. The harness checks temperatures and
+thawing and confirms that the verifier rejects a missing inlet.
 
-To test an install ZIP in both queued modes without expansions and with God
-Module, run the following. Substitute the path to your local God Module ZIP.
+### Test the base game and God Module
+
+`--base-only` disables the expansion mods and checks `active_mods` for
+unexpected entries. Confirm `"space_age": false` in the report. The first
+command runs both modes through the queue. The second runs Classic directly
+to compare the default and explicitly selected standard inserter at
+300 copper cables per minute.
 
 ```powershell
 python tools/supply_check.py --package $package --package-sha256 $packageSha256 --queued --base-only --case circuits --case chemical100 --accuracy --require-target
 python tools/supply_check.py --package $package --package-sha256 $packageSha256 --base-only --case cable-default --case cable-explicit --mode classic --warmup-minutes 5 --measure-minutes 10 --accuracy --require-target
+```
+
+Run God Module separately. `--base-only` cannot be combined with `--planet`
+or `--god-module`. The God Module case requires the original recipes on the
+lab surface. Substitute the path to your local God Module ZIP.
+
+```powershell
 python tools/supply_check.py --package $package --package-sha256 $packageSha256 --queued --case god-module --god-module "D:\Factorio-dev\god-module_0.2.18.zip" --warmup-minutes 50 --measure-minutes 16 --accuracy --require-target
 ```
 
-With `--base-only`, the harness disables the expansion mods explicitly and
-checks the expected `active_mods` set. The report must show `"space_age": false`.
+The `four-input-module`, `five-input-armor`, and `five-input-silo` cases check
+all item inputs on standard recipes.
 
-Raw materials enter through the marked inputs, and output is measured at the
-normal outlets. After warm-up, the report shows output over five equal
-intervals. Warm-up defaults to 20 in-game minutes. Complex factories may
-need longer while belts and machine buffers fill. Use `--warmup-minutes` to
-measure steady output and compare builds using the same warm-up duration.
+### Interpret the measurements
 
-`--accuracy` requires actual delivery within ±5% of the target and production
-at or above 95% of the target: stock accumulated before measurement does not
-replace production. The harness also checks all five delivery intervals, with
-allowance for one batch at an interval boundary. Extend the measurement if one
-batch exceeds 5% of the expected total. For one item per minute in batches of
-one, measure at least 20 minutes after warm-up.
+Allow belts and machine buffers to fill before measuring. The defaults are
+20 in-game minutes of warm-up and 10 minutes of measurement. Set
+`--warmup-minutes` and `--measure-minutes` to 1–60 minutes each. Keep the
+warm-up duration the same across builds. For a quick diagnostic run, use
+`--quick` instead of custom durations for 5 minutes of warm-up and 2 minutes
+of measurement. Use a longer run to check steady output.
 
-`--quick` is useful for diagnosis but does not replace a steady-output check.
-`--require-target` makes the command fail if any case fails.
-The `battery-chain` case also checks fluid-network isolation. On Aquilo, heat
-enters through marked heat inputs, and the harness checks temperature,
-thawing, and the response to a missing input. The exported blueprint strings
-go to `userdata/script-output/` under the profile in the report.
+- `--accuracy` requires average delivery within ±5% of the target and actual
+  production at or above 95% of the target. Stock accumulated during warm-up
+  cannot replace production. The harness also checks minimum delivery in five
+  equal intervals, allowing one batch at an interval boundary. If one batch
+  exceeds 5% of the expected total, extend the measurement. For one item per
+  minute in batches of one, measure at least 20 minutes after warm-up.
+- `--require-target` makes the command fail if any scenario fails. Use both
+  flags to enforce the accuracy checks.
 
-An external fluid inlet need not be at the factory boundary. If the normal
-approach is blocked, an isolated underground pair can bring the inlet inside
-the footprint. After reimport, check the marker, two clear approach tiles,
-both ends of the underground pair, and fluid isolation. For `battery-chain` on
-Nauvis, check both modes with `--queued --base-only`. If the test requires
-a particular input rate, limit and record actual supply separately in the
-test profile. The standard harness reproduces connections and output, but
-does not throttle petroleum gas to the planned rate.
+The harness measures delivery at the normal outlets. The exported blueprint
+strings go to `userdata/script-output/` in the profile named in the report.
+
+An isolated underground pipe pair can bring a fluid inlet inside the factory
+when the usual approach is blocked. After reimport, check the marker, two
+clear approach tiles, both ends of the pair, and fluid isolation.
+The `battery-chain` case also checks isolation. To test it under Nauvis
+conditions in the base game, use `--queued --base-only`. If you need a
+specific supply rate, limit and record actual supply separately in the test
+profile. The standard harness does not throttle petroleum gas to the planned
+rate.
 
 ## Test co-product routing
 
 See the [material routing reference](MATERIAL_ROUTING.md) for planner modes,
-limits, and report fields. Planned material flows are not measured output.
+limits, and report fields. Measure output separately from planned flows.
 Limit total supply across all inlets of a material and keep both the main and
 marked surplus outlets clear.
 
 `tests/game/material_ports.lua` and `tools/material_routing_check.py` reimport
-the exported blueprint, meter inputs by game tick, and measure external
-withdrawal. Set the path to the install ZIP and manifest directory for the
-build under test, following the [ZIP rules](#test-in-factorio):
+the exported blueprint, meter inputs by game tick, and measure delivery.
+Use the ZIP and hash from [Select the build](#select-the-build). The first
+four cases cover full and partial item supply and two fluid variants. They
+require `--fixture-data`.
 
 ```powershell
-$releaseDir = 'D:\Factorio-dev\verified-install'
-$manifest = Get-Content -Raw -LiteralPath (Join-Path $releaseDir 'manifest.json') -Encoding UTF8 | ConvertFrom-Json
-$package = Join-Path $releaseDir $manifest.install_zip.name
-$packageSha256 = $manifest.install_zip.sha256
 $report = Join-Path ([IO.Path]::GetTempPath()) "aether-material-$(New-Guid).json"
 python tools/material_routing_check.py --package $package --package-sha256 $packageSha256 --fixture-data tests/game/solver_material_data.lua --out $report --case item-full --case item-partial --case oil --case oil-variant
 ```
 
-This run covers full and partial item supply and two fluid variants. To test
-a shared fluid network, rotated connections, and an alternative intermediate
-recipe, run the following cases with the same ZIP. They do not need an
-external test prototype file:
+Use the same ZIP to test a shared fluid network, rotated connections, and an
+alternative recipe for an intermediate product. These cases load their own
+test prototypes.
 
 ```powershell
 $report = Join-Path ([IO.Path]::GetTempPath()) "aether-material-network-$(New-Guid).json"
@@ -346,21 +388,22 @@ python tools/material_routing_check.py --package $package --package-sha256 $pack
 ```
 
 Without `--mode`, the harness tests Classic and Compact. The report separates
-planned and actual supply, production, and delivery. Defaults are 20 in-game
-minutes of warm-up and 10 minutes of measurement in five intervals. Fluid is
-withdrawn only from external tanks downstream of pumps. Historical results
-in the [material routing reference](MATERIAL_ROUTING.md) describe the builds
-tested at the time, not the current ZIP. Keep the report and ZIP SHA-256 for
-the candidate you test.
+planned supply from actual intake, consumption, production, and delivery in
+units per second. The defaults are 20 in-game minutes of warm-up and 10
+minutes of measurement in five intervals. Change them with `--warmup` and
+`--measure` (1–60 minutes each). The harness withdraws fluid only from
+external tanks downstream of pumps. Historical results in the
+[material routing reference](MATERIAL_ROUTING.md) apply to the builds tested
+at the time. Keep the report and ZIP SHA-256 for the build you test.
 
 ## Acceptance
 
 Record the tested revision or install ZIP SHA-256, which checks passed, and
-what remains unverified. Keep the relevant reports and do not repeat valid
-checks just to package the results.
+what remains unverified. Keep the relevant reports. There is no need to rerun
+valid checks to prepare a summary.
 
-Ordinary acceptance does not require a separate report file or ZIP. If the
-results need to be sent outside the team, you can bundle a short `report.md`
-with the relevant reports. Include the installer, its manifest, and an
-attachment checksum list (`SHA256.json`) only when the recipient needs
-them. Omit working profiles, caches, saves, and duplicates.
+A separate report file or ZIP is optional. To share results outside the team,
+you can bundle a short `report.md` with the relevant reports. Include the
+installer, its manifest, and an attachment checksum list (`SHA256.json`) only
+when the recipient needs them. Omit working profiles, caches, saves, and
+duplicates.
