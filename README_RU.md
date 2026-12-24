@@ -9,15 +9,13 @@
 </p>
 
 <p align="center">
-  <em>От цели производства к чертежу фабрики.</em><br>
-  Планируйте производство в Factorio и создавайте чертежи фабрик по целевому выпуску.
+  <em>От цели производства к чертежу фабрики.</em>
 </p>
 
 <p align="center">
-  <a href="https://github.com/apextalyn/aether-architect/actions/workflows/offline.yml"><img src="https://github.com/apextalyn/aether-architect/actions/workflows/offline.yml/badge.svg?branch=main&amp;event=push" alt="Автопроверки ветки main"></a>
   <a href="https://github.com/apextalyn/aether-architect/releases/tag/v0.7.4"><img src="assets/release-badge.svg" alt="Выпуск v0.7.4"></a>
-  <a href="LICENSE"><img src="assets/license-badge.svg" alt="Лицензия кода MIT"></a>
   <a href="#установка"><img src="assets/factorio-badge.svg" alt="Factorio 2.1"></a>
+  <a href="LICENSE"><img src="assets/license-badge.svg" alt="Лицензия кода MIT"></a>
 </p>
 
 <p align="center">
@@ -35,6 +33,7 @@
   <em>120 электросхем в минуту · Обычная компоновка в песочнице Factorio</em>
 </p>
 
+Планируйте производство в Factorio и создавайте чертежи фабрик по целевому выпуску.
 Планировщик использует открытые рецепты для вашей поверхности и предпочитает
 машины, которые вы можете изготовить. Если машина недоступна, появится
 предупреждение. Можно также планировать буровые поля. Интерфейс доступен

@@ -9,15 +9,13 @@
 </p>
 
 <p align="center">
-  <em>From production goals to factory blueprints.</em><br>
-  Plan production in Factorio and generate factory blueprints from target rates.
+  <em>From production goals to factory blueprints.</em>
 </p>
 
 <p align="center">
-  <a href="https://github.com/apextalyn/aether-architect/actions/workflows/offline.yml"><img src="https://github.com/apextalyn/aether-architect/actions/workflows/offline.yml/badge.svg?branch=main&amp;event=push" alt="Offline CI on main"></a>
   <a href="https://github.com/apextalyn/aether-architect/releases/tag/v0.7.4"><img src="assets/release-badge.svg" alt="Release v0.7.4"></a>
-  <a href="LICENSE"><img src="assets/license-badge.svg" alt="Code license MIT"></a>
   <a href="#install"><img src="assets/factorio-badge.svg" alt="Factorio 2.1"></a>
+  <a href="LICENSE"><img src="assets/license-badge.svg" alt="Code license MIT"></a>
 </p>
 
 <p align="center">
@@ -35,6 +33,7 @@
   <em>120 electronic circuits per minute · Classic layout in Factorio Sandbox</em>
 </p>
 
+Plan production in Factorio and generate factory blueprints from target rates.
 The planner uses unlocked recipes for your surface and prefers machines you
 can craft. It warns you if a machine is unavailable. You can also plan drill
 fields. The interface supports English and Russian.
