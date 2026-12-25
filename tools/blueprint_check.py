@@ -7,7 +7,7 @@ import zipfile
 
 from common import INSTALL, MOD, PACKAGE, ROOT, VERSION, check, display, run, sha, sha_bytes
 from factorio import (add_factorio_option, add_package_options, add_report_option, fresh_profile,
-                      install_mod, read_package, run_harness, write_report)
+                      install_mod, read_package, run_harness, run_profile, write_report)
 from supply_check import timing_stats
 
 REPORT = "blueprints.json"
@@ -19,15 +19,26 @@ def gui_slice_stats(engine_log, name):
     return timing_stats([float(ms) for ms in samples]) if samples else None
 
 
-def run_check(install, package, locale, screenshot_profile=False):
-    work, mods = fresh_profile(f"blueprints-{locale or 'geometry'}")
+def check_recovery(install, work, mods, locale, recovery):
+    fixtures = ROOT / "tests/game"
+    folder = mods / PACKAGE
+    if recovery == "book":
+        script, report_name = "planner_mixed.lua", "planner-mixed-ui.json"
+        checkpoints = ("aether-mixed-book",)
+        with (folder / "data.lua").open("ab") as stream:
+            stream.write(b"\n" + (fixtures / "material_network_data.lua").read_bytes())
+    else:
+        script, report_name = "planner_ui.lua", "planner-ui.json"
+        checkpoints = ("aether-pending-recovery", "aether-pending-mine")
+    with (folder / "control.lua").open("a", encoding="utf8") as stream:
+        stream.write("\n" + (fixtures / script).read_text(encoding="utf8").replace("__LOCALE__", locale))
+    return run_profile(
+        install, work, mods, report_name=report_name, timeout=120, locale=locale, checkpoints=checkpoints)
+
+
+def check_blueprints(install, work, mods, locale, screenshot_profile):
     if locale:
         folder = mods / PACKAGE
-        if package is not None:
-            with zipfile.ZipFile(io.BytesIO(package)) as archive:
-                archive.extractall(mods)
-        else:
-            install_mod(mods)
         # The real GUI handlers need their own mod's storage and job owners.
         gui_file = folder / "scripts/gui.lua"
         text = gui_file.read_text(encoding="utf8").replace('player.print(', 'test_print(player, ')
@@ -342,10 +353,8 @@ create=function(player, name, target, rate, prefs, locale)
     if locale and frame_of(player) then inspect(player,frame_of(player).buttons) end
 end})
 '''.replace("__SCREENSHOT_PROFILE__", "true" if screenshot_profile else "false"))
-    else:
-        install_mod(mods, package)
     test = (ROOT / "tests/game/blueprints.lua").read_text(encoding="utf8")
-    report, engine_log, seconds, unchanged = run_harness(
+    return run_harness(
         install, work, mods, harness_name="supply-tests",
         harness_title="Blueprint geometry checks", harness_dependency=f"{MOD} = {VERSION}",
         test_source=(test.replace("__MOD__", f"__{MOD}__")
@@ -354,11 +363,31 @@ end})
                      .replace("__UI_SCALE__", "1" if screenshot_profile or locale != "ru" else "1.25")),
         report_name=REPORT, ticks=200000, timeout=120 if locale else 600, locale=locale,
         display=("1100x1000", 1) if screenshot_profile else None)
+
+
+def run_check(install, package, locale, screenshot_profile=False, recovery=None):
+    work, mods = fresh_profile(f"blueprints-{locale or 'geometry'}")
+    if locale and package is not None:
+        with zipfile.ZipFile(io.BytesIO(package)) as archive:
+            archive.extractall(mods)
+    else:
+        install_mod(mods, package)
+    if recovery:
+        report, engine_log, seconds, unchanged = check_recovery(install, work, mods, locale, recovery)
+    else:
+        report, engine_log, seconds, unchanged = check_blueprints(install, work, mods, locale, screenshot_profile)
     check(report.get("status") == "passed", report.get("error", repr(report)))
     check(unchanged, "disposable save was modified")
-    report["wall_seconds"] = round(seconds, 2)
+    report.update(mod=MOD, version=VERSION, profile=display(work), wall_seconds=round(seconds, 2))
+    if package is not None:
+        report["package_sha256"] = sha_bytes(package) if locale else sha(mods / INSTALL.name)
     if locale:
         report["scenario"] = "base/sandbox"
+    if not locale or recovery:
+        report["source_save_unchanged"] = unchanged
+    if recovery:
+        return work, report
+    if locale:
         validate_gui_locale(report, locale)
         output = work / "userdata/script-output"
         screens = ("01-empty", "02-plan-and-settings", "03-compact-progress", "04-long-list",
@@ -369,8 +398,6 @@ end})
             check((output / f"{screenshot}.png").stat().st_size > 1024, f"missing screenshot: {screenshot}")
         check((output / "aether-architect-debug.txt").stat().st_size > 1024, "missing diagnostic output")
         report["screenshots"] = [f"{name}.png" for name in screens]
-    else:
-        report["source_save_unchanged"] = unchanged
     for row in report["cases"]:
         timing = re.search(rf'AA-GENERATION {row["name"]} Duration: ([\d.]+)ms', engine_log)
         if timing:
@@ -379,11 +406,6 @@ end})
             slices = gui_slice_stats(engine_log, row["name"])
             check(slices, f"missing GUI generation timings: {row['name']}")
             row["gui_generation_slices"] = slices
-    if package is not None:
-        report["package_sha256"] = sha_bytes(package) if locale else sha(mods / INSTALL.name)
-    report["mod"] = MOD
-    report["version"] = VERSION
-    report["profile"] = display(work)
     return work, report
 
 
@@ -450,14 +472,21 @@ def main():
     add_report_option(parser)
     add_package_options(parser)
     parser.add_argument("--locale", choices=("en", "ru"), help="exercise the planner in graphical Sandbox")
-    parser.add_argument("--screenshot-profile", action="store_true",
-                        help="capture matching 100 percent EN/RU layouts with fast belts and inserters")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--screenshot-profile", action="store_true",
+                      help="capture matching 100 percent EN/RU layouts with fast belts and inserters")
+    mode.add_argument("--recovery", choices=("blueprint", "book"),
+                      help="test pending delivery across real Sandbox saves and reloads (requires --locale)")
     args = parser.parse_args()
     if args.screenshot_profile and not args.locale:
         parser.error("--screenshot-profile requires --locale")
+    if args.recovery and not args.locale:
+        parser.error("--recovery requires --locale")
     package = read_package(parser, args)
-    work, report = run_check(args.factorio, package, args.locale, args.screenshot_profile)
+    work, report = run_check(args.factorio, package, args.locale, args.screenshot_profile, args.recovery)
     name = f"gui-{args.locale}-acceptance.json" if args.locale else "blueprints-acceptance.json"
+    if args.recovery:
+        name = f"recovery-{args.recovery}-{args.locale}.json"
     output = args.out or work / name
     write_report(output, report)
     print(f"Blueprints ({args.locale or 'geometry'}): {report.get('status')} · "

@@ -4,14 +4,13 @@ do
 	local p_test = require("scripts.pipeline")
 	local supply_test = require("scripts.supply")
 	local book_test = require("scripts.book_presentation")
-	local locale = "__MIXED_LOCALE__"
-	local checkpoint = __MIXED_RELOAD__
-	local replay_requested = "__MIXED_AUTO_REPLAY__" == "yes"
-	local report = { status = "running", locale = locale, cases = {} }
+	local locale = "__LOCALE__"
+	local report = { status = "running", locale = locale, cases = {},
+		engine = script.active_mods.base, space_age = script.active_mods["space-age"] }
 	local frame_name = "aether-architect-frame"
 	local stage, job_id, begin_tick, resumed = 1, nil, nil, false
 	local desired_members
-	if checkpoint then script.on_load(function() resumed = true end) end
+	script.on_load(function() resumed = true end)
 
 	local function frame(player)
 		return player.gui.screen[frame_name]
@@ -301,6 +300,8 @@ do
 	local function exercise(player)
 		if resumed then
 			local saved = assert(storage.aether_mixed_fixture_checkpoint, "did not load test checkpoint")
+			report = saved.report
+			assert(player.locale == locale, "locale changed on reload")
 			assert(game.tick > saved.tick and not frame(player), "wrong or still-open save")
 			assert(not jobs_test.of_player(player.index), "finished book unexpectedly has a job")
 			local st = storage.ui[player.index]
@@ -310,9 +311,9 @@ do
 			toggle(player)
 			assert(find_action(frame(player), "material-routing").selected_index == (saved.routing == "auto" and 3 or 2),
 				"reopened planner lost the saved routing choice")
-			report.cases[1] = recover(player, saved.exact, saved.ordered, saved.segments)
-			report.cases[1].settings_preserved = true
-			report.cases[1].routing = saved.routing
+			local row = recover(player, saved.exact, saved.ordered, saved.segments)
+			row.settings_preserved, row.routing = true, saved.routing
+			report.cases[#report.cases + 1] = row
 			report.checkpoint_tick, report.resumed_tick = saved.tick, game.tick
 			report.status = "passed"
 			output()
@@ -327,11 +328,10 @@ do
 			player.force.research_all_technologies()
 			report.display = { width = player.display_resolution.width, height = player.display_resolution.height,
 				scale = player.display_scale }
-			report.auto_replay_requested = replay_requested
 			check_blueprint_text()
 			book_started = true
 		end
-		if replay_requested and not replay_done then
+		if not replay_done then
 			exercise_replay(player)
 			return
 		end
@@ -429,25 +429,20 @@ do
 		elseif stage == 5 then
 			if game.tick < begin_tick + 6 then return end
 			local exact = storage.ui[player.index].pending_delivery.data
-			if checkpoint then
-				click(player, "settings")
+			click(player, "settings")
 			local route = assert(find_action(frame(player), "material-routing"), "missing routing setting")
 			assert(route.selected_index == 1, "routing must remain opt-in in a fresh planner")
 			local wanted = locale == "ru" and "auto" or true
 			select_routing(player, wanted == "auto" and 3 or 2)
 			local st = storage.ui[player.index]
 			assert(st.material_routing == wanted and st.pending_delivery.data == exact, "changing a setting modified the finished book")
-				click(player, "close")
-				storage.aether_mixed_fixture_checkpoint = {
-					exact = exact, ordered = desired_members, tick = game.tick, segments = st.prefs.segments,
-				routing = wanted,
-				}
-				game.auto_save("aether-mixed-book")
-				report.status = "checkpoint"
-			else
-				report.cases[#report.cases + 1] = recover(player, exact, desired_members, storage.ui[player.index].prefs.segments)
-				report.status = "passed"
-			end
+			click(player, "close")
+			storage.aether_mixed_fixture_checkpoint = {
+				exact = exact, ordered = desired_members, tick = game.tick, segments = st.prefs.segments,
+				routing = wanted, report = report,
+			}
+			game.auto_save("aether-mixed-book")
+			report.status = "checkpoint"
 			output()
 		end
 	end

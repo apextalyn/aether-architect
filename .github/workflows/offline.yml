@@ -1,4 +1,4 @@
-name: Offline checks
+name: Checks
 on:
   push:
     branches: [main]
@@ -10,6 +10,36 @@ jobs:
   offline:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    outputs:
+      game: ${{ steps.changes.outputs.game }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.11'
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends lua5.2
+      - run: python -m unittest discover -s tests -v
+        env:
+          LUAC: luac5.2
+      - id: changes
+        name: Select game checks
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if git diff --quiet "$BASE" HEAD -- src tools tests .github/workflows ':!*.md' ':!src/*/changelog.txt'; then
+            echo "Headless checks skipped. No game or test inputs changed." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "game=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  headless:
+    needs: offline
+    if: needs.offline.outputs.game == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -17,4 +47,17 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.11'
-      - run: python -m unittest discover -s tests
+      - name: Fetch and verify Factorio headless with Space Age
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --proto '=https' -fsSL --retry 3 https://factorio.com/get-download/2.1.28/headless/linux64 -o factorio.tar.xz || {
+            echo "::error::Factorio download unavailable. Game checks did not run."
+            exit 1
+          }
+          echo '5f207455970c4cfb9eee40c258c08122c7544a2b1f2bcf9d02bb94d901c33cbb  factorio.tar.xz' | sha256sum -c -
+          tar -xf factorio.tar.xz
+          factorio/bin/x64/factorio --version
+          echo "FACTORIO_ROOT=$RUNNER_TEMP/factorio" >> "$GITHUB_ENV"
+      - run: python tools/solver_material_check.py
+      - run: python tools/stability_check.py
+      - run: python tools/blueprint_check.py

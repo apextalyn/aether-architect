@@ -30,21 +30,16 @@ See the [build guide](../docs/BUILD.md#test-in-factorio) for commands, ZIP check
 Run `python tests/check_locales.py` to check both languages. The build and
 offline suite include this check.
 
-## Sandbox templates
+## Sandbox recovery
 
-> Use a disposable save and profile. Both templates clear the player's
-> inventory and replace planner data.
+Run the [delivery checks](../docs/BUILD.md#check-delivery-after-a-reload)
+with `blueprint_check.py` and `--locale en` or `--locale ru`. The runner
+prepares a temporary mod copy and uses only the new profile's saves.
 
-Replace the placeholders before appending one template to a temporary copy
-of `control.lua`. Use `en` or `ru` for the locale and `true` or `false` for
-recovery and reload flags. There is no standalone runner. The graphical
-blueprint check has its own Sandbox tests.
-
-- [Blueprint recovery](game/planner_ui.lua) uses `__LOCALE__`,
-  `__EXPECT_RECOVERY__`, and `__CHECKPOINT_RELOAD__`. The mining case assumes
-  immediate delivery. For 0.7.3 and later, move its saved-blueprint assertion
-  to a later tick after the drill field job finishes in the test copy.
-- [Mixed goals and blueprint books](game/planner_mixed.lua) uses
-  `__MIXED_LOCALE__`, `__MIXED_RELOAD__`, and `__MIXED_AUTO_REPLAY__`.
-  Set the last value to `yes` or `no`. For `yes`, include the
-  [automatic selection recipes](game/material_network_data.lua).
+- [`--recovery blueprint`](game/planner_ui.lua) checks cancellation after
+  reopening the planner. It waits for the factory and drill field jobs to
+  finish and verifies exact, one-time delivery after each reload.
+- [`--recovery book`](game/planner_mixed.lua) loads the
+  [automatic selection recipes](game/material_network_data.lua), checks
+  cancellation and retry, and verifies book contents, order, and planner
+  settings after reloading.

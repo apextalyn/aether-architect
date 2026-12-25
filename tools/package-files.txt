@@ -88,6 +88,7 @@ tools/blueprint_check.py
 tools/build.py
 tools/common.py
 tools/factorio.py
+tools/luals_check.py
 tools/material_routing_check.py
 tools/package-files.txt
 tools/perf_compare.py

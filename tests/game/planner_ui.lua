@@ -2,12 +2,11 @@
 -- of control.lua so these calls use the actual planner handlers and storage.
 do
 	local test = require("scripts.jobs")
-	local expect_recovery = __EXPECT_RECOVERY__
-	local checkpoint_reload = __CHECKPOINT_RELOAD__
 	local resumed = false
-	if checkpoint_reload then script.on_load(function() resumed = true end) end
+	script.on_load(function() resumed = true end)
 	local frame_name = "aether-architect-frame"
-	local report = { status = "running", cases = {} }
+	local report = { status = "running", cases = {},
+		engine = script.active_mods.base, space_age = script.active_mods["space-age"] }
 	local step, started, current_id = 1, nil, nil
 	local reexport, original_payload, scratch_index, original_stamp_count
 	local finish = test.owners.gui.finished
@@ -36,10 +35,10 @@ do
 		}
 	end
 
-	local function start(player, mode, rate)
+	local function start(player, mode, rate, target)
 		assert(not frame(player), "expected closed planner before start")
 		storage.ui[player.index] = {
-			targets = {{ kind = "item", name = "electronic-circuit", rate = tostring(rate) }},
+			targets = {{ kind = "item", name = target or "electronic-circuit", rate = tostring(rate) }},
 			prefs = { unit = "min", layout_mode = mode, belt = "transport-belt", inserter = "fast-inserter" },
 		}
 		toggle(player)
@@ -51,7 +50,10 @@ do
 
 	local function wait_for_job(player)
 		local job = test.of_player(player.index)
-		if job then assert(game.tick - started < 2500, "generation timeout") end
+		if job then
+			assert(job.id == current_id, "generation job changed")
+			assert(game.tick - started < 2500, "generation timeout")
+		end
 		return job
 	end
 
@@ -65,7 +67,7 @@ do
 
 	test.owners.gui.finished = function(job, built, bp, args)
 		finish(job, built, bp, args)
-		if step == 6 and bp and bp.valid and bp.is_blueprint_setup() then
+		if (step == 6 or step == 8) and bp and bp.valid and bp.is_blueprint_setup() then
 			local original = bp.export_stack()
 			original_payload = original
 			local temporary = game.create_inventory(1)
@@ -84,20 +86,31 @@ do
 		end
 	end
 
-	local function recover_factory(player, expected)
+	local function checkpoint(player, mining)
+		click(player, "close")
+		report.status = "checkpoint"
+		storage.aether_planner_probe_checkpoint = {
+			payload = original_payload, tick = game.tick, mining = mining, report = report,
+		}
+		game.auto_save(mining and "aether-pending-mine" or "aether-pending-recovery")
+		output()
+	end
+
+	local function recover(player, expected, held)
 		local inv = assert(player.get_main_inventory())
 		local cursor = player.cursor_stack
-		assert(cursor.valid_for_read and cursor.name == "iron-plate" and cursor.count == 43,
+		assert(cursor.valid_for_read and cursor.name == "iron-plate" and cursor.count == held,
 			"retry started with the wrong cursor")
 		assert(not action(frame(player), "discard-pending"), "discard offered for valid pending")
 		click(player, "take-pending")
 		assert(action(frame(player), "take-pending"), "unsuccessful retry lost stored blueprint")
 		assert(not action(frame(player), "discard-pending"), "full inventory was treated as import failure")
-		assert(cursor.name == "iron-plate" and cursor.count == 43, "unsuccessful retry changed held item")
+		assert(cursor.name == "iron-plate" and cursor.count == held, "unsuccessful retry changed held item")
 		inv[1].clear()
 		click(player, "take-pending")
 		assert(cursor.valid_for_read and cursor.is_blueprint and cursor.is_blueprint_setup(), "retry did not give the blueprint")
-		assert(inv.get_item_count("iron-plate") == 43, "retry lost original held item")
+		assert(inv.get_item_count("iron-plate") == held, "retry lost original held item")
+		assert(inv.get_item_count("blueprint") == 0, "retry duplicated the blueprint")
 		assert(cursor.export_stack() == expected, "recovered blueprint changed")
 		assert(not frame(player), "successful retry left the planner open")
 		assert(not storage.ui[player.index].pending_delivery, "successful retry left another copy pending")
@@ -172,8 +185,7 @@ do
 			assert(test.of_player(player.index).id == current_id, "close cancelled/changed generation")
 			step = 2
 		elseif step == 2 then
-			local job = assert(wait_for_job(player), "compact completed before reopen")
-			assert(job.id == current_id, "reopen not attached to original job")
+			assert(wait_for_job(player), "compact completed before reopen")
 			toggle(player)
 			local status = assert(frame(player).buttons["compact-progress"], "missing progress after reopen")
 			assert(status.caption[1] == "aether-architect.compact-progress", "wrong progress after reopen")
@@ -181,8 +193,7 @@ do
 			capture(player, "01-reopened-compact")
 			step = 3
 		elseif step == 3 then
-			local job = assert(wait_for_job(player), "compact completed before cancel")
-			assert(job.id == current_id, "pending job changed")
+			assert(wait_for_job(player), "compact completed before cancel")
 			click(player, "compact-cancel")
 			assert(not test.of_player(player.index), "cancel left a job")
 			assert(action(frame(player), "blueprint"), "cancel did not restore create-blueprint")
@@ -203,8 +214,7 @@ do
 			assert(not frame(player) and test.of_player(player.index).id == current_id, "on_gui_closed affected Classic job")
 			step = 4
 		elseif step == 4 then
-			local job = assert(wait_for_job(player), "classic completed before reopen")
-			assert(job.id == current_id, "reopen did not retain the Classic job")
+			assert(wait_for_job(player), "classic completed before reopen")
 			toggle(player)
 			local status = assert(frame(player).buttons["compact-progress"], "missing Classic progress")
 			assert(status.caption[1] == "aether-architect.classic-progress", "wrong Classic progress")
@@ -249,32 +259,15 @@ do
 			}
 			report.cases[#report.cases + 1] = row
 			assert(reexport and reexport.ok, "temporary export/import failed to preserve the blueprint")
-			if expect_recovery then
-				assert(not delivery and original_held and ground_iron == 0, "full inventory did not retain original held item")
-				assert(pending, "no retry action for undelivered blueprint")
-				assert(not action(frame(player), "blueprint"), "cannot replace an undelivered blueprint")
-				assert(not action(frame(player), "debug").enabled, "debug enabled while a blueprint waits")
-				capture(player, "02-pending-delivery")
-				step, started = 61, game.tick
-				return
-			else
-				row.missing_recovery_reproduced = not delivery and not pending and original_held
-			end
-			report.status = "passed"
-			output()
+			assert(not delivery and original_held and ground_iron == 0, "full inventory did not retain original held item")
+			assert(pending, "no retry action for undelivered blueprint")
+			assert(not action(frame(player), "blueprint"), "cannot replace an undelivered blueprint")
+			assert(not action(frame(player), "debug").enabled, "debug enabled while a blueprint waits")
+			capture(player, "02-pending-delivery")
+			step, started = 61, game.tick
 		elseif step == 61 then
 			if game.tick < started + 5 then return end -- let the pending frame render
-			if checkpoint_reload then
-				click(player, "close")
-				storage.aether_planner_probe_checkpoint = { payload = original_payload, tick = game.tick }
-				game.auto_save("aether-pending-recovery")
-				report.status = "checkpoint"
-				output()
-				return
-			end
-			local row = report.cases[#report.cases]
-			for key, value in pairs(recover_factory(player, original_payload)) do row[key] = value end
-			step = 7
+			checkpoint(player, false)
 		elseif step == 7 then
 			local cursor = player.cursor_stack
 			cursor.clear()
@@ -282,27 +275,20 @@ do
 			local filler = { name = "copper-plate", count = prototypes.item["copper-plate"].stack_size }
 			for i = 1, #inv do assert(inv[i].set_stack(filler)) end
 			assert(cursor.set_stack{ name = "iron-plate", count = 53 })
-			storage.ui[player.index] = {
-				targets = {{ kind = "item", name = "iron-ore", rate = "60" }},
-				prefs = { unit = "min", layout_mode = "classic", belt = "transport-belt", inserter = "fast-inserter" },
-			}
-			toggle(player)
-			click(player, "blueprint")
+			local job = start(player, "classic", 60, "iron-ore")
+			step, started, current_id = 8, game.tick, job.id
+		elseif step == 8 then
+			if wait_for_job(player) then return end
+			local cursor = player.cursor_stack
 			assert(cursor.name == "iron-plate" and cursor.count == 53, "mining changed previous cursor item")
 			local pending = assert(storage.ui[player.index].pending_delivery, "mining did not keep blueprint")
+			assert(reexport and reexport.ok and pending.data == original_payload, "mining export changed")
 			assert(action(frame(player), "take-pending"), "mining did not show retry action")
-			inv[1].clear()
-			click(player, "take-pending")
-			assert(cursor.valid_for_read and cursor.is_blueprint and cursor.is_blueprint_setup(), "mining blueprint not recovered")
-			assert(cursor.export_stack() == pending.data, "recovered mining blueprint changed")
-			assert(inv.get_item_count("iron-plate") == 53 and not storage.ui[player.index].pending_delivery,
-				"mining retry left a pending copy or changed previous cursor item")
 			report.cases[#report.cases + 1] = {
-				name = "full-inventory-mining-retry", entities = cursor.get_blueprint_entity_count(),
-				prior_held_item_safe = true, retry_exact = true,
+				name = "full-inventory-mining", elapsed_ticks = game.tick - started,
+				prior_held_item_safe = true, scratch_roundtrip = reexport,
 			}
-			report.status = "passed"
-			output()
+			checkpoint(player, true)
 		end
 	end
 
@@ -311,21 +297,27 @@ do
 		local player = game.get_player(1)
 		if not player or not player.connected or game.tick < 30 then return end
 		local ok, err = xpcall(function()
-			if checkpoint_reload and resumed then
+			if resumed then
 				local saved = assert(storage.aether_planner_probe_checkpoint, "saved test checkpoint missing")
+				report, resumed = saved.report, false
+				report.status = "running"
+				assert(player.locale == report.locale, "locale changed on reload")
 				assert(game.tick > saved.tick and not frame(player), "load did not resume the saved closed planner")
 				local actual = assert(storage.ui[player.index].pending_delivery, "save lost pending blueprint")
 				assert(actual.data == saved.payload, "save changed pending blueprint")
 				toggle(player)
-				local row = recover_factory(player, saved.payload)
-				row.name = "pending-save-reload-retry"
+				local row = recover(player, saved.payload, saved.mining and 53 or 43)
+				row.name = saved.mining and "full-inventory-mining-retry" or "pending-save-reload-retry"
 				row.checkpoint_tick = saved.tick
 				row.reload_tick = game.tick
-				report.locale = player.locale
-				report.cases[1] = row
-				exercise_invalid_and_removal(player)
-				report.status = "passed"
-				output()
+				report.cases[#report.cases + 1] = row
+				if saved.mining then
+					report.status = "passed"
+					output()
+				else
+					exercise_invalid_and_removal(player)
+					step = 7
+				end
 				return
 			end
 			if step == 1 then

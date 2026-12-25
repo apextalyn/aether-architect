@@ -121,11 +121,10 @@ def install_mod(mods, package=None):
 def run_harness(install, work, mods, *, harness_name, harness_title,
                 harness_dependency, test_source, report_name, ticks, timeout=None, locale=None,
                 space_age=True, extra_mods=(), display=None):
-    """Create a save, run the harness in benchmark mode and return its JSON report.
+    """Install a test mod and run it in a fresh benchmark or graphical Sandbox.
 
     Returns (report, engine_log, wall_seconds, save_unchanged).
     """
-    executable = find_executable(install)
     harness = mods / f"{harness_name}_0.1.0"
     harness.mkdir()
     dependencies = [harness_dependency]
@@ -137,9 +136,17 @@ def run_harness(install, work, mods, *, harness_name, harness_title,
         "dependencies": dependencies,
     }))
     (harness / "control.lua").write_text(test_source, encoding="utf8")
+    return run_profile(install, work, mods, report_name=report_name, ticks=ticks, timeout=timeout,
+                       locale=locale, space_age=space_age, extra_mods=(harness_name, *extra_mods), display=display)
+
+
+def run_profile(install, work, mods, *, report_name, timeout, ticks=None, locale=None,
+                space_age=True, extra_mods=(), display=None, checkpoints=()):
+    """Run a benchmark or Sandbox, optionally reloading named saves from this profile."""
+    executable = find_executable(install)
     # Factorio enables bundled mods omitted from mod-list.json on first launch.
     bundled_mods = BASE_MODS if space_age else ("base",)
-    entries = [{"name": name, "enabled": True} for name in (*bundled_mods, MOD, harness_name, *extra_mods)]
+    entries = [{"name": name, "enabled": True} for name in (*bundled_mods, MOD, *extra_mods)]
     if not space_age:
         entries.extend({"name": name, "enabled": False} for name in (*BASE_MODS[1:], "recycler"))
     (mods / "mod-list.json").write_text(json.dumps({"mods": entries}))
@@ -152,42 +159,66 @@ def run_harness(install, work, mods, *, harness_name, harness_title,
         + (f"[graphics]\nfull-screen=false\n[interface]\nui-scale-mode=manual-pixels\n"
            f"custom-ui-scale={ui_scale}\n" if locale else ""), encoding="utf8")
     command = [str(executable), "--config", str(config), "--mod-directory", str(mods)]
-    if locale:
-        command.append("--disable-audio")
     env = {**os.environ, "SteamAppId": "427520", "SteamGameId": "427520"}
-
     save = work / "fresh.zip"
-    save_hash = None
-    if not locale:
+    hashes = {}
+    if locale:
+        command.extend(["--disable-audio", "--window-size", window_size])
+        launch = ["--load-scenario", "base/sandbox"]
+    else:
         with (work / "create.log").open("w") as log:
             created = subprocess.run(command + ["--create", str(save)],
                                      stdout=log, stderr=subprocess.STDOUT, env=env)
         check(created.returncode == 0 and save.exists(),
               (work / "create.log").read_text(errors="replace")[-4000:])
-        save_hash = sha(save)
+        hashes[save] = sha(save)
+        launch = ["--benchmark", str(save), "--benchmark-ticks", str(ticks), "--benchmark-runs", "1"]
 
     report = work / "userdata" / "script-output" / report_name
     started = time.monotonic()
-    with (work / "engine.log").open("w") as log:
-        launch = (["--load-scenario", "base/sandbox", "--window-size", window_size] if locale
-                  else ["--benchmark", str(save), "--benchmark-ticks", str(ticks),
-                        "--benchmark-runs", "1"])
-        process = subprocess.Popen(command + launch, stdout=log, stderr=subprocess.STDOUT, env=env)
-        while process.poll() is None:
-            if report.exists():
-                try:
-                    status = json.loads(report.read_text(encoding="utf8")).get("status")
-                except json.JSONDecodeError:
-                    status = "running"
-                if status != "running":
-                    break
-            if timeout and time.monotonic() - started > timeout:
-                break
-            time.sleep(0.3)
-        if process.poll() is None:
-            process.terminate()
-            process.wait()
+    log_path = work / "engine.log"
+    for name in checkpoints:
+        checkpoint = work / "userdata/saves" / f"_autosave-{name}.zip"
+        result = run_until_report(command + launch, env, log_path, report, timeout, checkpoint)
+        check(result.get("status") == "checkpoint", result.get("error", f"missing checkpoint: {name}"))
+        check(zipfile.is_zipfile(checkpoint), f"missing or incomplete save: {checkpoint}")
+        hashes[checkpoint] = sha(checkpoint)
+        report.rename(work / f"{name}.json")
+        launch = ["--load-game", str(checkpoint)]
+    result = run_until_report(command + launch, env, log_path, report, timeout)
     seconds = time.monotonic() - started
-    engine_log = (work / "engine.log").read_text(errors="replace")
-    check(report.exists(), engine_log[-4000:])
-    return json.loads(report.read_text(encoding="utf8")), engine_log, seconds, (not save.exists() if locale else sha(save) == save_hash)
+    if checkpoints:
+        result["saves_sha256"] = {path.name: digest for path, digest in hashes.items()}
+    unchanged = (not locale or not save.exists()) and all(sha(path) == digest for path, digest in hashes.items())
+    return result, log_path.read_text(errors="replace"), seconds, unchanged
+
+
+def run_until_report(command, env, log_path, report, timeout, checkpoint=None):
+    started = time.monotonic()
+    with log_path.open("a") as log:
+        process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, env=env)
+        try:
+            while (exit_code := process.poll()) is None:
+                try:
+                    status = json.loads(report.read_bytes()).get("status")
+                except (FileNotFoundError, PermissionError, json.JSONDecodeError, UnicodeDecodeError):
+                    status = "running"
+                # game.auto_save queues a save after the tick that wrote the report.
+                saving = status == "checkpoint" and checkpoint and not zipfile.is_zipfile(checkpoint)
+                if status != "running" and not saving:
+                    break
+                if timeout and time.monotonic() - started > timeout:
+                    raise ToolError(f"Factorio timed out waiting for {checkpoint if saving else report}. See {log_path}")
+                time.sleep(0.3)
+            if exit_code:
+                raise ToolError(f"Factorio exited with {exit_code}\n{log_path.read_text(errors='replace')[-4000:]}")
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                process.wait()
+    if not report.exists():
+        raise ToolError(f"missing {report}\n{log_path.read_text(errors='replace')[-4000:]}")
+    try:
+        return json.loads(report.read_bytes())
+    except (json.JSONDecodeError, UnicodeDecodeError) as error:
+        raise ToolError(f"invalid report {report}: {error}") from error

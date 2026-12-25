@@ -1,10 +1,11 @@
 """Offline tests for the Python tools. Run: python -m unittest discover tests
 
-Standard library only; no Factorio. The build test runs in a temporary copy
-of the project so the real dist/ is never touched.
+Uses the standard library and optional luac 5.2. No Factorio required.
+Build tests use a temporary copy and leave the project's dist/ untouched.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 import json
 import os
@@ -24,7 +25,7 @@ PYTHON = sys.executable
 
 sys.path.insert(0, str(TOOLS))
 import common  # noqa: E402
-from blueprint_check import gui_slice_stats  # noqa: E402
+from blueprint_check import gui_slice_stats, run_check  # noqa: E402
 from build import write_outputs
 from factorio import (add_package_options, find_executable, fresh_profile, install_mod,
                       read_package, run_harness, write_report)
@@ -62,6 +63,79 @@ class ModIdentity(unittest.TestCase):
                 text = path.read_text(encoding="utf8")
                 with self.subTest(path=path):
                     self.assertIsNone(old.search(text))
+
+
+class Lua(unittest.TestCase):
+    def test_syntax(self):
+        explicit = os.environ.get("LUAC")
+        compiler = explicit or shutil.which("luac5.2") or shutil.which("luac52") or shutil.which("luac")
+        if not compiler:
+            self.skipTest("Lua 5.2 compiler unavailable (set LUAC)")
+        if not shutil.which(compiler):
+            self.fail(f"LUAC not found: {compiler}")
+        version = subprocess.run([compiler, "-v"], capture_output=True, text=True)
+        banner = (version.stdout + version.stderr).strip()
+        if version.returncode or not re.match(r"Lua 5\.2\b", banner):
+            if explicit:
+                self.fail(f"LUAC must be Lua 5.2, got {banner}")
+            self.skipTest(f"Lua 5.2 compiler unavailable, found {banner}")
+        for folder in (common.SOURCE, ROOT / "tests/game"):
+            for path in sorted(folder.rglob("*.lua")):
+                name = path.relative_to(ROOT)
+                with self.subTest(path=name):
+                    result = subprocess.run([compiler, "-p", name], cwd=ROOT, capture_output=True)
+                    self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
+
+    # Match literal imports, skipping Lua comments and string contents.
+    imports = re.compile(
+        r"""(?:--)?\[(=*)\[.*?\]\1\]|--[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'"""
+        r"""|(?<![\w.:])require\s*\(?\s*(["'])(?P<module>[^"'\n]+)\2(?!\s*\.\.)""", re.DOTALL)
+
+    def check_modules(self, sources):
+        graph = TopologicalSorter()
+        for name, source in sources.items():
+            for match in self.imports.finditer(source):
+                if not match["module"]:
+                    continue
+                target = match["module"].removesuffix(".lua").replace("/", ".")
+                target = target.removeprefix(f"__{common.MOD}__.")
+                if target.startswith("scripts."):
+                    if target not in sources:
+                        self.fail(f"{name} requires missing module {target}")
+                    graph.add(name, target)
+        try:
+            graph.prepare()
+        except CycleError as error:
+            self.fail("Lua require cycle: " + " -> ".join(error.args[1]))
+
+    def test_internal_modules(self):
+        self.check_modules({
+            ".".join(path.relative_to(common.SOURCE).with_suffix("").parts): path.read_text(encoding="utf8")
+            for path in common.SOURCE.rglob("*.lua")
+        })
+
+    def test_missing_and_cyclic_imports(self):
+        self.check_modules({"control": """-- require 'scripts.comment'
+            --[[ require('scripts.example') ]]
+            local example = "require('scripts.string')"
+            require("scripts." .. name)
+            require('util')
+            require('__base__/scripts/external')"""})
+        sources = {"scripts.a": "local b = require 'scripts/b'"}
+        with self.assertRaisesRegex(AssertionError, "missing module scripts.b"):
+            self.check_modules(sources)
+        sources["scripts.b"] = 'return require("scripts.a")'
+        with self.assertRaisesRegex(AssertionError, "Lua require cycle"):
+            self.check_modules(sources)
+
+    def test_luals_refuses_wrong_api_series(self):
+        with tempfile.TemporaryDirectory() as temp:
+            bundle = Path(temp) / "factorio"
+            bundle.mkdir()
+            (bundle / "config.json").write_text('{"factorioVersion": "1.1.110"}', encoding="utf8")
+            result = run_tool(TOOLS / "luals_check.py", temp, cwd=temp)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("expected Factorio", result.stderr)
 
 
 class Locales(unittest.TestCase):
@@ -147,6 +221,43 @@ class CommandLine(unittest.TestCase):
                     create.assert_not_called()
                     self.assertIn("--load-scenario", command)
                     self.assertIn("--disable-audio", command)
+
+    def test_recovery_waits_for_save_and_reads_a_fresh_report(self):
+        with (tempfile.TemporaryDirectory() as temp,
+              patch("factorio.find_executable", return_value=Path(temp) / "factorio"),
+              patch("blueprint_check.fresh_profile") as profile,
+              patch("factorio.subprocess.Popen") as launch,
+              patch("factorio.time.sleep") as wait):
+            work = Path(temp)
+            profile.return_value = work, work / "mods"
+            report = work / "userdata/script-output/planner-mixed-ui.json"
+            report.parent.mkdir(parents=True)
+            save = work / "userdata/saves/_autosave-aether-mixed-book.zip"
+            save.parent.mkdir()
+
+            def start(command, **kwargs):
+                if "--load-scenario" in command:
+                    report.write_text('{"status":"checkpoint"}', encoding="utf8")
+                    save.write_bytes(b"unfinished")
+                else:
+                    self.assertEqual(command[command.index("--load-game") + 1], str(save))
+                    self.assertFalse(report.exists())
+                    report.write_text('{"status":"passed"}', encoding="utf8")
+                return launch.return_value
+
+            def complete_save(_):
+                self.assertEqual(wait.call_count, 1)
+                with zipfile.ZipFile(save, "w") as archive:
+                    archive.writestr("level.dat", b"fixture")
+
+            launch.side_effect = start
+            wait.side_effect = complete_save
+            launch.return_value.poll.return_value = None
+            _, result = run_check(work, None, "ru", recovery="book")
+            self.assertEqual(launch.call_count, 2)
+            self.assertTrue(result["source_save_unchanged"])
+            control = (work / "mods" / common.PACKAGE / "control.lua").read_text(encoding="utf8")
+            self.assertNotIn("__LOCALE__", control)
 
     def test_find_native_factorio_executable(self):
         with tempfile.TemporaryDirectory() as temp:

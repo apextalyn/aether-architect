@@ -35,11 +35,20 @@ headers and dimensions, and validates both localizations. Run the offline
 suite before testing in Factorio.
 
 ```powershell
-python -m unittest discover -s tests
+python -m unittest discover -s tests -v
 ```
 
 The suite builds the mod in a temporary copy, checks the ZIP contents, and
-rebuilds the mod from the extracted development archive.
+rebuilds the mod from the extracted development archive. It also checks
+literal `require` calls under `scripts` for missing modules and cycles.
+Dynamic imports and other mods are outside this check.
+
+The syntax test runs `luac -p` on the mod and the Lua files in `tests/game/`.
+It looks for `luac5.2`, `luac52`, or `luac` on the PATH and verifies the
+[Lua 5.2 version used by Factorio](https://lua-api.factorio.com/latest/auxiliary/libraries.html).
+Without a compatible compiler, this test is marked **skipped**. Set `LUAC`
+to the compiler path to require it. A missing or incompatible explicit
+compiler fails the suite. GitHub Actions installs Lua 5.2 and sets `LUAC`.
 
 ### Verify a release
 
@@ -116,9 +125,19 @@ from the [test inventory](../tests/README.md).
 | --- | --- | --- | --- |
 | `stability_check.py` | Source or ZIP | Enabled | `stability-acceptance.json` |
 | `blueprint_check.py` | Source or ZIP | Enabled | `blueprints-acceptance.json` or `gui-<locale>-acceptance.json` |
+| `blueprint_check.py --recovery` | Source or ZIP | Enabled | `recovery-<blueprint or book>-<locale>.json` |
 | `supply_check.py` | Source or ZIP | Enabled unless you pass `--base-only` | `supply-<options>.json` |
 | `solver_material_check.py` | Source only | Disabled | `userdata/script-output/solver-material.json` |
 | `material_routing_check.py` | ZIP only | Disabled | Required `--out` path |
+
+After the offline suite, GitHub Actions runs the solver, stability, and
+blueprint geometry checks from source on Linux x64. It downloads the
+[free headless build with Space Age](https://factorio.com/download) for
+[2.1.28](https://factorio.com/get-download/2.1.28/headless/linux64) and checks
+the [published SHA-256](https://factorio.com/download/sha256sums/) before
+extraction. If the download is unavailable or the checksum differs, setup
+fails and the game tests do not run. Documentation-only changes skip the
+headless job. Graphical Sandbox and throughput checks run separately.
 
 ### Set up an isolated profile
 
@@ -223,6 +242,25 @@ and a fast inserter. Take these two screenshots from each language's profile.
 - `factory-example.png` — The [circuit factory](../README.md#example-factory)
   uses assembling machine 2 and external plates. The HUD is already hidden.
 
+### Check delivery after a reload
+
+Use the graphical client with Space Age. These commands create disposable
+Sandbox profiles and restart Factorio automatically. To test the install ZIP,
+add `@packageArgs` from [Select the build](#select-the-build).
+
+```powershell
+foreach ($locale in 'en', 'ru') {
+    python tools/blueprint_check.py --locale $locale --recovery blueprint
+    python tools/blueprint_check.py --locale $locale --recovery book
+}
+```
+
+The [recovery scenarios](../tests/README.md#sandbox-recovery) fill the test
+inventory and keep the cursor occupied. The runner reloads each pending item
+from its own save, checks that the save stays unchanged, and includes the
+save hashes and results from all stages in the final report. A
+`checkpoint` report alone is incomplete.
+
 ### Verify an upgrade
 
 Use separate copies of saves made with the published 0.7.3 ZIP to check the
@@ -244,38 +282,24 @@ tests queue recovery.
 
 ## Check Lua
 
-This Windows example uses Lua 5.2, LuaLS, and the Factorio 2.1.24 API
-definitions. A fresh checkout does not include LuaLS or the definitions.
-Prepare `dev-tools/luals/bin/lua-language-server.exe` and
-`dev-tools/factorio-api-2.1.24/` under `AETHER_RUNTIME`. If the variable is
-unset, use `aether-architect` in the system temporary directory. Run the
-commands from each revision's repository root using the same LuaLS and
-definitions.
+For a separate diagnostic comparison, use [LuaLS](https://luals.github.io/)
+and a Factorio 2.1 library from [Factorio Mod Tool Kit](https://github.com/justarandomgeek/vscode-factoriomod-debug).
+If you already have the library, pass its output directory directly to
+`luals_check.py`. Otherwise, generate it once from the same installation's
+runtime and prototype docs. This example uses `fmtk` 2.1.9 on the PATH,
+Factorio 2.1.28 and LuaLS 3.19.2.
 
 ```powershell
-$aetherRuntime = if ($env:AETHER_RUNTIME) { $env:AETHER_RUNTIME } else {
-    Join-Path ([IO.Path]::GetTempPath()) 'aether-architect'
-}
-$dev = (Resolve-Path -LiteralPath (Join-Path $aetherRuntime 'dev-tools')).Path
-$mod = (Resolve-Path -LiteralPath 'src/aether-architect').Path
-$api = (Resolve-Path -LiteralPath (Join-Path $dev 'factorio-api-2.1.24')).Path
-$log = Join-Path $dev "luals-log-$(New-Guid)"
-New-Item -ItemType Directory -Path $log -ErrorAction Stop | Out-Null
-$config = Join-Path $log 'check-config.json'
-$luaConfig = @{
-    'runtime.version' = 'Lua 5.2'
-    'workspace.library' = @($api)
-    'workspace.checkThirdParty' = $false
-} | ConvertTo-Json
-[IO.File]::WriteAllText($config, $luaConfig, [Text.UTF8Encoding]::new($false))
-& "$dev/luals/bin/lua-language-server.exe" "--check=$mod" "--configpath=$config" `
-    "--logpath=$log" "--metapath=$dev/luals-meta" --checklevel=Warning --check_format=json
+$docs = 'C:\Program Files (x86)\Steam\steamapps\common\Factorio\doc-html'
+$api = '.runtime/dev-tools/factorio-api-2.1.28'
+fmtk luals-addon --docs "$docs/runtime-api.json" --protos "$docs/prototype-api.json" $api
+python tools/luals_check.py $api --luals .runtime/dev-tools/luals/bin/lua-language-server.exe
 ```
 
-LuaLS writes `check.json` in the new `$log` directory and exits with status 1
-when it reports diagnostics at the selected threshold. Compare the diagnostics
-against the starting revision of the affected Lua code. The commands resolve
-the library paths at run time, so you can rerun them after moving the directory.
+Omit `--luals` if `lua-language-server` is on the PATH. The command checks
+the API series, uses Lua 5.2 and prints a fresh log directory. It preserves
+the LuaLS exit code, including 1 for warnings or errors. Compare `check.json`
+with the starting revision using the same LuaLS and definitions.
 
 ## Compare queue timings
 

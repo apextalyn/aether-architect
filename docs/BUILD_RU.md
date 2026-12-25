@@ -37,11 +37,21 @@ python tools/build.py --out $buildOut
 запустите офлайн-тесты.
 
 ```powershell
-python -m unittest discover -s tests
+python -m unittest discover -s tests -v
 ```
 
 Тесты собирают мод во временной копии, проверяют содержимое ZIP и повторно
-собирают мод из распакованного архива для разработки.
+собирают мод из распакованного архива для разработки. Проверка вызовов
+`require` с явно заданными путями в `scripts` выявляет отсутствующие модули
+и циклы. Динамические пути и другие моды в эту проверку не входят.
+
+Тест синтаксиса запускает `luac -p` для Lua-файлов мода и `tests/game/`.
+Он ищет `luac5.2`, `luac52` или `luac` в PATH и проверяет, что компилятор
+подходит для [Lua 5.2 в Factorio](https://lua-api.factorio.com/latest/auxiliary/libraries.html).
+Без подходящего компилятора тест помечается как **пропущенный**. Чтобы
+сделать проверку обязательной, задайте путь к компилятору в `LUAC`. Если
+указанный компилятор отсутствует или несовместим, тест завершится ошибкой.
+GitHub Actions устанавливает Lua 5.2 и задаёт `LUAC`.
 
 ### Проверка релиза
 
@@ -120,9 +130,20 @@ Aether Architect работает в Factorio 2.1 с Space Age и без нег�
 | --- | --- | --- | --- |
 | `stability_check.py` | Исходники или ZIP | Включён | `stability-acceptance.json` |
 | `blueprint_check.py` | Исходники или ZIP | Включён | `blueprints-acceptance.json` или `gui-<locale>-acceptance.json` |
+| `blueprint_check.py --recovery` | Исходники или ZIP | Включён | `recovery-<blueprint или book>-<locale>.json` |
 | `supply_check.py` | Исходники или ZIP | Включён, если не задан `--base-only` | `supply-<options>.json` |
 | `solver_material_check.py` | Только исходники | Отключён | `userdata/script-output/solver-material.json` |
 | `material_routing_check.py` | Только ZIP | Отключён | Обязательный путь `--out` |
+
+После офлайн-тестов GitHub Actions проверяет расчёт ресурсов, стабильность
+и геометрию чертежей на исходниках в Linux x64. Для этого загружается
+[бесплатная серверная сборка со Space Age](https://factorio.com/download)
+версии [2.1.28](https://factorio.com/get-download/2.1.28/headless/linux64).
+До распаковки проверяется [опубликованная сумма SHA-256](https://factorio.com/download/sha256sums/).
+Если сборка недоступна или контрольная сумма не совпала, подготовка
+завершается ошибкой и игровые тесты не запускаются. При изменении только
+документации задание headless пропускается. Графические проверки в Sandbox
+и замеры выпуска запускаются отдельно.
 
 ### Настройка отдельного профиля
 
@@ -229,6 +250,25 @@ python tools/blueprint_check.py --locale ru --screenshot-profile
 - `factory-example.png` — в [примере с электросхемами](../README_RU.md#пример-фабрики)
   используются сборочный автомат 2 и внешняя подача плит. Игровой интерфейс уже скрыт.
 
+### Проверка выдачи после загрузки сохранения
+
+Используйте графический клиент со Space Age. Команды создают временные
+профили Sandbox и автоматически перезапускают Factorio. Для проверки
+установочного ZIP добавьте `@packageArgs` из раздела [«Выбор сборки»](#выбор-сборки).
+
+```powershell
+foreach ($locale in 'en', 'ru') {
+    python tools/blueprint_check.py --locale $locale --recovery blueprint
+    python tools/blueprint_check.py --locale $locale --recovery book
+}
+```
+
+[Сценарии восстановления](../tests/README_RU.md#восстановление-в-sandbox)
+заполняют тестовый инвентарь и занимают курсор. Стенд загружает отдельное
+сохранение для каждого ожидающего выдачи предмета, проверяет неизменность
+файла и включает контрольные суммы сохранений и результаты всех этапов
+в итоговый отчёт. Отчёт со статусом `checkpoint` — промежуточный.
+
 ### Проверка обновления
 
 Для проверки обновления до версии 0.7.4 используйте отдельные копии
@@ -251,37 +291,25 @@ python tools/blueprint_check.py --locale ru --screenshot-profile
 
 ## Проверка Lua
 
-В примере для Windows используются Lua 5.2, LuaLS и определения API Factorio
-2.1.24. В чистой рабочей копии нет LuaLS и определений API. Подготовьте
-`dev-tools/luals/bin/lua-language-server.exe` и `dev-tools/factorio-api-2.1.24/`
-в каталоге `AETHER_RUNTIME`. Если переменная не задана, используйте каталог
-`aether-architect` в системной временной папке. Выполните команды из корня
-рабочей копии каждой ревизии с одинаковыми версиями LuaLS и определений API.
+Для отдельного сравнения диагностики используйте [LuaLS](https://luals.github.io/)
+и библиотеку Factorio 2.1 из [Factorio Mod Tool Kit](https://github.com/justarandomgeek/vscode-factoriomod-debug).
+Если библиотека уже есть, передайте её выходной каталог в `luals_check.py`.
+Иначе один раз создайте её из описаний среды выполнения и прототипов одной
+установки игры. В примере используются `fmtk` 2.1.9 из PATH, Factorio 2.1.28
+и LuaLS 3.19.2.
 
 ```powershell
-$aetherRuntime = if ($env:AETHER_RUNTIME) { $env:AETHER_RUNTIME } else {
-    Join-Path ([IO.Path]::GetTempPath()) 'aether-architect'
-}
-$dev = (Resolve-Path -LiteralPath (Join-Path $aetherRuntime 'dev-tools')).Path
-$mod = (Resolve-Path -LiteralPath 'src/aether-architect').Path
-$api = (Resolve-Path -LiteralPath (Join-Path $dev 'factorio-api-2.1.24')).Path
-$log = Join-Path $dev "luals-log-$(New-Guid)"
-New-Item -ItemType Directory -Path $log -ErrorAction Stop | Out-Null
-$config = Join-Path $log 'check-config.json'
-$luaConfig = @{
-    'runtime.version' = 'Lua 5.2'
-    'workspace.library' = @($api)
-    'workspace.checkThirdParty' = $false
-} | ConvertTo-Json
-[IO.File]::WriteAllText($config, $luaConfig, [Text.UTF8Encoding]::new($false))
-& "$dev/luals/bin/lua-language-server.exe" "--check=$mod" "--configpath=$config" `
-    "--logpath=$log" "--metapath=$dev/luals-meta" --checklevel=Warning --check_format=json
+$docs = 'C:\Program Files (x86)\Steam\steamapps\common\Factorio\doc-html'
+$api = '.runtime/dev-tools/factorio-api-2.1.28'
+fmtk luals-addon --docs "$docs/runtime-api.json" --protos "$docs/prototype-api.json" $api
+python tools/luals_check.py $api --luals .runtime/dev-tools/luals/bin/lua-language-server.exe
 ```
 
-LuaLS записывает `check.json` в новый каталог `$log` и возвращает код 1,
-если есть сообщения выбранного уровня или выше. Сравните их с сообщениями
-для исходной ревизии затронутого кода Lua. Команды определяют пути к
-библиотекам при запуске, поэтому их можно повторить после переноса каталога.
+Если `lua-language-server` есть в PATH, опустите `--luals`. Команда проверяет
+серию API, использует Lua 5.2 и выводит путь к новому каталогу журналов.
+Она сохраняет код возврата LuaLS, в том числе 1 при предупреждениях или
+ошибках. Сравните `check.json` с исходной ревизией, используя одинаковые
+версии LuaLS и определений API.
 
 ## Сравнение времени работы очереди
 
