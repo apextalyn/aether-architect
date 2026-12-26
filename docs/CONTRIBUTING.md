@@ -76,11 +76,11 @@ Keep the English slogan **From production goals to factory blueprints.**
 Introduce mining as an additional use. Distinguish the total target, target
 per copy, estimated output per copy, and measured output.
 
-Keep descriptions, features, terms, screenshots, and release information
-consistent across GitHub and the Factorio Mod Portal. Adapt the presentation
-to each platform while preserving the meaning and order of shared sections.
-Let paragraphs wrap naturally on the Mod Portal. Keep installation steps,
-instructions, and examples easy to scan.
+Keep features, terms, and screenshots consistent across GitHub and the
+Factorio Mod Portal. Use `docs/releases/X.Y.Z-mod-portal.md` for a brief
+overview of the mod and the current version. Link to the release notes and
+changelog for details. Keep installation steps easy to scan and let
+paragraphs wrap naturally.
 
 Keep the logo, social preview, and badge row. For each new release, update
 the release badge, installation ZIP link, and version-specific guide link on
@@ -122,25 +122,23 @@ Never replace a published ZIP with a different build of the same version.
 
 ### Release notes
 
-Write GitHub release notes in English. Highlight what matters to players
-and keep the detailed record in the changelog.
+Write changes once in the English [Factorio changelog](../src/aether-architect/changelog.txt).
+Use the matching version as the sole source for `docs/releases/X.Y.Z.md`.
 
-- Use `Aether Architect X.Y.Z` in the release title field. Start the body with
-  one sentence about the benefit to players.
-- Use **What's changed** or, for the first release, **What's included**.
-  Start each bullet with a past-tense verb such as **Added**, **Fixed**, or
-  **Updated**.
-- Under **Install and update**, use the shared text below and link to that
-  release's installation ZIP. Follow it with update steps for the affected
-  versions and any remote API cautions.
+- Start with `## What's changed` or, for the first public release,
+  `## What's included`. Copy every category as a `###` heading and each
+  entry as a Markdown bullet. Preserve wording, punctuation, and order.
+  Omit the version and date lines. Skip any separate summary.
+- Keep installation requirements, upgrade steps, safety warnings, and remote
+  API instructions under **Install and update**. Link to that version's ZIP
+  using the template below.
+- Set the GitHub title to `Aether Architect X.Y.Z` and use the entire Markdown
+  file as the release body. Check the published categories and entries against
+  the changelog, compare the body with the file, and test the installer link.
+  For authorized corrections to published notes, edit the existing release
+  body in place. Keep the tag and assets intact.
 
 ```markdown
-This update makes factory connections easier to identify.
-
-## What's changed
-
-- Added markers for item and fluid outputs.
-
 ## Install and update
 
 Requires Factorio 2.1. Space Age is optional.

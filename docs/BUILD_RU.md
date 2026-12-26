@@ -115,10 +115,10 @@ python tools/release_check.py --manifest "$SOURCE_MANIFEST" \
 сборок. Он побайтно сравнивает архивы и манифесты обеих сборок, затем
 сохраняет установочный ZIP, `manifest.json` и `reproducibility.json` в
 каталоге `--out`. Не заменяйте опубликованный ZIP другой сборкой той же
-версии. Для репозитория, игры и Mod Portal используйте единый
-[журнал изменений Factorio на английском](../src/aether-architect/changelog.txt).
-Для каждого релиза готовьте отдельные
-[заметки для GitHub Releases](CONTRIBUTING_RU.md#заметки-к-релизу).
+версии. Проверьте, что [заметки для GitHub Releases](CONTRIBUTING_RU.md#заметки-к-релизу)
+дословно воспроизводят категории и пункты нужной версии из
+[журнала изменений Factorio](../src/aether-architect/changelog.txt)
+в исходном порядке и содержат ссылку на установочный ZIP этой версии.
 
 ## Испытания в Factorio
 

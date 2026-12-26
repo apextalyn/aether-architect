@@ -110,10 +110,10 @@ python tools/release_check.py --manifest "$SOURCE_MANIFEST" \
 The tool checks source bytes before and after two independent builds. It
 compares both ZIPs and the manifest byte for byte, then saves the install ZIP,
 `manifest.json`, and `reproducibility.json` in `--out`. Never replace a
-published ZIP with a different build of the same version. Use the English
-[Factorio changelog](../src/aether-architect/changelog.txt) for the repository,
-the game, and the Mod Portal. Prepare separate
-[GitHub release notes](CONTRIBUTING.md#release-notes) for each release.
+published ZIP with a different build of the same version. Check that the
+[GitHub release notes](CONTRIBUTING.md#release-notes) reproduce the matching
+[Factorio changelog](../src/aether-architect/changelog.txt) categories and
+entries verbatim, in order, and link to that version's installation ZIP.
 
 ## Test in Factorio
 
