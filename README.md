@@ -34,9 +34,10 @@
 </p>
 
 Plan production in Factorio and generate factory blueprints from target rates.
-The planner uses unlocked recipes for your surface and prefers machines you
-can craft. It warns you if a machine is unavailable. You can also plan drill
-fields. The interface supports English and Russian.
+Choose one or more products. The planner uses unlocked recipes for your
+surface, calculates machine counts and input rates, and flags equipment
+you can't craft yet. You can also plan drill fields. The interface supports
+English and Russian.
 
 ## Install
 
@@ -46,29 +47,35 @@ Requires **Factorio 2.1**. Space Age is optional.
 - **Manual install** — Put the [v0.8.0 mod ZIP](https://github.com/apextalyn/aether-architect/releases/download/v0.8.0/aether-architect_0.8.0.zip) in your Factorio mods folder without extracting it. Enable **Aether Architect** in **Mods → Manage**.
 - **Update** — In **Mods → Updates**, select **Aether Architect** and choose **Update selected**.
 
-> **Before updating from v0.7.4**, finish or cancel running builds. The update
-> cancels unfinished jobs without restarting them. It keeps your targets,
-> compatible settings, and any blueprints or books waiting for delivery.
+> **Updating from v0.7.4** — Finish any builds you want to keep. The update
+> cancels unfinished jobs and keeps your targets, compatible settings, and
+> blueprints or books awaiting delivery. Select **Calculate** and create a
+> new blueprint or book to use the updated layouts. Existing factories stay
+> as they are.
 
 [Release notes](docs/releases/0.8.0.md) ·
-[Guide for v0.8.0](https://github.com/apextalyn/aether-architect/blob/v0.8.0/src/aether-architect/README.md) ·
+[Guide bundled with v0.8.0](https://github.com/apextalyn/aether-architect/blob/v0.8.0/src/aether-architect/README.md) ·
 [Changelog](src/aether-architect/changelog.txt)
 
 ## Use
 
 1. Open **Aether Architect planner** from the shortcut bar. Choose a unit,
-   select **Add product**, choose a product, and enter a target rate.
+   select **Add product**, choose a normal-quality item or a fluid, and
+   enter a positive rate.
 2. Choose equipment in **Settings** and select **Calculate**. Review recipes
    and machines. Mark ingredients you'll supply yourself as **External**.
 3. Choose a **Layout** and select **Create blueprint**. Check the description
-   for warnings and copy counts. Connect power and inputs, and keep outputs clear.
+   for warnings and copy counts. Connect each copy to power and supply the
+   marked inputs. Keep the outputs clear.
 
-**Classic** builds the standard layout. **Compact** compares verified layouts.
-If none offers a practical improvement, it uses **Classic** when available.
+**Classic** builds the standard layout. **Compact** compares factory layouts
+by footprint, shape, equipment, and connections. If no verified alternative
+improves on **Classic**, the planner uses the standard layout when available.
+Measure output after the belts and machines fill.
 
 For multiple drill fields or a mix of mining and manufacturing, select
-**Create blueprint book**. Place each field over its deposit and the factory
-separately. Connect the layouts yourself.
+**Create blueprint book**. Place each field over its deposit. Place the
+factory separately and connect the layouts yourself.
 
 [Placement and delivery](src/aether-architect/README.md#using-the-blueprint) ·
 [Material routing](docs/MATERIAL_ROUTING.md) ·
@@ -91,9 +98,9 @@ Select **Calculate**, mark both plate types as **External**, and choose the
 machines. Create and place the blueprint. The upper pair makes cable for
 the circuit assemblers below.
 
-**Measured output** — 120 circuits/min in Factorio 2.1.28 with and without
-Space Age. After reimport and 20 in-game minutes of warm-up, production and
-delivery matched the target over a 10-minute test.
+**Measured output** — After blueprint reimport, the factory produced and
+delivered 120 electronic circuits/min in Factorio 2.1.28 with and without
+Space Age. Each test ran for 10 in-game minutes after a 20-minute warm-up.
 
 ## Development
 

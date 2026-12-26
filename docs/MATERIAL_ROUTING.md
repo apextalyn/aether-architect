@@ -27,6 +27,11 @@ prerequisite externally. Adding an unrelated chain won't break the cycle.
 
 ### Items
 
+An intermediate product can supply a recipe and still have its own output
+target. For example, a factory can make electronic circuits for advanced
+circuits and export some electronic circuits. The limits below apply to
+co-products from a recipe with two outputs.
+
 - **Recipe.** Use at most two item ingredients, no fluids, and exactly two
   nonperishable item outputs. Set the main product as a target. Only the
   co-product can feed other steps, and it cannot also be a target.
@@ -80,8 +85,9 @@ planned rates and keep outputs separate and clear.
 
 ### Test coverage
 
-Factorio 2.1.25 tests exported and reimported blueprints for full and partial
-internal item supply, two fluid producers and two consumers, and an automatic
-retry for an intermediate fluid. Both shared-fluid tests, including the variant
-with renamed prototypes and rotated ports, used **Classic** because **Compact**
-found no practical improvement. [Test the current ZIP](BUILD.md#test-co-product-routing).
+In Factorio 2.1.28, the routing tests reimported blueprints and measured
+delivery for 10 minutes after a 20-minute warm-up. They covered full and
+partial item supply, shared fluids, and an automatic recipe change for an
+intermediate fluid. For both shared-fluid layouts, including one with rotated
+ports, **Compact** kept **Classic** because no alternative improved on it.
+[Test co-product routing](BUILD.md#test-co-product-routing).

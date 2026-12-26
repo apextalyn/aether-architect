@@ -666,19 +666,43 @@ class Build(unittest.TestCase):
 
 class ReleaseNotes(unittest.TestCase):
     def test_release_notes_link_their_own_zip_and_use_the_shared_sections(self):
+        changelog = (common.SOURCE / "changelog.txt").read_text(encoding="utf8")
+        first_public = "0.6.0"  # Earlier entries describe development builds.
+        entries = {}
+        for block in re.split(r"^-{3,}$", changelog, flags=re.MULTILINE):
+            if not block.strip():
+                continue
+            header, date, *changes = block.strip().splitlines()
+            version = header.removeprefix("Version: ")
+            self.assertNotIn(version, entries)
+            self.assertTrue(date.startswith("Date: "), version)
+            entries[version] = [line.strip() for line in changes if line.strip()]
+            if version == first_public:
+                break
+
         notes = [path for path in (ROOT / "docs/releases").glob("*.md")
                  if re.fullmatch(r"\d+\.\d+\.\d+", path.stem)]
-        self.assertTrue(notes)
+        self.assertIn(first_public, entries)
+        self.assertEqual(next(iter(entries)), common.VERSION)
+        self.assertCountEqual([path.stem for path in notes], entries)
         for path in notes:
             with self.subTest(version=path.stem):
                 version = path.stem
                 text = path.read_text(encoding="utf8")
                 headings = re.findall(r"^## (.+)$", text, re.MULTILINE)
-                self.assertIn(headings[0] if headings else None, ("What's changed", "What's included"))
-                self.assertEqual(headings[1:], ["Install and update"])
+                title = "What's included" if version == first_public else "What's changed"
+                self.assertEqual(headings, [title, "Install and update"])
+                changes, install = text.split("## Install and update")
+                self.assertTrue(changes.startswith(f"## {title}\n"))
+                actual = []
+                for line in changes.splitlines()[1:]:
+                    if line.strip():
+                        self.assertTrue(line.startswith(("### ", "- ")), line)
+                        actual.append(line[4:] + ":" if line.startswith("### ") else line)
+                self.assertEqual(actual, entries[version])
                 url = (f"https://github.com/apextalyn/aether-architect/releases/download/"
                        f"v{version}/aether-architect_{version}.zip")
-                self.assertIn(f"[v{version} mod ZIP]({url})", text)
+                self.assertIn(f"[v{version} mod ZIP]({url})", install)
                 lines = text.splitlines()
                 for number, (previous, line) in enumerate(zip(lines, lines[1:]), 2):
                     if previous.strip() and line.strip():

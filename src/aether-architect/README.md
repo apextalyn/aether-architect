@@ -3,7 +3,7 @@
 **English** · [Русский](README_RU.md)
 
 Plan production in Factorio and generate factory blueprints from target rates.
-[Project overview](https://github.com/apextalyn/aether-architect)
+[Project overview](https://github.com/apextalyn/aether-architect) · [v0.8.0 release notes](https://github.com/apextalyn/aether-architect/releases/tag/v0.8.0)
 
 [Install](#install) · [Plan](#plan-production) · [Blueprints](#using-the-blueprint) ·
 [Material routing](#material-routing) · [Remote API](#remote-builds) · [Diagnostics](#diagnostics)
@@ -16,22 +16,20 @@ Requires **Factorio 2.1**. Space Age is optional.
 - **Manual install** — Put the [v0.8.0 mod ZIP](https://github.com/apextalyn/aether-architect/releases/download/v0.8.0/aether-architect_0.8.0.zip) in your Factorio mods folder without extracting it. Enable **Aether Architect** in **Mods → Manage**.
 - **Update** — In **Mods → Updates**, select **Aether Architect** and choose **Update selected**.
 
-> **Before updating from v0.7.4**, finish or cancel running builds. The update
-> cancels unfinished jobs without restarting them. It keeps your targets,
-> compatible settings, and any blueprints or books waiting for delivery.
+> **Updating from v0.7.4** — Finish any builds you want to keep. The update
+> cancels unfinished jobs and keeps your targets, compatible settings, and
+> [blueprints or books awaiting delivery](#using-the-blueprint).
 
-Reopen the planner, review your settings, and restart any unfinished jobs.
-You can collect saved blueprints and books once. Older temporary surfaces
-stay untouched if the planner cannot verify ownership.
-
-To use the new rate calculations and layouts, select **Calculate** and
-create a new blueprint. Check the machine counts and supply rates before
-you build. The update leaves existing factories and blueprints unchanged.
+Reopen the planner and select **Calculate**. Review machine counts and input
+rates, then create a new blueprint or book. Restart any canceled jobs you
+still need. Existing factories and blueprints stay as they are. The planner
+leaves older temporary surfaces untouched if it can't verify ownership.
 
 ## Plan production
 
-1. Open **Aether Architect planner** from the shortcut bar. Select **Add product**,
-   choose a normal-quality item or a fluid, and enter a positive rate.
+1. Open **Aether Architect planner** from the shortcut bar. Choose a unit,
+   select **Add product**, choose a normal-quality item or a fluid, and
+   enter a positive rate.
 2. In **Settings**, choose equipment, reserve, and segments. Select **Calculate**
    to review the plan. Recalculate after changing these settings.
 3. Under **Production**, choose a recipe or machine where available. To supply
@@ -58,9 +56,10 @@ For example, switching from 120/min to /s gives 120/s. Enter 2 to keep the origi
 | **Reserve** → **1 %**, **2 %**, **5 %** | Add a fixed margin. Machine counts and ingredient rates can increase. |
 | **Segments** | Split each target among identical copies. For 120 circuits/min in two segments, place two copies rated at 60/min each. |
 
-The calculation includes machine and surface effects, recipe productivity limits,
-and burner efficiency. Reserve changes the capacity and input requirements.
-Where circuit control is available, the output setting stays at your target.
+The plan accounts for machine and surface effects, productivity limits,
+burner efficiency, and the speed of the selected belts and inserters.
+**Reserve** can increase capacity and input rates. Where available, the
+circuit network still regulates output at the requested rate per copy.
 
 Supply each copy separately. Rounding can increase the total machine count.
 The build limit is **2,000 machines per copy**, including drills. For books,
@@ -70,12 +69,18 @@ segments or lower the target.
 ### Layout and generation
 
 **Classic** builds the standard layout and all drill fields. **Compact**
-compares verified factories by footprint, shape, equipment, and connections.
-If none improves on **Classic**, it uses that layout when available.
+compares factory layouts by footprint, shape, equipment, and connections.
+If no verified alternative improves on **Classic**, the planner uses the
+standard layout when available.
 
-Closing the planner leaves generation running. Reopen it and select **Cancel**
-to stop. Disconnecting cancels the build but keeps your targets, settings,
-and finished items awaiting delivery. Removing a player clears their data.
+Generation runs across game ticks. Comparing layouts can take longer in
+**Compact**, and exporting a large blueprint can briefly pause the game.
+Closing the planner leaves the job running. Reopen it and select **Cancel**
+to stop just that job. Failed and canceled jobs clear their own temporary
+structures.
+
+Disconnecting cancels your build but keeps your targets, settings, and any
+blueprints or books awaiting delivery. Removing a player clears their data.
 
 ### Material flows
 
@@ -92,8 +97,9 @@ entered per minute.
 ## Using the blueprint
 
 The planner puts the result in your cursor or inventory. If both are full,
-make room and reopen the planner. The saved item survives closing the window
-and reloading the save.
+clear your cursor or free an inventory slot. Reopen the planner and select
+the matching button below. The saved result survives closing the window
+and reloading the game.
 
 | Result | Collect after making room | Discard only if recovery fails |
 | --- | --- | --- |
@@ -110,7 +116,9 @@ and reloading the save.
    assume an unrotated blueprint. On Aquilo, supply heat as described.
 3. Keep outputs clear, including separate outlets for spoilage and surplus.
    Let belts and machines fill, then measure output over several cycles.
-   Allow longer for low rates, large batches, or random yields.
+   Allow longer for low rates, large batches, or random yields. If a
+   production line also feeds another recipe, its output belt can take
+   longer to fill. Check the rate at the marked outlet.
 
 **Returned ingredients.** A final recipe that produces an item and returns
 one ingredient can reuse that ingredient. Supply the shortfall continuously.
@@ -148,9 +156,6 @@ Place the factory separately and connect its inputs yourself. The book
 reserves no drill output for the factory. Place the indicated number of
 copies of each layout. Copy instructions stay with blueprints removed from the book.
 
-Field generation and cleanup span several ticks. Large exports can briefly
-pause the game while Factorio captures and serializes the blueprint.
-
 ## Material routing
 
 Choose a mode under **Settings → Material routing**, then select **Calculate**.
@@ -158,12 +163,12 @@ Choose a mode under **Settings → Material routing**, then select **Calculate**
 | Mode | When to use it |
 | --- | --- |
 | **Standard** (default) | Use the usual belt and pipe connections. |
-| **Use co-products** | Feed eligible extra products to other recipes. Choose a multi-output fluid recipe manually for an intermediate fluid. |
+| **Use co-products** | Feed eligible co-products to other recipes. Choose a multi-output fluid recipe manually for an intermediate fluid. |
 | **Auto** | Let the planner choose that recipe and try one alternative if the machine's ports are unsuitable. |
 
 **Use co-products** can skip unsuitable recipes during planning. If routing
-fails for the chosen recipe, it won't try another. **Auto** preserves manual choices
-and targets without adding or increasing external inputs. The preview
+fails for the chosen recipe, it won't try another. **Auto** preserves manual
+choices and targets without adding or increasing external inputs. The preview
 shows any change of recipe or fallback to **Standard**.
 
 - Mark a resource **External** to supply it yourself. In supported layouts,
@@ -171,8 +176,10 @@ shows any change of recipe or fallback to **Standard**.
 - Keep shared fluid segments balanced and isolated. They cannot accept
   outside feeds or drain surplus. Supply any ingredients needed to start a chain.
 
-If routing fails, the planner explains why and withholds the blueprint.
-Clear the flagged recipe, change the targets, or select **Standard**.
+If a co-product connection fails verification, the planner explains why
+and withholds the blueprint. Clear the flagged recipe, change the targets,
+or select **Standard**. A successful check confirms the connections.
+Measure actual output after the factory warms up.
 See [supported networks and limits](https://github.com/apextalyn/aether-architect/blob/main/docs/MATERIAL_ROUTING.md#supported-networks).
 
 ## Remote builds
@@ -230,6 +237,8 @@ on each step for machines without an unlocked crafting recipe.
 | `targets` | List of products with `kind` (`"item"` or `"fluid"`), prototype `name`, and positive `rate` |
 | `prefs.unit` | `"s"` (remote default), `"min"`, or `"belt"` (fluids stay per second) |
 | `prefs.belt`, `prefs.inserter` | Prototype names. The defaults are the fastest craftable belt (basic belt if none) and the standard inserter. |
+| `prefs.segments` | Positive integer. The planner divides each target equally among the copies. Invalid values default to one copy. |
+| `prefs.surplus` | Reserve setting as a string. Use `"off"` (default), `"auto"`, `"1"`, `"2"`, or `"5"`. |
 | `prefs.external` | Map product keys such as `"item/iron-plate"` to `true` for outside supply. A value of `false` keeps automatic planning. |
 | `prefs.recipe_for`, `prefs.machine_for` | Map product keys to recipe names and recipe names to machine names, respectively. |
 | `material_routing` | Omit for **Standard**, use `true` for **Use co-products** or `"auto"` for **Auto** when solving. |
@@ -250,9 +259,10 @@ as `args.blueprint`. `build` writes to that stack and returns a summary.
 can return `bad-args:` with details before a job enters the queue. An invalid
 target rate returns `invalid-target-rate` with the row number in `detail`.
 If the calculation fails to converge, `solve` returns `plan-unconverged`. Builds above
-2,000 machines per copy return `plan-too-big`. For `material-routing-unsupported`,
-inspect `detail.reason`. A later `material_verified == true` confirms structural
-checks only. See [how to check the result](https://github.com/apextalyn/aether-architect/blob/main/docs/MATERIAL_ROUTING.md#check-the-result).
+2,000 machines per copy return an error starting with `plan-too-big:`.
+For `material-routing-unsupported`, inspect `detail.reason`. A later
+`material_verified == true` confirms structural checks only.
+See [how to check the result](https://github.com/apextalyn/aether-architect/blob/main/docs/MATERIAL_ROUTING.md#check-the-result).
 
 ### Queued jobs
 
@@ -277,9 +287,9 @@ For a book, `out.bundle.segments` gives the number of copies of each layout.
 Each entry in `out.bundle.members` has the original `targets` for that layout
 and its `requested` rates per copy in units per second.
 
-In one Factorio 2.1.28 test with 2,000 drills, the longest queue handler
-took 270.4 ms with the blueprint string and 18.1 ms for a summary alone.
-Timings depend on the layout and system load.
+A mod update cancels unfinished jobs. The callback receives
+`out.cancelled = "configuration"`. Submit a new request if you still need
+the layout.
 
 ## Diagnostics
 

@@ -123,9 +123,12 @@ Never replace a published ZIP with a different build of the same version.
 ### Release notes
 
 Write changes once in the English [Factorio changelog](../src/aether-architect/changelog.txt).
-Use the matching version as the sole source for `docs/releases/X.Y.Z.md`.
+Cover the changes since the previous public release. Lead with the improvements
+that matter most to players. Give test conditions for any measurements and
+keep single-run results specific to the tested layout.
 
-- Start with `## What's changed` or, for the first public release,
+- Use the matching changelog entry as the sole source for `docs/releases/X.Y.Z.md`.
+  Start with `## What's changed` or, for the first public release,
   `## What's included`. Copy every category as a `###` heading and each
   entry as a Markdown bullet. Preserve wording, punctuation, and order.
   Omit the version and date lines. Skip any separate summary.
@@ -147,6 +150,11 @@ To install this version manually, download the [vX.Y.Z mod ZIP](https://github.c
 
 For the latest published version, install or update Aether Architect through the in-game mod manager.
 ```
+
+The Mod Portal's **Changelog** tab reflects the file in the published ZIP.
+For later editorial corrections, update the repository and GitHub notes
+together. Link the portal description to the current notes and changelog.
+Leave the released installer unchanged.
 
 ### Factorio changelog
 

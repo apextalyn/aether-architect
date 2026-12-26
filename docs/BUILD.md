@@ -39,9 +39,11 @@ python -m unittest discover -s tests -v
 ```
 
 The suite builds the mod in a temporary copy, checks the ZIP contents, and
-rebuilds the mod from the extracted development archive. It also checks
-literal `require` calls under `scripts` for missing modules and cycles.
-Dynamic imports and other mods are outside this check.
+rebuilds the mod from the extracted development archive. It compares each
+public release's Markdown notes with the changelog and checks the installer
+link for that version. It also checks literal `require` calls under `scripts`
+for missing modules and cycles. Dynamic imports and other mods are outside
+this check.
 
 The syntax test runs `luac -p` on the mod and the Lua files in `tests/game/`.
 It looks for `luac5.2`, `luac52`, or `luac` on the PATH and verifies the
@@ -498,9 +500,8 @@ planned supply from actual intake, consumption, production, and delivery in
 units per second. The defaults are 20 in-game minutes of warm-up and 10
 minutes of measurement in five intervals. Change them with `--warmup` and
 `--measure` (1–60 minutes each). The harness withdraws fluid only from
-external tanks downstream of pumps. Historical results in the
-[material routing reference](MATERIAL_ROUTING.md) apply to the builds tested
-at the time. Keep the report and ZIP SHA-256 for the build you test.
+external tanks downstream of pumps. See the [material routing reference](MATERIAL_ROUTING.md)
+for supported networks. Keep the report and ZIP SHA-256 for the build you test.
 
 ## Acceptance
 
