@@ -1,4 +1,5 @@
 local Solver = require("__MOD__/scripts/solver")
+local Anatomy = require("__MOD__/scripts/anatomy")
 local Pipeline = require("__MOD__/scripts/pipeline")
 local protos = require("__MOD__/scripts/protos")
 local Rate = require("__MOD__/scripts/rate")
@@ -281,11 +282,19 @@ local function run()
 		return "genuine source uses water12 for fluid6; item-only loop not chosen"
 	end)
 
-	check("fluid_recipe_explicit_external_and_legacy_unchanged", function()
+	check("standard_targets_skip_cycles_and_preserve_explicit_choices", function()
+		local plastic = assert(Pipeline.solve{force = advanced_force, plan_surface = surface,
+			targets = {{kind = "item", name = "plastic-bar", rate = 1}}})
+		near(plastic.missing["fluid/petroleum-gas"], 10)
 		for _, legacy in ipairs{full_research_oil(), full_research_oil(false)} do
 			assert(legacy.flow_v == nil)
-			near(legacy.missing["fluid/lubricant"], 5)
+			assert(find_step(legacy, "lubricant") and not find_step(legacy, "empty-lubricant-barrel"))
+			near(legacy.missing["fluid/heavy-oil"], 5)
+			near(legacy.missing["fluid/petroleum-gas"], 11)
 		end
+		local standard = solve(tonic_target, {material_routing = false, external = {["fluid/water"] = true}})
+		assert(find_step(standard, "aether-solver-brew-tonic") and not find_step(standard, discharge))
+		near(standard.missing["fluid/water"], 12)
 		local explicit_oil = full_research_oil(true, "lubricant")
 		near(flow(explicit_oil, "fluid/lubricant").target, 5)
 		local cyclic = solve(tonic_target, {recipe_overrides = {[tonic] = discharge}})
@@ -298,7 +307,7 @@ local function run()
 			near(flow(imported, closed).external, 3)
 			assert(find_step(imported, discharge))
 		end
-		return "legacy miss5, explicit oil kept, cyclic override not changed, valid external cells3"
+		return "automatic sources replace import cycles, manual choices and external cells kept"
 	end)
 
 	check("two_sources_two_consumers_and_fluid_branch", function()
@@ -511,6 +520,178 @@ local function run()
 		return "two names, fixed and capacity rejection in default/policy/Manual/Auto, both valid pins survive"
 	end)
 
+	check("fluid_boxes_match_engine_recipe_assignment", function()
+		local p = "aether-solver-capacity-"
+		local lab = game.create_surface("solver-machine-boxes", {default_enable_all_autoplace_controls = false})
+		lab.request_to_generate_chunks({0, 0}, 1)
+		lab.force_generate_chunk_requests()
+		local narrow = assert(lab.create_entity{name = p .. "narrow", position = {0, 0}, force = force})
+		local wet = assert(lab.create_entity{name = p .. "wet", position = {5, 0}, force = force})
+		for _, suffix in ipairs{"inputs", "indexed", "outputs"} do
+			local name = p .. suffix
+			narrow.set_recipe(name)
+			wet.set_recipe(name)
+			assert(not narrow.get_recipe() and wet.get_recipe().name == name)
+			for _, policy in ipairs{false, true} do
+				local result = solve({target("item", name, 1)}, {
+					machine_policy = policy, machine_overrides = {[name] = narrow.name}})
+				assert(find_step(result, name).machine == wet.name)
+			end
+		end
+		game.delete_surface(lab)
+	end)
+
+	check("indexed_fluid_connections_reach_the_active_boxes", function()
+		local lab = game.create_surface("solver-selected-boxes")
+		lab.generate_with_lab_tiles = true
+		local args = {force = advanced_force, plan_surface = surface, stamp_surface = lab,
+			origin = {x = 0, y = 0}, keep = true, prefs = {belt = "transport-belt",
+				external = {["fluid/crude-oil"] = true, ["fluid/water"] = true}}}
+		for _, t in ipairs{
+			{kind = "fluid", name = "petroleum-gas", rate = 9},
+			{kind = "item", name = "aether-solver-capacity-indexed", rate = 1},
+		} do
+			args.targets = {t}
+			args.result = assert(Pipeline.solve(args))
+			local built = Pipeline.build(args)
+			local step = args.result.steps[1]
+			local machine = assert(lab.find_entities_filtered{name = step.machine, area = built.area}[1])
+			assert(machine.get_recipe().name == step.recipe)
+			assert(machine.fluids_count == (t.kind == "fluid" and 2 or 1))
+			for i = 1, machine.fluids_count do
+				local connected = false
+				for _, c in ipairs(machine.get_fluid_box_pipe_connections(i)) do
+					if c.target then connected = true; break end
+				end
+				assert(connected, "disconnected fluid box: " .. machine.get_fluid_filter(i).name)
+			end
+			Pipeline.clear_area(lab, built.area)
+		end
+		game.delete_surface(lab)
+	end)
+
+	check("multiple_fluid_targets_need_separate_outlets", function()
+		local args = {force = advanced_force, plan_surface = surface,
+			targets = {{kind = "fluid", name = "heavy-oil", rate = 5}},
+			prefs = {external = {["fluid/crude-oil"] = true, ["fluid/water"] = true},
+				recipe_for = {["fluid/heavy-oil"] = "advanced-oil-processing"}}}
+		local plain, reason = Pipeline.solve(args)
+		assert(not plain and reason == "target-unavailable")
+		for _, mode in ipairs{true, "auto"} do
+			args.material_routing = mode
+			if mode == "auto" then args.prefs.recipe_for = nil end
+			local result = assert(Pipeline.solve(args))
+			assert(result.material_routing == "enabled")
+			near(flow(result, "fluid/heavy-oil").target, 5)
+			near(flow(result, "fluid/light-oil").surplus, 9)
+			near(flow(result, "fluid/petroleum-gas").surplus, 11)
+		end
+	end)
+
+	check("surface_and_machine_effects_before_research_and_fuel", function()
+		local p = "aether-solver-burn-"
+		local lab = game.create_surface("solver-effects")
+		local stamp = game.create_surface("solver-effect-stamp")
+		lab.global_effect = {speed = -0.5, consumption = 0.25, productivity = 0.5}
+		protos.copy_surface_properties(lab, stamp)
+		near(stamp.global_effect.speed, -0.5)
+		protos.copy_surface_properties(surface, stamp)
+		assert(not stamp.global_effect, "old effects persisted on the stamp surface")
+		force.technologies["aether-solver-productivity"].researched = true
+		local args = {force = force, plan_surface = lab,
+			targets = {{kind = "item", name = p .. "product", rate = 210}},
+			prefs = {segments = 2, unit = "min", machine_for = {[p .. "product"] = p .. "bounded"},
+				external = {["item/copper-plate"] = true, ["item/" .. p .. "fuel"] = true}}}
+		for _, anatomy in ipairs{false, true} do
+			args.prefs.anatomy = anatomy
+			local result = assert(Pipeline.solve(args))
+			local step = assert(find_step(result, p .. "product"))
+			near(step.crafting_capacity, 0.25)
+			near(step.productivity, 0.75)
+			near(step.crafts_per_sec, 1)
+			near(step.count, 4)
+			near(step.fuel.per_craft, 3)
+			near(result.missing["item/" .. p .. "fuel"], 3)
+			near(result.missing["item/copper-plate"], 1)
+		end
+		force.technologies["aether-solver-productivity"].researched = false
+		game.delete_surface(stamp)
+		game.delete_surface(lab)
+	end)
+
+	check("productive_returns_keep_the_starting_batch_separate", function()
+		local name, ore = "aether-solver-recovery", "item/copper-ore"
+		local lab = game.create_surface("solver-returns")
+		local stamp = game.create_surface("solver-returns-stamp")
+		stamp.generate_with_lab_tiles = true
+		local seed = advanced_force.recipes[name .. "-seed"]
+		seed.enabled = false
+		local args = {force = advanced_force, plan_surface = lab, stamp_surface = stamp,
+			targets = {{kind = "item", name = name, rate = 1.5}}, keep = true,
+			origin = {x = 0, y = 0}, prefs = {belt = "fast-transport-belt", inserter = "fast-inserter"}}
+		for _, bonus in ipairs{0, 0.5, 1, 1.5} do
+			lab.global_effect = {productivity = bonus}
+			local shortfall = math.max(0, 1 - bonus)
+			local rate = 1.5 * shortfall / (1 + bonus)
+			args.prefs.surplus = "5"
+			local reserve = assert(Pipeline.solve(args))
+			near(reserve.missing[ore] or 0, rate * 1.05)
+			args.prefs.surplus = nil
+			args.result = assert(Pipeline.solve(args))
+			local step = assert(find_step(args.result, name))
+			local slots = Anatomy.slots(step, {externals = args.result.missing})
+			near(step.productivity, bonus)
+			near(slots.repick.items[1].amount, 2 - shortfall)
+			near(slots.near.items[1].amount, shortfall)
+			assert(step.prime_input == (rate == 0 and "copper-ore" or nil))
+			if rate == 0 then assert(not args.result.missing[ore])
+			else near(args.result.missing[ore], rate) end
+			local built = Pipeline.build(args)
+			local inlet = assert(built.plan.supply_ports[1])
+			assert(inlet.name == "copper-ore" and (inlet.role == "prime") == (rate == 0))
+			near(inlet.rate, rate)
+			assert(#built.plan.waste_ports == 1 and built.plan.waste_ports[1].name == "copper-ore")
+			Pipeline.clear_area(stamp, built.area)
+			args.prefs.external = {[ore] = true}
+			args.result = assert(Pipeline.solve(args))
+			local paid = assert(find_step(args.result, name))
+			local full = Anatomy.slots(paid, {externals = args.result.missing})
+			assert(not paid.prime_input and not full.repick)
+			near(full.near.items[1].amount, 2)
+			near(args.result.missing[ore], 3 / (1 + bonus))
+			near(args.result.surplus[ore], 1.5)
+			built = Pipeline.build(args)
+			args.prefs.external = nil
+			near(built.plan.supply_ports[1].rate, args.result.missing[ore])
+			assert(built.plan.supply_ports[1].role ~= "prime" and #built.plan.waste_ports == 1)
+			Pipeline.clear_area(stamp, built.area)
+		end
+		seed.enabled = true
+		local seeded = assert(Pipeline.solve(args))
+		seed.enabled = false
+		assert(not find_step(seeded, name).prime_input and not seeded.missing[ore])
+		assert(find_step(seeded, name .. "-seed").prime)
+		lab.global_effect = nil
+		args.prefs.inserter, args.prefs.belt = "inserter", "transport-belt"
+		args.targets[1].rate = 1
+		local slow = assert(Pipeline.solve(args))
+		near(find_step(slow, name).count, 3)
+		near(slow.missing[ore], 1)
+		game.delete_surface(stamp)
+		game.delete_surface(lab)
+	end)
+
+	check("third_external_input_uses_the_far_belt", function()
+		for _, anatomy in ipairs{false, true} do
+			local result = solve({target("item", "low-density-structure", 0.2)}, {
+				force = advanced_force, inserter_ips = 10, long_ips = 0.1, anatomy = anatomy,
+				external = {["item/steel-plate"] = true}})
+			local step = assert(find_step(result, "low-density-structure"))
+			near(step.crafts_per_machine, 0.05)
+			near(step.count, 4)
+		end
+	end)
+
 	check("remote_defaults_match_stamped_equipment", function()
 		local prefs = {belt = "transport-belt", external = {["item/copper-plate"] = true}}
 		local request = {plan_surface = surface, force = advanced_force, prefs = prefs,
@@ -665,29 +846,84 @@ local function run()
 	check("mixed_deposit_reserves_lane_for_every_product", function()
 		local lab = game.create_surface("solver-mixed-deposit")
 		local ore = "aether-solver-ore"
-		local function mine(name)
+		local function mine(name, belt)
 			local result = remote.call("aether-architect", "solve", {plan_surface = lab, force = force,
-				targets = {{kind = "item", name = name, rate = 4}}, prefs = {belt = "transport-belt"}})
+				targets = {{kind = "item", name = name, rate = 4}}, prefs = {belt = belt or "transport-belt"}})
 			assert(not result.error, result.error)
 			return assert(find_step(result, "mine/" .. name))
 		end
 		local primary, side = mine(ore), mine(ore .. "-side")
+		local fast = mine(ore, "fast-transport-belt")
 		local saved = force.mining_drill_productivity_bonus
+		force.mining_drill_productivity_bonus = 0.5
+		local fractional = mine(ore)
 		force.mining_drill_productivity_bonus = 4
+		local productive = mine(ore)
+		force.mining_drill_productivity_bonus = 8
 		local limited = mine(ore)
 		force.mining_drill_productivity_bonus = saved
 		game.delete_surface(lab)
-		near(primary.per_drill, 0.5); near(primary.lane_load, 2); near(primary.count, 8)
-		near(side.per_drill, 1.5); near(side.lane_load, 2); near(side.count, 3)
-		near(limited.nominal_per_drill, 2.5); near(limited.per_drill, 1.875)
+		-- One primary and three secondary items take 16 extra ticks to unload on a basic belt.
+		near(primary.nominal_per_drill, 0.5); near(primary.per_drill, 60 / 136)
+		near(primary.lane_load, 240 / 136); near(primary.count, 10)
+		near(side.per_drill, 180 / 136); near(side.lane_load, 240 / 136); near(side.count, 4)
+		near(fast.per_drill, 60 / 128); near(fast.count, 9)
+		near(fractional.per_drill, 90 / 151.5)
+		near(productive.nominal_per_drill, 2.5); near(productive.per_drill, 300 / 215)
+		near(limited.nominal_per_drill, 4.5); near(limited.per_drill, 1.875)
 		near(limited.lane_load, 7.5); near(limited.count, 3)
 		for _, step in ipairs{primary, limited} do
 			near(Miner.geometry(step, {belt_ips = 15}).bands, 2)
 		end
 	end)
 
+	check("mining_productivity_exclusions_apply_to_individual_rolls", function()
+		local p = "aether-solver-ore-"
+		local lab = game.create_surface("solver-mining-effects")
+		lab.global_effect = {speed = -0.5, productivity = 0.5}
+		local saved = force.mining_drill_productivity_bonus
+		force.mining_drill_productivity_bonus = 1
+		local result = solve({target("item", p .. "varied", 4), target("item", p .. "fixed", 4)},
+			{surface = lab, mine_belt = "transport-belt"})
+		force.mining_drill_productivity_bonus = saved
+		game.delete_surface(lab)
+		local varied = assert(find_step(result, "mine/" .. p .. "varied"))
+		local fixed = assert(find_step(result, "mine/" .. p .. "fixed"))
+		-- A 0–2 roll with a half-item bonus averages 1.5, plus 2/3 per bonus roll.
+		near(varied.nominal_per_drill, 0.625); near(fixed.nominal_per_drill, 0.25)
+		-- 2/3 items beyond the first two, a 1/6 chance of a same-stack
+		-- bonus pair, and an overlap with the regular drop every other cycle.
+		local ticks = 240 + 8 * (2/3) + 1.5 / 6 + 0.5 * (5/6) * (7/3 + 14/6)
+		near(varied.per_drill, 150 / ticks); near(varied.count, 7)
+		near(fixed.per_drill, 60 / ticks); near(fixed.count, 17)
+		near(varied.lane_load, 210 / ticks); near(fixed.lane_load, 210 / ticks)
+	end)
+
+	check("rectangular_drill_outputs_land_on_belts", function()
+		local name = "aether-solver-rectangular-drill"
+		for _, count in ipairs{2, 16} do
+			local lab = game.create_surface("solver-drill-" .. count)
+			lab.generate_with_lab_tiles = true
+			local built = remote.call("aether-architect", "build", {
+				plan_surface = surface, stamp_surface = lab, force = force, origin = {x = -2, y = 31},
+				keep = true, targets = {{kind = "item", name = "iron-ore", rate = count / 4}},
+				prefs = {belt = "transport-belt", machine_for = {["mine/iron-ore"] = name}},
+			})
+			assert(not built.error, built.error)
+			local drills = lab.find_entities_filtered{name = name}
+			assert(#drills == count and built.field.failed == 0)
+			for _, e in ipairs(drills) do
+				assert(lab.find_entity("transport-belt", e.drop_position), "missing belt at drill output")
+			end
+			game.delete_surface(lab)
+		end
+	end)
+
 	check("unconverged_loop_is_refused_by_pipeline", function()
 		local a, b = "aether-solver-loop-a", "aether-solver-loop-b"
+		local automatic = solve({target("item", a, 1)}, {external = {["item/copper-plate"] = true}})
+		assert(find_step(automatic, a .. "-alternate") and not find_step(automatic, a))
+		near(automatic.missing["item/copper-plate"], 1)
 		local overrides = {["item/" .. a] = a, ["item/" .. b] = b}
 		local raw = Solver.solve{surface = surface, force = force,
 			targets = {target("item", a, 1e-6)}, recipe_overrides = overrides}

@@ -16,6 +16,7 @@ from common import INSTALL, MOD, PACKAGE, SOURCE, VERSION, ToolError, check, dis
 DEFAULT_INSTALL = (Path(r"C:\Program Files (x86)\Steam\steamapps\common\Factorio")
                    if os.name == "nt" else Path("/opt/factorio"))
 BASE_MODS = ("base", "space-age", "quality", "elevated-rails")
+MAP_GEN_SEED = 74028
 
 
 def add_factorio_option(parser):
@@ -167,7 +168,7 @@ def run_profile(install, work, mods, *, report_name, timeout, ticks=None, locale
         launch = ["--load-scenario", "base/sandbox"]
     else:
         with (work / "create.log").open("w") as log:
-            created = subprocess.run(command + ["--create", str(save)],
+            created = subprocess.run(command + ["--create", str(save), "--map-gen-seed", str(MAP_GEN_SEED)],
                                      stdout=log, stderr=subprocess.STDOUT, env=env)
         check(created.returncode == 0 and save.exists(),
               (work / "create.log").read_text(errors="replace")[-4000:])
@@ -187,6 +188,8 @@ def run_profile(install, work, mods, *, report_name, timeout, ticks=None, locale
         launch = ["--load-game", str(checkpoint)]
     result = run_until_report(command + launch, env, log_path, report, timeout)
     seconds = time.monotonic() - started
+    if not locale:
+        result["map_gen_seed"] = MAP_GEN_SEED
     if checkpoints:
         result["saves_sha256"] = {path.name: digest for path, digest in hashes.items()}
     unchanged = (not locale or not save.exists()) and all(sha(path) == digest for path, digest in hashes.items())

@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/apextalyn/aether-architect/releases/tag/v0.7.4"><img src="assets/release-badge.svg" alt="Release v0.7.4"></a>
+  <a href="https://github.com/apextalyn/aether-architect/releases/tag/v0.8.0"><img src="assets/release-badge.svg" alt="Release v0.8.0"></a>
   <a href="#install"><img src="assets/factorio-badge.svg" alt="Factorio 2.1"></a>
   <a href="LICENSE"><img src="assets/license-badge.svg" alt="Code license MIT"></a>
 </p>
@@ -43,15 +43,15 @@ fields. The interface supports English and Russian.
 Requires **Factorio 2.1**. Space Age is optional.
 
 - **In game** — Open **Mods → Explore**, find [Aether Architect](https://mods.factorio.com/mod/aether-architect), and select **Install**.
-- **Manual install** — Put the [v0.7.4 mod ZIP](https://github.com/apextalyn/aether-architect/releases/download/v0.7.4/aether-architect_0.7.4.zip) in your Factorio mods folder without extracting it. Enable **Aether Architect** in **Mods → Manage**.
+- **Manual install** — Put the [v0.8.0 mod ZIP](https://github.com/apextalyn/aether-architect/releases/download/v0.8.0/aether-architect_0.8.0.zip) in your Factorio mods folder without extracting it. Enable **Aether Architect** in **Mods → Manage**.
 - **Update** — In **Mods → Updates**, select **Aether Architect** and choose **Update selected**.
 
-> **Before updating from v0.7.3**, finish or cancel running builds. The update
+> **Before updating from v0.7.4**, finish or cancel running builds. The update
 > cancels unfinished jobs without restarting them. It keeps your targets,
 > compatible settings, and any blueprints or books waiting for delivery.
 
-[Release notes](docs/releases/0.7.4.md) ·
-[Guide for v0.7.4](https://github.com/apextalyn/aether-architect/blob/v0.7.4/src/aether-architect/README.md) ·
+[Release notes](docs/releases/0.8.0.md) ·
+[Guide for v0.8.0](https://github.com/apextalyn/aether-architect/blob/v0.8.0/src/aether-architect/README.md) ·
 [Changelog](src/aether-architect/changelog.txt)
 
 ## Use

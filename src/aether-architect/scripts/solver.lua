@@ -27,14 +27,14 @@ local machine_speed = protos.machine_speed
 
 -- Within each buildability tier, prefer non-burners, then faster machines.
 -- Recipe selection applies this ranking only to eligible machines.
-local function better_machine(a, b)
+local function better_choice(a, b)
 	if not b then return true end
-	local a_burns = a.burner_prototype ~= nil
-	local b_burns = b.burner_prototype ~= nil
+	if a.buildable ~= b.buildable then return a.buildable end
+	local a_burns = a.machine.burner_prototype ~= nil
+	local b_burns = b.machine.burner_prototype ~= nil
 	if a_burns ~= b_burns then return not a_burns end
-	local sa, sb = machine_speed(a), machine_speed(b)
-	if sa ~= sb then return sa > sb end
-	return a.name < b.name -- deterministic tie-break
+	if a.speed ~= b.speed then return a.speed > b.speed end
+	return a.machine.name < b.machine.name
 end
 -- Rank buildable machines first, then electric machines, then fewer tiles
 -- per productivity-adjusted craft. Break ties by footprint, crafting
@@ -48,15 +48,23 @@ local function better_policy(a, b)
 	return a[6] < b[6]
 end
 
--- Engine recipe limits apply to item slots, not fluid boxes. Fluid
--- connector geometry is validated by the builder against the placed boxes.
-local function exceeds_item_slots(entries, limit)
-	if not limit or #entries <= limit then return false end
-	local items = 0
+-- Factorio refuses a recipe with too few fluid boxes, including explicit
+-- box indices. The builder checks connector geometry after placement.
+local function fits_slots(machine, entries, limit, side)
+	local fluids, last = 0, 0
 	for _, entry in ipairs(entries) do
-		if entry.type == "item" then
-			items = items + 1
-			if items > limit then return true end
+		if entry.type == "fluid" then
+			fluids = fluids + 1
+			last = math.max(last, entry.fluidbox_index or 0)
+		end
+	end
+	if limit and #entries - fluids > limit then return false end
+	if fluids == 0 then return true end
+	local needed = math.max(last, fluids)
+	for _, box in ipairs(machine.fluidbox_prototypes or {}) do
+		if box.production_type == side then
+			needed = needed - 1
+			if needed == 0 then return true end
 		end
 	end
 	return false
@@ -73,23 +81,18 @@ function solver.machine_accepts_recipe(machine, recipe)
 		local fixed = machine.fixed_recipe
 		if fixed and fixed.name ~= recipe.name then return false end
 	end
-	return not exceeds_item_slots(recipe.ingredients, machine.ingredient_count)
-		and not exceeds_item_slots(recipe.products, machine.max_item_product_count)
-end
-
-local function better_choice(a, b)
-	if not b then return true end
-	if a.buildable ~= b.buildable then return a.buildable end
-	return better_machine(a.machine, b.machine)
+	return fits_slots(machine, recipe.ingredients, machine.ingredient_count, "input")
+		and fits_slots(machine, recipe.products, machine.max_item_product_count, "output")
 end
 
 -- Keep ranked choices, not just the fastest machine in each category:
 -- the leader may only accept a fixed recipe or have fewer item slots.
-local function build_machine_index(surface, buildable)
+local function build_machine_index(surface, buildable, global)
 	local by_category = {}
 	for _, machine in pairs(prototypes.get_entity_filtered{ { filter = "crafting-machine" } }) do
 		if not machine.hidden and conditions_ok(machine.surface_conditions, surface) then
-			local choice = { machine = machine, buildable = protos.is_buildable(machine, buildable) and true or false }
+			local choice = { machine = machine, speed = machine_speed(machine, global),
+				buildable = protos.is_buildable(machine, buildable) }
 			for category in pairs(machine.crafting_categories) do
 				local list = by_category[category]
 				if not list then list = {}; by_category[category] = list end
@@ -118,28 +121,6 @@ local function recipe_machine(machines, recipe)
 	local machine = best and best.machine
 	machines.by_recipe[recipe.name] = machine or false
 	return machine
-end
-
--- Index enabled, visible, surface-legal recipes by product, in name order.
--- Check machine compatibility later, when choosing a recipe.
-local function build_recipe_index(force, surface)
-	local by_product = {}
-	for name, recipe in pairs(force.recipes) do
-		if recipe.enabled and not recipe.hidden then
-			local proto = recipe.prototype
-			if conditions_ok(proto.surface_conditions, surface) then
-				for _, product in pairs(proto.products) do
-					local k = key(product.type, product.name)
-					by_product[k] = by_product[k] or {}
-					table.insert(by_product[k], proto)
-				end
-			end
-		end
-	end
-	for _, list in pairs(by_product) do
-		table.sort(list, function(a, b) return a.name < b.name end)
-	end
-	return by_product
 end
 
 -- Expected output of `k` per craft of `proto`, net of any catalyst
@@ -173,7 +154,6 @@ end
 -- start on its own. `self_ok` checks whether an ingredient can be made,
 -- supplied, or obtained by spoiling an available item. `main_only` keeps
 -- fruit processing from introducing an import chain just to make spoilage.
-local OBTAINABLE
 local function choose_recipe(candidates, k, machines, prefer_nonburner,
 		self_ok, main_only, viable)
 	if not candidates then return nil end
@@ -199,13 +179,13 @@ local function choose_recipe(candidates, k, machines, prefer_nonburner,
 				and not (nonburner_only and machine.burner_prototype) then
 				local all_items, hazard_free, contained = true, true, true
 				-- Count only genuine local sources. Filling and emptying barrels
-				-- moves fluid around without producing it. Keep this preference
-				-- to item targets so local fluid supplies stay external where appropriate.
+				-- moves fluid around without producing it. Keep native fluids
+				-- external unless the player requests them as products.
 				local sg = proto.subgroup and proto.subgroup.name
 				local here = not (sg == "fill-barrel" or sg == "empty-barrel")
-				local rank_here = OBTAINABLE and k:sub(1, 5) == "item/"
+				local rank_here = machines.obtainable and (k:sub(1, 5) == "item/" or machines.requested[k])
 				for _, ing in pairs(proto.ingredients) do
-					if rank_here and not OBTAINABLE[key(ing.type, ing.name)] then
+					if rank_here and not machines.obtainable[key(ing.type, ing.name)] then
 						here = false
 					end
 					if ing.type == "fluid" then
@@ -334,6 +314,17 @@ local function separated_fluid_recipe(proto, auto)
 		end
 	end
 	return true
+end
+
+local function multiple_fluid_outputs(proto)
+	local found = false
+	for _, product in ipairs(proto.products) do
+		if product.type == "fluid" then
+			if found then return true end
+			found = true
+		end
+	end
+	return false
 end
 
 -- Book final planned rates, not rated machine capacity. Keep the legacy
@@ -510,14 +501,80 @@ local function material_plan(result, provided, external, opened)
 	return flows
 end
 
+-- Reuse the solved rates and machine counts. Only a single consumer can
+-- absorb a producer's entire output by direct insertion.
+local function direct_recipe(step)
+	if step.kind == "mine" or step.kind == "spoil" or step.seeder or step.loop_seeded
+		or step.stack_target or step.prime or step.prime_input or (step.fuel and step.fuel.per_craft > 0) then
+		return nil
+	end
+	local proto = prototypes.recipe[step.recipe]
+	if not proto or protos.catalyst_of(proto, step.productivity) then return nil end
+	for _, ing in pairs(proto.ingredients) do
+		if ing.type ~= "item" or protos.spoil_closure(ing.name)[1]
+			or protos.spoils_to_trigger(ing.name) then return nil end
+	end
+	for _, p in pairs(proto.products) do
+		if p.type ~= "item" then return nil end
+	end
+	return proto
+end
+
+function solver.mark_direct(result)
+	local sources, counts, groups = {}, {}, {}
+	for _, step in ipairs(result.steps) do
+		counts[step.recipe] = (counts[step.recipe] or 0) + 1
+		if step.item then
+			if sources[step.item] == nil then sources[step.item] = step
+			else sources[step.item] = false end
+		end
+	end
+	local function pair(consumer, name)
+		local k = key("item", name)
+		local producer, edges = sources[k], result.edges[k]
+		if not producer or producer == consumer or producer.di or not edges
+			or not edges[consumer.recipe] or table_size(edges) ~= 1
+			or result.requested[k] or (result.surplus[k] or 0) > EPS
+			or (result.missing[k] or 0) > EPS or (result.raw[k] or 0) > EPS then return end
+		local proto = direct_recipe(producer)
+		if not proto or #proto.products ~= 1 then return end
+		local _, ph = protos.footprint(prototypes.entity[producer.machine])
+		local _, ch = protos.footprint(prototypes.entity[consumer.machine])
+		if ph ~= ch then return end
+		local p, c = producer.recipe, consumer.recipe
+		if counts[p] ~= 1 or counts[c] ~= 1 then
+			result.di_skipped = result.di_skipped or {}
+			table.insert(result.di_skipped, {p=p, c=c, item=name, why="dup-steps:" .. counts[p] .. "~" .. counts[c]})
+			return
+		end
+		producer.di, producer.di_into = "P", c
+		consumer.di, consumer.di_from, consumer.di_item = "C", p, name
+		groups[#groups + 1] = {p=p, c=c, item=name, mh=ph}
+	end
+	for _, step in ipairs(result.steps) do
+		local proto = not step.di and direct_recipe(step)
+		if proto then
+			for _, ing in pairs(proto.ingredients) do
+				pair(step, ing.name)
+				if step.di then break end
+			end
+		end
+	end
+	if groups[1] then result.di_groups = groups end
+end
+
 local function solve(params, retry)
 	local surface, force = params.surface, params.force
+	local global = surface.global_effect
 	local use_materials = params.material_routing == true
 	local material_auto = use_materials and params.material_auto == true
 	local opened = use_materials and {} or nil
-	local buildable = params.buildable or protos.buildable_items(force)
-	local machines = build_machine_index(surface, buildable)
-	local by_product = build_recipe_index(force, surface)
+	local buildable, by_product = params.buildable, params.by_product
+	if not by_product then
+		local items, recipes = protos.buildable_items(force, surface)
+		buildable, by_product = buildable or items, recipes
+	end
+	local machines = build_machine_index(surface, buildable, global)
 	local provided = params.provided or {}
 	local recipe_overrides = params.recipe_overrides or {}
 	local machine_overrides = params.machine_overrides or {}
@@ -577,39 +634,39 @@ local function solve(params, retry)
 			if not by_product[k] then keys[#keys + 1] = k end
 		end
 		table.sort(keys)
-		local changed = true
-		while changed do
-			changed = false
-			for _, k in ipairs(keys) do
+		local function ready(k, ingredient)
+			if ob[ingredient] then return true end
+			local users = waiting[ingredient] or {}
+			users[k] = true
+			waiting[ingredient] = users
+		end
+		for _, k in ipairs(keys) do
+			if not ob[k] then
+				for _, p in ipairs(by_product[k] or {}) do
+					local group = p.subgroup and p.subgroup.name
+					if group ~= "fill-barrel" and group ~= "empty-barrel" then
+						local all = true
+						for _, ing in pairs(p.ingredients) do
+							if not ready(k, key(ing.type, ing.name)) then all = false break end
+						end
+						if all and recipe_machine(machines, p) and net_output_per_craft(p, k) > EPS then
+							ob[k] = true
+							break
+						end
+					end
+				end
 				if not ob[k] then
-					local yes = false
-					for _, p in ipairs(by_product[k] or {}) do
-						local need = waiting[p.name]
-						if need and not ob[need] then goto next_recipe end
-						local psg = p.subgroup and p.subgroup.name
-						if psg ~= "fill-barrel" and psg ~= "empty-barrel"
-								and recipe_machine(machines, p) and net_output_per_craft(p, k) > EPS then
-							local all = true
-							for _, ing in pairs(p.ingredients) do
-								local ik = key(ing.type, ing.name)
-								if not ob[ik] then waiting[p.name] = ik; all = false break end
-							end
-							if all then yes = true break end
-						end
-						::next_recipe::
+					for _, src in ipairs(spoil_from[k] or {}) do
+						if ready(k, key("item", src)) then ob[k] = true break end
 					end
-					if not yes then
-						for _, src in ipairs(spoil_from[k] or {}) do
-							if ob[key("item", src)] then yes = true break end
-						end
-					end
-					if yes then ob[k] = true changed = true end
+				end
+				if ob[k] and waiting[k] then
+					for user in pairs(waiting[k]) do keys[#keys + 1] = user end
+					waiting[k] = nil
 				end
 			end
 		end
-		OBTAINABLE = ob
-	else
-		OBTAINABLE = nil
+		machines.obtainable = ob
 	end
 
 	local pending = {} -- key -> rate still to be produced
@@ -628,6 +685,7 @@ local function solve(params, retry)
 		pending[k] = (pending[k] or 0) + t.rate
 		requested[k] = pending[k]
 	end
+	machines.requested = requested
 
 	-- Effective crafts/sec one machine can sustain: raw crafting speed, capped
 	-- by what its inserters can physically move. The layout gives each machine
@@ -636,20 +694,26 @@ local function solve(params, retry)
 	-- the long-handed one) and one output inserter for all item products.
 	-- Without this cap a machine is counted at a rate its feeds can't deliver.
 	local ips = params.inserter_ips
-	local output_ips = params.output_ips or ips
-	local long_ips = params.long_ips or ips
+	local function outside(name)
+		local k = key("item", name)
+		return missing[k] or raw[k] or external[k] or provided[k]
+	end
 	-- Internal merges budget both lanes but don't balance the flow at pickup.
 	-- Size a belted slot for one reliably supplied lane.
 	local function belt_input(through, slot, name)
-		local k = key("item", name)
-		if slot <= 2 and params.belt_ips and not (missing[k] or raw[k] or external[k] or provided[k]) then
-			return math.min(through, params.belt_ips / 2)
+		if slot <= 2 and params.belt_ips and not outside(name) then
+			local lane = params.belt_ips / 2
+			-- A slow near arm picking up sparse handfuls cannot count on a
+			-- compressed belt. Budget the slower end of that transfer.
+			if slot == 1 and through < lane and params.output_ips then
+				return math.min(through, params.output_ips)
+			end
+			return math.min(through, lane)
 		end
 		return through
 	end
 	-- Size spoil buffers below theoretical inserter throughput. An inserter
 	-- unloading onto a belt must wait for gaps between passing items.
-	local BUFFER_DUTY = 0.8
 	local EXTRACT_DUTY = 0.65
 
 	-- fuel item per burner machine, cached per solve (real games have
@@ -661,12 +725,11 @@ local function solve(params, retry)
 		end
 		return fuel_cache[machine.name] or nil
 	end
-	-- Compact can use the shared slot model for inserter throughput.
-	-- Without that option, use the standard per-slot estimates below.
-	local anat_ctx = params.anatomy and anatomy.context{
-		inserter_ips = ips, output_ips = output_ips, long_ips = params.long_ips,
-		missing = missing, fuel_of = fuel_of, belt_input = belt_input,
-		lane2 = params.lane2 or nil, force = force } or nil
+	local anat_ctx = (ips or params.anatomy) and anatomy.context{
+		inserter_ips = ips, output_ips = params.output_ips, long_ips = params.long_ips,
+		output_swings = params.output_swings,
+		outside = outside, fuel_of = fuel_of, belt_input = belt_input,
+		force = force, global = global } or nil
 
 	-- items some buildable burner crafting machine eats: demands for these
 	-- prefer electric-craftable recipes (see choose_recipe). Precomputed so
@@ -684,70 +747,11 @@ local function solve(params, retry)
 		end
 	end
 
-	local anat_calls = 0 -- S9 probe: effective twin executions (result.anat_calls)
-	local function effective_crafts(proto, machine, anat)
-		if anat or anat_ctx then
-			anat_calls = anat_calls + 1
-			return anatomy.eff_crafts(proto, machine, anat or anat_ctx)
-		end
-		local cap = machine_speed(machine) / proto.energy
-		if not ips then return cap end
-		-- a FULL catalyst ingredient never rides an input belt: it has its
-		-- own re-pickup inserter on the output belt (mirrored in the
-		-- layout). A PARTIAL catalyst still rides the belt, but only for
-		-- the NET share the re-pickup can't recover
-		local catalyst = protos.catalyst_of(proto)
-		if catalyst then cap = math.min(cap, ips / catalyst.repick) end
-		local items = {}
-		for _, ing in pairs(proto.ingredients) do
-			if ing.type == "item" then
-				if not (catalyst and ing.name == catalyst.name) then
-					items[#items + 1] = { name = ing.name, amount = ing.amount }
-				elseif catalyst.partial then
-					items[#items + 1] = { name = ing.name,
-						amount = ing.amount - catalyst.back }
-				end
-			end
-		end
-		table.sort(items, function(a, b)
-			if a.amount ~= b.amount then return a.amount > b.amount end
-			return a.name < b.name
-		end)
-		-- raw third ingredients swap onto a belt row (mirrors the layout's
-		-- step_geometry — raw items get loader-fed belts, not spur chests)
-		if #items >= 3 then
-			local function ext(i)
-				return missing[key("item", items[i].name)] ~= nil
-			end
-			if ext(3) then
-				if not ext(2) then
-					items[2], items[3] = items[3], items[2]
-				elseif not ext(1) then
-					items[1], items[3] = items[3], items[1]
-				end
-			end
-		end
-		-- burner fuel rides the slot after the real item ingredients (its
-		-- inserter drops into the machine's fuel slot like any feed)
-		local fuel = fuel_of(machine)
-		if fuel then
-			items[#items + 1] = { name = fuel.name,
-				amount = protos.energy_per_craft(proto, machine) / fuel.fuel_value }
-		end
-		local extended = not catalyst and not fuel and protos.extended_feeds(proto, machine, items, function(name)
-			local k = key("item", name)
-			return missing[k] or raw[k] or external[k] or provided[k]
-		end)
-		for i, ing in ipairs(items) do
-			if i > (extended or 3) then break end
-			local long = i == 2 or (extended and i == 3)
-			local through = long and long_ips or ips
-			local belt_slot = (extended and i == 3) and 2 or i
-			cap = math.min(cap, belt_input(through, belt_slot, ing.name) / ing.amount)
-		end
-		local out_items = protos.item_output(proto, protos.prod_bonus(proto, machine, force))
-		if out_items > 0 then cap = math.min(cap, output_ips / out_items) end
-		return cap
+	local anat_calls = 0
+	local function effective_crafts(proto, machine, step)
+		if not anat_ctx then return machine_speed(machine, global) / proto.energy end
+		anat_calls = anat_calls + 1
+		return anatomy.eff_crafts(proto, machine, anat_ctx, step)
 	end
 
 	-- Player-pinned machine for a recipe, validated: still a buildable,
@@ -769,7 +773,7 @@ local function solve(params, retry)
 				if solver.machine_accepts_recipe(m, proto) then
 					local bur = m.burner_prototype and 1 or 0
 					local eff = effective_crafts(proto, m)
-					local prod = protos.prod_bonus(proto, m, force)
+					local prod = protos.prod_bonus(proto, m, force, global)
 					local mw, mh = protos.footprint(m)
 					local tiles = mw * mh
 					local crafts = eff * (1 + prod)
@@ -824,23 +828,23 @@ local function solve(params, retry)
 	for _, t in pairs(params.targets) do
 		local k = key(t.type, t.name)
 		local resource = t.type == "item" and mined[t.name]
-		if resource then
+		if resource and pending[k] then
 			demanded[k] = true -- the tree still offers its recipes
 			local drills = override_recipe(k) and {}
-				or protos.drill_choices(resource, surface, force)
+				or protos.drill_choices(resource, surface, force, buildable)
 			local drill = drills[1]
 			for _, name in ipairs(drills) do
 				if name == machine_overrides["mine/" .. t.name] then
 					drill = name
 				end
 			end
-			if drill and pending[k] then
-				local nominal, total = protos.drill_rate(drill, resource, force, t.name)
+			if drill then
 				-- Co-products share the lane, but only the requested item pays the target.
 				if not mine_lane_ips and params.mine_belt ~= nil then
 					mine_lane_ips = protos.belt_set(buildable, params.mine_belt or nil).items_per_sec / 2
 				end
-				local load = mine_lane_ips and math.min(total, mine_lane_ips) or total
+				local nominal, total, unload = protos.drill_rate(drill, resource, force, t.name, global, mine_lane_ips)
+				local load = mine_lane_ips and math.min(unload or total, mine_lane_ips) or total
 				local per = load < total and load * (nominal / total) or nominal
 				mine_steps[#mine_steps + 1] = {
 					kind = "mine", recipe = "mine/" .. t.name,
@@ -852,7 +856,7 @@ local function solve(params, retry)
 					crafts_per_sec = pending[k],
 				}
 				pending[k] = nil
-			elseif not drill then
+			else
 				mined[t.name] = nil -- no drill: build it if a recipe can
 			end
 		end
@@ -862,12 +866,16 @@ local function solve(params, retry)
 	-- foreign resource? Producible by a usable recipe here, provided by the
 	-- player, or the spoil result of something producible (a factory that
 	-- carries nutrients sheds spoilage on its own belts)
+	local can_make = {}
 	local function producible(kk)
+		if can_make[kk] ~= nil then return can_make[kk] end
 		for _, p in ipairs(by_product[kk] or {}) do
 			if recipe_machine(machines, p) and net_output_per_craft(p, kk) > EPS then
+				can_make[kk] = true
 				return true
 			end
 		end
+		can_make[kk] = false
 		return false
 	end
 	local function self_ok(itype, iname)
@@ -879,6 +887,16 @@ local function solve(params, retry)
 			end
 		end
 		return false
+	end
+
+	-- The unfiltered ranking is stable for this solve. A material retry
+	-- can exclude different candidates and must evaluate its own filter.
+	local defaults = {}
+	local function automatic(k, filter)
+		if not filter and defaults[k] ~= nil then return defaults[k] or nil end
+		local recipe = choose_recipe(by_product[k], k, machines, fuel_items[k], self_ok, nil, filter)
+		if not filter then defaults[k] = recipe or false end
+		return recipe
 	end
 
 	-- auto-pick a spoil source only when it can itself be produced by a
@@ -894,7 +912,8 @@ local function solve(params, retry)
 	-- whose biochambers eat 5 spoilage worth of nutrients per 1 yielded,
 	-- and demand diverged. Walk the would-be production chain, fuel
 	-- included; any path back to k rejects the source.
-	local function chain_demands(ik, k, seen)
+	local chosen = {}
+	local function chain_demands(ik, k, seen, ingredients_only)
 		if ik == k then return true end
 		if seen[ik] or provided[ik] or external[ik] then return false end
 		if ik:sub(1, 5) == "item/" and mined[ik:sub(6)]
@@ -902,16 +921,16 @@ local function solve(params, retry)
 			return false -- mined: ships in
 		end
 		seen[ik] = true
-		if spoil_picks[ik] then return chain_demands(key("item", spoil_picks[ik]), k, seen) end
-		local proto = override_recipe(ik)
-			or choose_recipe(by_product[ik], ik, machines,
-				fuel_items[ik], self_ok)
+		if spoil_picks[ik] then return chain_demands(key("item", spoil_picks[ik]), k, seen, ingredients_only) end
+		local proto = chosen[ik] or override_recipe(ik) or automatic(ik)
 		if not proto then return false end -- ships in from outside
 		for _, ing in pairs(proto.ingredients) do
-			if chain_demands(key(ing.type, ing.name), k, seen) then
+			local nk = key(ing.type, ing.name)
+			if (not ingredients_only or nk ~= ik) and chain_demands(nk, k, seen, ingredients_only) then
 				return true
 			end
 		end
+		if ingredients_only then return false end
 		local machine = machine_for(proto)
 		local fuel = machine and fuel_of(machine)
 		if fuel and chain_demands(key("item", fuel.name), k, seen) then
@@ -952,22 +971,14 @@ local function solve(params, retry)
 	-- the local-producer requirement. Fluid targets bypass both requirements.
 	local space = false
 	pcall(function() space = surface.get_property("gravity") == 0 end)
-	local target_fluids = {}
-	for _, t in pairs(params.targets) do
-		if t.type == "fluid" then target_fluids[key(t.type, t.name)] = true end
-	end
 	local function fluid_viable(k, proto, selected)
 		for _, ing in pairs(proto.ingredients) do
 			if chain_demands(key(ing.type, ing.name), k, {}) then
 				return false
 			end
 		end
-		if target_fluids[k] then return true end
-		local nf = 0
-		for _, p in pairs(proto.products) do
-			if p.type == "fluid" then nf = nf + 1 end
-		end
-		if nf > 1 and not (use_materials and (selected or material_auto)
+		if requested[k] then return use_materials or not multiple_fluid_outputs(proto) end
+		if multiple_fluid_outputs(proto) and not (use_materials and (selected or material_auto)
 				and separated_fluid_recipe(proto, not selected)) then
 			return false
 		end
@@ -977,8 +988,7 @@ local function solve(params, retry)
 					local ik = key("item", ing.name)
 					if not provided[ik] and not external[ik] and not spoil_picks[ik] and not (natives and natives[ik])
 						and not override_recipe(ik)
-						and not choose_recipe(by_product[ik], ik, machines,
-							fuel_items[ik], self_ok) then
+						and not automatic(ik) then
 						return false
 					end
 				end
@@ -993,11 +1003,12 @@ local function solve(params, retry)
 			if fluid_viable(k, selected, true) then return selected end
 			return nil
 		end
-		if not target_fluids[k] and natives and natives[k] then return nil end
-		local proto = choose_recipe(by_product[k], k, machines, fuel_items[k], self_ok, nil, auto_filter)
+		if not requested[k] and natives and natives[k] then return nil end
+		local proto = automatic(k, auto_filter)
 		if not proto or fluid_viable(k, proto, false) then return proto end
-		if use_materials then
-			-- A higher-ranked cyclic recipe must not hide a usable source.
+		if use_materials or requested[k] then
+			-- A barrel cycle must not hide a usable target. Standard has
+			-- no collector for additional fluid outputs.
 			return choose_recipe(by_product[k], k, machines, fuel_items[k], self_ok, nil,
 				function(other)
 					return other ~= proto and (not auto_filter or auto_filter(other))
@@ -1010,41 +1021,22 @@ local function solve(params, retry)
 	-- product) and fuel loops (biochambers burning nutrients) are
 	-- deliberate and get seeders below; a cycle through plain ingredients
 	-- (coal-synthesis -> carbon -> coal) has no seeder and diverges
-	local function ingredient_cycle(ik, k, seen)
-		if ik == k then return true end
-		if seen[ik] or provided[ik] or external[ik] then return false end
-		if ik:sub(1, 5) == "item/" and mined[ik:sub(6)]
-			and not override_recipe(ik) then
-			return false
-		end
-		seen[ik] = true
-		if spoil_picks[ik] then return ingredient_cycle(key("item", spoil_picks[ik]), k, seen) end
-		local proto = override_recipe(ik)
-			or choose_recipe(by_product[ik], ik, machines,
-				fuel_items[ik], self_ok)
-		if not proto then return false end
-		for _, ing in pairs(proto.ingredients) do
-			local nk = key(ing.type, ing.name)
-			if nk ~= ik and ingredient_cycle(nk, k, seen) then
-				return true
-			end
-		end
-		return false
-	end
 	local loop_cache = {}
 	local function loops_back(proto, k)
-		if loop_cache[k] == nil then
+		local cache = loop_cache[k]
+		if not cache then cache = {}; loop_cache[k] = cache end
+		if cache[proto.name] == nil then
 			local loops = false
 			for _, ing in pairs(proto.ingredients) do
 				local ik = key(ing.type, ing.name)
-				if ik ~= k and ingredient_cycle(ik, k, {}) then
+				if ik ~= k and chain_demands(ik, k, {}, true) then
 					loops = true
 					break
 				end
 			end
-			loop_cache[k] = loops
+			cache[proto.name] = loops
 		end
-		return loop_cache[k]
+		return cache[proto.name]
 	end
 
 	-- Reserve direct targets before scheduling their inputs. Otherwise a
@@ -1065,6 +1057,7 @@ local function solve(params, retry)
 		end
 		if not k then break end
 		local rate = queue[k]
+		if not (rate < math.huge) then break end
 		queue[k] = nil
 
 		-- A declared outside supply is not paid from the co-product bank.
@@ -1112,16 +1105,20 @@ local function solve(params, retry)
 			else
 				demanded[k] = true
 				local picked = override_recipe(k)
-				local proto = (use_materials and approved) or picked
+				local proto = approved or picked
 				if not proto and not spoil_picks[k] then
-					proto = choose_recipe(by_product[k], k, machines,
-						fuel_items[k], self_ok, nil, auto_filter)
-					-- an AUTO pick whose chain needs k itself diverges
-					-- (platform carbon via coal: coal-synthesis eats
-					-- carbon) — ship k in instead, like fluids do
-					if proto and loops_back(proto, k) then proto = nil end
+					proto = automatic(k, auto_filter)
+					if proto and loops_back(proto, k) then
+						-- An intermediate can be imported, but a target must have a source.
+						proto = requested[k] and choose_recipe(by_product[k], k, machines,
+							fuel_items[k], self_ok, nil, function(other)
+								return (not auto_filter or auto_filter(other)) and not loops_back(other, k)
+							end) or nil
+					end
 				end
 				if proto then
+					-- Dependency and spoilage checks must follow the actual target recipe.
+					if requested[k] then chosen[k] = proto end
 					if reserving then
 						local targets = reserved[proto.name] or {}
 						targets[k] = true
@@ -1130,13 +1127,13 @@ local function solve(params, retry)
 					-- built-in machine productivity scales products (the
 					-- validity checks above stay at prod 0, conservative)
 					local machine = machine_for(proto)
-					local prod = protos.prod_bonus(proto, machine, force)
+					local prod = protos.prod_bonus(proto, machine, force, global)
 					local crafts = rate / net_output_per_craft(proto, k, prod)
 					local step = steps[proto.name]
 					if not step then
 						order = order + 1
 						step = { proto = proto, crafts = 0, order = order,
-							item = k }
+							item = k, productivity = prod }
 						if use_materials then
 							step.recipe_choice = { reason = picked == proto and "manual" or "automatic",
 								material = k }
@@ -1147,18 +1144,14 @@ local function solve(params, retry)
 						local fuel = fuel_of(machine)
 						if fuel then
 							step.fuel = { name = fuel.name,
-								per_craft = protos.energy_per_craft(proto, machine)
+								per_craft = protos.energy_per_craft(proto, machine, global)
 									/ fuel.fuel_value }
 						end
 						steps[proto.name] = step
 					end
 					step.crafts = step.crafts + crafts
-					if opened and k:sub(1, 6) == "fluid/" then
-						local nf = 0
-						for _, product in ipairs(proto.products) do
-							if product.type == "fluid" then nf = nf + 1 end
-						end
-						if nf > 1 then opened[proto.name] = true end
+					if opened and fluid and multiple_fluid_outputs(proto) then
+						opened[proto.name] = true
 					end
 					for _, ing in pairs(proto.ingredients) do
 						local ik = key(ing.type, ing.name)
@@ -1247,7 +1240,16 @@ local function solve(params, retry)
 				-- PARTIAL catalysts (asteroid crushing's 0.2 chunk return)
 				-- get no seeder: the loop cannot self-sustain and the input
 				-- belt both primes and supplies it
-				local cat = protos.catalyst_of(step.proto)
+				local cat = protos.catalyst_of(step.proto, step.productivity)
+				if cat and #step.proto.products == 2 and step.item:sub(1, 5) == "item/"
+					and requested[step.item] and not edges[step.item] then
+					local k = key("item", cat.name)
+					if not requested[k] then
+						-- Separate uncollected returns. An explicit outside supply pays
+						-- the full input, so all of its returns leave through this outlet.
+						step.return_outlet = {name = cat.name, external = provided[k] or external[k] or nil}
+					end
+				end
 				if cat and not cat.partial then catalyst = cat.name end
 				-- FUEL SELF-LOOP: the recipe has no catalyst, but the
 				-- MACHINE burns the step's own product (nutrients-from-
@@ -1299,6 +1301,10 @@ local function solve(params, retry)
 							break
 						end
 					end
+				end
+				if not seeder and not fuel_loop and not requested[ck] then
+					-- The first batch needs a connection, but no continuous import.
+					step.prime_input = catalyst
 				end
 				if seeder and not steps["seeder/" .. seeder.name] then
 					local machine = machine_for(seeder)
@@ -1367,7 +1373,7 @@ local function solve(params, retry)
 					local fuel = fuel_of(machine)
 					if fuel then
 						s.fuel = { name = fuel.name,
-							per_craft = protos.energy_per_craft(seeder, machine)
+							per_craft = protos.energy_per_craft(seeder, machine, global)
 								/ fuel.fuel_value }
 						local fk = key("item", fuel.name)
 						pending[fk] = (pending[fk] or 0)
@@ -1390,8 +1396,7 @@ local function solve(params, retry)
 						-- (main-product rule and all), ship it in.
 						if ing.type == "item" and not provided[ik]
 							and not external[ik] and not spoil_picks[ik] and not override_recipe(ik)
-							and not choose_recipe(by_product[ik], ik,
-								machines, fuel_items[ik], self_ok) then
+							and not automatic(ik) then
 							external[ik] = true
 						end
 						pending[ik] = (pending[ik] or 0) + crafts * ing.amount
@@ -1419,6 +1424,9 @@ local function solve(params, retry)
 	local mode = params.headroom
 	if (mode == "auto" and params.belt_ips)
 		or (type(mode) == "number" and mode > 0) then
+		-- Preserve steady consumption, including intermediate use of a
+		-- requested product. Reserve changes capacity and input provisioning.
+		for _, step in pairs(steps) do step.base_crafts = step.crafts end
 		for _ = 1, 6 do
 			local names = {}
 			for name in pairs(steps) do names[#names + 1] = name end
@@ -1435,32 +1443,35 @@ local function solve(params, retry)
 					want = (step.crafts - have) * mode
 				else
 					local out_items = 0
-					local prod = step.kind ~= "spoil"
-						and protos.prod_bonus(step.proto, machine_for(step.proto), force) or 0
+					local prod = step.productivity or 0
 					for i, p in ipairs(step.proto.products) do
 						if p.type == "item" then
 							out_items = out_items + protos.product_amount(step.proto, i, p, prod)
 						end
 					end
 					local flow = step.crafts * out_items
-					if out_items > 0 and flow > params.belt_ips * 1.02 then
-						local trunks = math.ceil(flow / (params.belt_ips * 1.02))
+					if out_items > 0 and flow > params.belt_ips + EPS then
+						local trunks = math.ceil(flow / params.belt_ips - EPS)
 						-- spoil buffers have no machine: one chest's worth
 						-- (inserter-bound) of headroom per trunk
 						local eff = ips and math.min(ips, params.belt_ips / 2)
 						want = trunks * (step.kind == "spoil"
 							and (eff and eff * EXTRACT_DUTY or 0)
-							or effective_crafts(step.proto, machine_for(step.proto)))
+							or effective_crafts(step.proto, machine_for(step.proto), step))
 					end
 				end
 				if want and want > have + EPS then
 					local extra = want - have
 					step.headroom = want
 					step.crafts = step.crafts + extra
+					local cat = not step.kind and protos.catalyst_of(step.proto, step.productivity)
 					for _, ing in pairs(step.proto.ingredients) do
 						local ik = key(ing.type, ing.name)
-						pending[ik] = (pending[ik] or 0)
-							+ extra * ing.amount
+						local amount = ing.amount
+						if cat and ing.type == "item" and ing.name == cat.name and not (external[ik] or provided[ik]) then
+							amount = amount - cat.repick
+						end
+						if amount > 0 then pending[ik] = (pending[ik] or 0) + extra * amount end
 						-- Record the extra demand from reserve capacity for the same recipe.
 						local ex = edges[ik]
 						if not ex then ex = {}; edges[ik] = ex end
@@ -1588,7 +1599,7 @@ local function solve(params, retry)
 		for _, c in ipairs(consumers[pick]) do indeg[c] = indeg[c] - 1 end
 	end
 
-
+	local peak_load, sole_consumer = {}, {}
 	for i = #topo, 1, -1 do -- topo is producers-first; emit consumers-first
 		local step = list[topo[i]]
 		if step.kind == "spoil" then
@@ -1627,11 +1638,41 @@ local function solve(params, retry)
 		else
 			local machine = machine_for(step.proto)
 			if not machine then error("no compatible machine for planned recipe: " .. step.proto.name, 0) end
-			local crafts_per_machine = effective_crafts(step.proto, machine)
+			local crafts_per_machine = effective_crafts(step.proto, machine, step)
 			local crafts = step.crafts
 			local count = math.max(1, math.ceil(crafts / crafts_per_machine - EPS))
+			local capacity = machine_speed(machine, global) / step.proto.energy
+			-- A shared belt can starve a branch while other consumers refill at
+			-- full speed. Allow one more transfer point without increasing demand.
+			local branches = edges[step.item]
+			if branches and step.item:sub(1, 5) == "item/" and not requested[step.item] and not step.seeder
+					and crafts_per_machine < capacity - EPS then
+				local total, peak, n = 0, 0, 0
+				for name, rate in pairs(branches) do
+					local load = peak_load[name]
+					if load and rate > EPS then
+						-- A branch feeding only its neighbour cannot sustain a higher relative load.
+						local consumer = sole_consumer[name]
+						if branches[consumer] and peak_load[consumer] then
+							load = math.min(load, peak_load[consumer])
+						end
+						total = total + rate
+						peak = peak + rate * load
+						n = n + 1
+					end
+				end
+				if n > 1 and count * crafts_per_machine + EPS < crafts * peak / total then
+					count = count + 1
+				end
+			end
+			if not step.seeder and crafts > EPS then
+				peak_load[step.proto.name] = count * crafts_per_machine / crafts
+				if branches and not requested[step.item] and #step.proto.products == 1 and table_size(branches) == 1 then
+					sole_consumer[step.proto.name] = next(branches)
+				end
+			end
 			local exported, perishable, target_crafts = false, false, math.huge
-			local productivity = protos.prod_bonus(step.proto, machine, force)
+			local productivity = step.productivity or protos.prod_bonus(step.proto, machine, force, global)
 			for i, product in ipairs(step.proto.products) do
 				local request = requested[key(product.type, product.name)]
 				if request then
@@ -1642,6 +1683,17 @@ local function solve(params, retry)
 				local item = product.type == "item" and prototypes.item[product.name]
 				if item and item.get_spoil_ticks() > 0 then perishable = true end
 			end
+			-- A terminal row fills a single lane. Split the target across
+			-- whole machines so the busiest lane never exceeds half a belt.
+			local terminal_rate
+			if exported and not branches and params.belt_ips and count > 1
+				and #step.proto.products == 1 and step.proto.products[1].type == "item" then
+				local flow = crafts * protos.item_output(step.proto, productivity)
+				local trunks = math.max(1, math.ceil(flow / params.belt_ips - EPS))
+				local busiest = math.ceil(count / (2 * trunks))
+				count = math.max(count, math.ceil(flow * busiest * 2 / params.belt_ips - EPS))
+				terminal_rate = flow / count
+			end
 			table.insert(result.steps, {
 				recipe = step.proto.name,
 				machine = machine.name,
@@ -1649,8 +1701,10 @@ local function solve(params, retry)
 				count = step.seeder and (step.machines_n or 1)
 					or count,
 				crafts_per_sec = crafts,
+				base_crafts = step.base_crafts,
 				productivity = productivity,
-				crafting_capacity = machine_speed(machine) / step.proto.energy,
+				crafting_capacity = capacity,
+				terminal_rate = terminal_rate,
 				rate_target = exported or nil,
 				rate_target_crafts = exported and math.min(crafts, target_crafts) or nil,
 				rate_perishable = perishable and not step.loop_seeded and not step.stack_target or nil,
@@ -1661,6 +1715,8 @@ local function solve(params, retry)
 				fuel = step.fuel,
 				seeder = step.seeder,
 				prime = step.prime,
+				prime_input = step.prime_input,
+				return_outlet = step.return_outlet,
 				loop_seeded = step.loop_seeded,
 				stack_target = step.stack_target,
 			})
@@ -1713,170 +1769,9 @@ local function solve(params, retry)
 		end
 	end
 
-	-- When direct insertion is enabled, mark compatible producer and consumer
-	-- steps. The consumer must use the producer's entire output, and both
-	-- steps must have compatible item-only rows and equal machine heights.
-	-- Keep the planned machine counts and their order. A candidate can use
-	-- the marks to place both steps in one block with inserters between them.
-	if params.di then
-		local function di_plain(st)
-			if st.kind == "mine" or st.kind == "spoil" then return false end
-			if st.seeder or st.loop_seeded or st.stack_target or st.prime then
-				return false
-			end
-			if st.fuel and st.fuel.per_craft > 0 then return false end
-			local proto = prototypes.recipe[st.recipe]
-			if not proto then return false end
-			if protos.catalyst_of(proto) then return false end
-			for _, ing in pairs(proto.ingredients) do
-				if (ing.type or "item") ~= "item" then return false end
-				if protos.spoil_closure(ing.name)[1]
-					or protos.spoils_to_trigger(ing.name) then
-					return false
-				end
-			end
-			for _, p in pairs(proto.products) do
-				if (p.type or "item") ~= "item" then return false end
-			end
-			return true
-		end
-		local function di_step_mh(st)
-			local mproto = st.machine and prototypes.entity[st.machine]
-			if not mproto then return nil end
-			local _, mh = protos.footprint(mproto)
-			return mh
-		end
-		-- A direct-insertion producer must supply exactly one consumer. The item
-		-- cannot be surplus, imported, or drawn from a separate provided supply.
-		local used = {}
-		local groups = {}
-		-- S11 fix round (MINOR-1): recipes claimed by an ACCEPTED group,
-		-- keyed by recipe -> "P"/"C". The mark loop below tags EVERY
-		-- step whose recipe matches a group, so a recipe that is C of
-		-- one group and P of another would keep the earlier role in
-		-- that chain's elseif and anatomy would under-price its slots
-		-- (di_role P prices items = {}). The chain is forbidden at
-		-- eligibility instead: such a candidate group is skipped and
-		-- recorded in di_skipped.
-		local marked = {}
-		local di_skipped
-		-- a plan TARGET on ik would leak output past C (the drain
-		-- charges targets straight off the worklist, never onto an
-		-- edge): with surplus/missing/raw all zero, non-target ik is
-		-- produced exactly pamt and consumed entirely by its one edge
-		local targeted = {}
-		for _, t in pairs(params.targets) do
-			targeted[key(t.type, t.name)] = true
-		end
-		for ci = 1, #result.steps do
-			local C = result.steps[ci]
-			if not used[C.recipe] and di_plain(C) then
-				for _, ing in pairs(prototypes.recipe[C.recipe].ingredients) do
-					local ik = key("item", ing.name)
-					local ex = edges[ik]
-					if ex and not used[ik] and not targeted[ik] then
-						local pn, pamt, ncons = nil, 0, 0
-						for name, amt in pairs(ex) do
-							ncons = ncons + 1
-							pn, pamt = name, amt
-						end
-						if ncons == 1 and pn == C.recipe
-								and not used[pn] then
-							-- the producer of ik: exactly one step
-							-- demanded-produces it (two producers of
-							-- one absorbed item stay classic-split)
-							local P, nprod_step = nil, 0
-							for _, st in ipairs(result.steps) do
-								if st.item == ik then
-									nprod_step = nprod_step + 1
-									P = st
-								end
-							end
-							if P and di_plain(P)
-									and nprod_step == 1
-									and not used[P.recipe]
-									and (surplus[ik] or 0) <= EPS
-									and (missing[ik] or 0) <= EPS
-									and (raw[ik] or 0) <= EPS then
-								local pproto =
-									prototypes.recipe[P.recipe]
-								local nprod = 0
-								for _, p in pairs(pproto.products) do
-									if (p.type or "item") == "item" then
-										nprod = nprod + 1
-									end
-								end
-								local mhP, mhC = di_step_mh(P),
-									di_step_mh(C)
-								if nprod == 1 and mhP and mhP == mhC then
-									-- Require a single producer and consumer step per recipe. A recipe can
-									-- belong to one group because the layout tags steps by recipe name.
-									local np, nc = 0, 0
-									for _, st in ipairs(result.steps) do
-										if st.recipe == P.recipe then
-											np = np + 1
-										end
-										if st.recipe == C.recipe then
-											nc = nc + 1
-										end
-									end
-									if np ~= 1 or nc ~= 1 then
-										di_skipped = di_skipped or {}
-										di_skipped[#di_skipped + 1] = {
-											p = P.recipe, c = C.recipe,
-											item = ing.name,
-											why = "dup-steps:"
-												.. tostring(np) .. "~"
-												.. tostring(nc) }
-									elseif marked[P.recipe]
-											or marked[C.recipe] then
-										di_skipped = di_skipped or {}
-										di_skipped[#di_skipped + 1] = {
-											p = P.recipe, c = C.recipe,
-											item = ing.name,
-											why = "marked:" .. tostring(
-												marked[P.recipe]
-												and ("P:" .. P.recipe)
-												or ("C:" .. C.recipe)) }
-									else
-										used[ik] = true
-										used[P.recipe] = true
-										used[C.recipe] = true
-										marked[P.recipe] = "P"
-										marked[C.recipe] = "C"
-										groups[#groups + 1] = {
-											p = P.recipe, c = C.recipe,
-											item = ing.name, mh = mhP }
-									end
-								end
-							end
-						end
-					end
-				end
-			end
-		end
-		if groups[1] then
-			-- Keep the solved order. The layout finds the producer by recipe and
-			-- places the shared block at the consumer's position.
-			for _, g in ipairs(groups) do
-				for _, st in ipairs(result.steps) do
-					if st.recipe == g.p then
-						st.di = "P"
-						st.di_into = g.c
-					elseif st.recipe == g.c then
-						st.di = "C"
-						st.di_from = g.p
-						st.di_item = g.item
-					end
-				end
-			end
-			result.di_groups = groups
-		end
-		-- Report why candidate pairs were skipped, if any.
-		result.di_skipped = di_skipped
-	end
+	if params.di then solver.mark_direct(result) end
 	-- Report slot-model calls, including those made while counting machines.
-	result.anat_calls = anat_ctx and anat_calls or nil
+	result.anat_calls = params.anatomy and anat_calls or nil
 	if use_materials then
 		local flows, failure
 		if result.unconverged then

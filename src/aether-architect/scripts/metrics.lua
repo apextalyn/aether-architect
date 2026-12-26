@@ -16,16 +16,7 @@
 
 local metrics = {}
 
--- Ignore entities that do not belong to the factory.
-local IGNORED = {
-	["resource"] = true, ["item-entity"] = true, ["character"] = true,
-	["corpse"] = true, ["character-corpse"] = true, ["highlight-box"] = true,
-	["item-request-proxy"] = true, ["tile-ghost"] = true, ["explosion"] = true,
-	["particle-source"] = true, ["smoke-with-trigger"] = true,
-	["deconstructible-tile-proxy"] = true, ["fire"] = true, ["sticker"] = true,
-	["projectile"] = true, ["speech-bubble"] = true, ["asteroid"] = true,
-	["asteroid-chunk"] = true,
-}
+local protos = require("scripts.protos")
 -- Belt entities counted toward the routing score.
 local BELT = { ["transport-belt"] = true, ["underground-belt"] = true, ["splitter"] = true }
 -- The belt ratio also includes other belt entities, except loaders.
@@ -36,15 +27,7 @@ local CRAFTER = { ["assembling-machine"] = true, ["furnace"] = true, ["rocket-si
 
 local W_ROUTE, W_LINE, W_PIPE, W_POLE, W_SYM, W_EDGE = 0.25, 0.15, 0.10, 0.15, 0.15, 0.20
 
--- Number keys avoid creating strings during the edge flood fill.
--- This encoding is exact when both coordinates are smaller than 2^21 in magnitude.
-local function key(x, y) return (x + 2097152) * 4194304 + (y + 2097152) end
-
--- tiles covered by a bounding box (inclusive integer ranges)
-local function box_tiles(bb)
-	return math.floor(bb.left_top.x + 0.01), math.floor(bb.left_top.y + 0.01),
-		math.ceil(bb.right_bottom.x - 0.01) - 1, math.ceil(bb.right_bottom.y - 0.01) - 1
-end
+local key, box_tiles = protos.tile_key, protos.box_tiles
 
 local function tile_of(e)
 	return math.floor(e.position.x), math.floor(e.position.y)
@@ -86,18 +69,48 @@ local function supply_distance(proto)
 	return math.floor((ok and d) or 3.5)
 end
 
-local function is_consumer(e)
-	if e.type == "electric-pole" or e.type == "electric-energy-interface" then
-		return false
-	end
-	local ok, src = pcall(function() return e.prototype.electric_energy_source_prototype end)
-	return ok and src ~= nil
-end
+local is_consumer = protos.is_consumer
 
 local function recipe_name(e)
 	local ok, r = pcall(e.get_recipe)
 	if ok and r then return r.name end
 	return "?" .. e.name -- no recipe set: machines of one name count as one recipe
+end
+
+-- Search the neighbouring buckets large enough to include every possible
+-- mirrored pair and every same-row neighbour, including off-grid centres.
+function metrics.symmetry(info, belt_tile)
+	local span = 1
+	for _, m in ipairs(info) do span = math.max(span, m.w + 3.01, 2 * m.h + 4) end
+	local bins = {}
+	for _, m in ipairs(info) do
+		local id = key(math.floor(m.x / span), math.floor(m.y / span))
+		local bin = bins[id] or {}
+		bin[#bin + 1] = m
+		bins[id] = bin
+	end
+	local function score(m)
+		local x, y = math.floor(m.x / span), math.floor(m.y / span)
+		local w = 0
+		for j = y - 1, y + 1 do
+			for i = x - 1, x + 1 do
+				for _, o in ipairs(bins[key(i, j)] or {}) do
+					if m ~= o and o.r == m.r then
+						local dx, dy = math.abs(o.x - m.x), math.abs(o.y - m.y)
+						if dx < 0.01 and dy > 0.01 and dy <= 2 * m.h + 4
+							and belt_tile[key(math.floor(m.x), math.floor((m.y + o.y) / 2))] then
+							return 1
+						end
+						if dy < 0.01 and dx >= m.w - 0.01 and dx <= m.w + 3.01 then w = 0.5 end
+					end
+				end
+			end
+		end
+		return w
+	end
+	local sum = 0
+	for _, m in ipairs(info) do sum = sum + score(m) end
+	return sum
 end
 
 function metrics.compute(a)
@@ -112,10 +125,7 @@ function metrics.compute(a)
 		end
 		return v
 	end
-	local ents = {}
-	for _, e in pairs(surface.find_entities_filtered{ area = area }) do
-		if e.valid and not IGNORED[e.type] then ents[#ents + 1] = e end
-	end
+	local ents = a.entities or protos.scan_ents(surface, area)
 	local blocked = {}
 	for _, c in ipairs(a.blocked or {}) do blocked[key(c.x, c.y)] = true end
 	local function routed(e)
@@ -366,32 +376,13 @@ function metrics.compute(a)
 	end
 
 	-- S_sym -------------------------------------------------------------------
-	local M, sym = #crafters, 0
+	local M = #crafters
 	local info = {}
 	for i, e in ipairs(crafters) do
 		info[i] = { r = recipe_name(e), x = e.position.x, y = e.position.y,
 			w = e.tile_width or 1, h = e.tile_height or 1 }
 	end
-	for i, m in ipairs(info) do
-		local w = 0
-		for j, o in ipairs(info) do
-			if i ~= j and o.r == m.r then
-				local dx, dy = o.x - m.x, o.y - m.y
-				if math.abs(dx) < 0.01 and math.abs(dy) > 0.01 and math.abs(dy) <= 2 * m.h + 4 then
-					-- mirrored across a shared output belt between them
-					local my = (m.y + o.y) / 2
-					if belt_tile[key(math.floor(m.x), math.floor(my))] then
-						w = 1
-						break
-					end
-				end
-				if math.abs(dy) < 0.01 and math.abs(dx) >= m.w - 0.01 and math.abs(dx) <= m.w + 3.01 then
-					w = math.max(w, 0.5) -- one pitch away in the same row
-				end
-			end
-		end
-		sym = sym + w
-	end
+	local sym = metrics.symmetry(info, belt_tile)
 	local S_sym = (M > 0) and sym / M or 1
 
 	-- S_edge: empty tiles of the bbox reachable from its border ---------------
@@ -399,12 +390,12 @@ function metrics.compute(a)
 	if A > 0 then
 		local X0, Y0 = math.floor(minx + 0.01), math.floor(miny + 0.01)
 		local X1, Y1 = X0 + real_w - 1, Y0 + real_h - 1
-		local seen_t, q = {}, {}
+		local q = {}
 		local function push(x, y)
 			local k = key(x, y)
-			if not occ[k] and not seen_t[k] then
-				seen_t[k] = true
-				q[#q + 1] = { x, y }
+			if not occ[k] then
+				occ[k] = true
+				q[#q + 1] = (y - Y0) * real_w + x - X0
 			end
 		end
 		for x = X0, X1 do push(x, Y0) push(x, Y1) end
@@ -414,7 +405,7 @@ function metrics.compute(a)
 			local c = q[head]
 			head = head + 1
 			notch = notch + 1
-			local x, y = c[1], c[2]
+			local x, y = X0 + c % real_w, Y0 + math.floor(c / real_w)
 			if x > X0 then push(x - 1, y) end
 			if x < X1 then push(x + 1, y) end
 			if y > Y0 then push(x, y - 1) end

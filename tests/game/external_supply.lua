@@ -68,6 +68,27 @@ if planet_name then specs=assert(planet_cases[planet_name]) end
 local additional_cases={
  {"cable-default","copper-cable",300,inputs={"item/copper-plate"}},
  {"cable-explicit","copper-cable",300,inputs={"item/copper-plate"},inserter="inserter"},
+ {"cable-lane","copper-cable",450,inputs={"item/copper-plate"},inserter="inserter"},
+ {"full-cable","copper-cable",900,inputs={"item/copper-plate"}},
+ {"parallel-cable","copper-cable",1490,inputs={"item/copper-plate"}},
+ {"parallel-metals","iron-plate",3750,inputs={"item/iron-ore","item/copper-ore"},
+  coproduct={kind="item",name="copper-plate",rate=1762.5},
+  recipe_for={["item/iron-plate"]="iron-plate",["item/copper-plate"]="copper-plate"},
+  machine_for={["iron-plate"]="electric-furnace",["copper-plate"]="electric-furnace"}},
+ {"smelt-limit","iron-plate",75000,inputs={"item/iron-ore"},machines=2000,
+  recipe_for={["item/iron-plate"]="iron-plate"},machine_for={["iron-plate"]="electric-furnace"}},
+ {"cable-express","copper-cable",450,inputs={"item/copper-plate"},belt="express-transport-belt"},
+ {"split-circuits","electronic-circuit",260},
+ {"parallel-circuits","electronic-circuit",482},
+ {"slow-processors","processing-unit",60,inserter="inserter"},
+ {"shared-inputs","production-science-pack",42},
+ {"reserve-auto","copper-cable",960,surplus="auto"},
+ {"reserve-segments","electronic-circuit",480,segments=4,surplus="5"},
+ {"shared-cable","electronic-circuit",120,coproduct={kind="item",name="copper-cable",rate=5}},
+ {"productive-cable","electronic-circuit",93,coproduct={kind="item",name="copper-cable",rate=5},
+  effects={productivity=0.25}},
+ {"shared-circuits","advanced-circuit",90,coproduct={kind="item",name="electronic-circuit",rate=30}},
+ {"gas-export","petroleum-gas",540,kind="fluid",inputs={"fluid/crude-oil"}},
  {"long500","long-handed-inserter",500,belt="turbo-transport-belt",adjacent=true,
   inputs={"item/iron-plate","item/copper-plate","item/steel-plate","item/electronic-circuit"}},
  {"silo1","rocket-silo",1,belt="turbo-transport-belt",extended=5,adjacent=true,
@@ -101,9 +122,12 @@ if next(requested) then
  end
  local selected={}
  for _,spec in ipairs(specs) do
-  if requested[spec[1]] then selected[#selected+1]=spec end
+  if requested[spec[1]] then
+   selected[#selected+1]=spec
+   requested[spec[1]]=nil
+  end
  end
- assert(#selected>0,"no cases for this surface")
+ assert(not next(requested),"unknown case for this surface: "..tostring(next(requested)))
  specs=selected
 end
 local selected_mode=__MODE__
@@ -127,18 +151,26 @@ if queued then
 end
 local function write()helpers.write_file("supply-acceptance.json",helpers.table_to_json(report),false)end
 local function surface(name)
- local s=game.create_surface(name,{default_enable_all_autoplace_controls=false});s.request_to_generate_chunks({0,0},10);s.force_generate_chunk_requests()
- local tiles={};for x=-16,350 do for y=-16,400 do tiles[#tiles+1]={name="landfill",position={x,y}}end end;s.set_tiles(tiles);return s
+ local s=game.create_surface(name,{default_enable_all_autoplace_controls=false})
+ s.generate_with_lab_tiles=true
+ s.request_to_generate_chunks({0,0},1);s.force_generate_chunk_requests()
+ return s
 end
-local function prepare_planet(entities)
+local function prepare_placement(s,entities)
  local x_limit,y_limit=16,16
  for _,e in ipairs(entities)do
   x_limit=math.max(x_limit,math.ceil(math.abs(e.position.x))+16)
   y_limit=math.max(y_limit,math.ceil(math.abs(e.position.y))+16)
  end
+ -- A fixed square clips tall factories. Include the external approaches on every side.
+ for x=math.floor(-x_limit/32),math.ceil(x_limit/32)-1 do
+  for y=math.floor(-y_limit/32),math.ceil(y_limit/32)-1 do
+   if not s.is_chunk_generated({x,y}) then s.request_to_generate_chunks({32*x+16,32*y+16},0) end
+  end
+ end
+ s.force_generate_chunk_requests()
+ if not planet_surface then return end
  local area={{-x_limit,-y_limit},{x_limit,y_limit}}
- planet_surface.request_to_generate_chunks({0,0},math.ceil(math.max(x_limit,y_limit)/32))
- planet_surface.force_generate_chunk_requests()
  for _,e in pairs(planet_surface.find_entities_filtered{area=area})do e.destroy()end
  local tiles,underlay={},{}
  local support={}
@@ -244,12 +276,13 @@ local function finish(c,built)
    bp.set_blueprint_entity_tag(e.entity_number,"test_drain",true)
   end
  end
- if planet_name then prepare_planet(entities) end
  local s=planet_surface or surface(c.name.."-portable")
+ prepare_placement(s,entities)
+ if c.spec.effects then s.global_effect=c.spec.effects end
  local ghosts=bp.build_blueprint{surface=s,force=force,position={0,0},
   build_mode=planet_name and defines.build_mode.normal or defines.build_mode.forced}
  assert(#ghosts==#entities,"blueprint placement count: "..#ghosts.."/"..#entities)
- local f={surface=s,machines={},feeds={},outputs={},waste_ports={},item_exports={},started=game.tick,delivered=0,produced_before=0,samples={0,0,0,0,0},coproduct=c.spec.coproduct,waste_product=c.spec.waste_product}
+ local f={surface=s,machines={},feeds={},waste_ports={},item_exports={},started=game.tick,delivered=0,produced_before=0,samples={0,0,0,0,0},coproduct=c.spec.coproduct,waste_product=c.spec.waste_product}
  local annotated,heat_ports={},{}
  f.factory_entities={};f.factory_heat_pipes={}
  local counts={};local belts,underground=0,0;local xmin,ymin,xmax,ymax=1e9,1e9,-1e9,-1e9
@@ -279,6 +312,7 @@ local function finish(c,built)
   if raw[number]then f.feeds[#f.feeds+1]={entity=e,name=raw[number]}end
  end
  local turns=0
+ if c.spec.machines then assert(#f.machines==c.spec.machines,"unexpected placed machine count") end
  for _,e in ipairs(f.factory_entities)do
   if e.type=="transport-belt" and e.belt_shape~="straight" then turns=turns+1 end
  end
@@ -360,13 +394,15 @@ local function finish(c,built)
   end
  end
  for network in pairs(grids)do assert(powered[network],"cannot power native pole network")end
- for _,e in pairs(s.find_entities_filtered{type={"transport-belt","underground-belt"}})do
-  local bn=e.belt_neighbours
-  if not next(bn.outputs)then f.outputs[#f.outputs+1]=e end
+ -- An internal pickup can be a dead end too. Drain only the tagged outlets.
+ local unmarked={}
+ for _,t in ipairs(c.args.targets)do
+  if t.kind=="item" and not f.item_exports[t.name] then unmarked[#unmarked+1]=t.name end
  end
  local row={name=c.name,target=c.target,requested=c.rate,mode=c.mode,layout_width=built.w,layout_height=built.h,objects=#entities,machines=#f.machines,area=(xmax-xmin)*(ymax-ymin),width=xmax-xmin,height=ymax-ymin,belts=belts,underground_endpoints=underground,counts=counts,raw=c.args.result.missing,steps=c.args.result.steps,blueprint_export_import=true,supply_points=#f.feeds,fluid_supply_points=#f.fluidpipes,ports=f.ports,compact=built.compact,routes=built.routes,pipes=built.pipes,target_rates=built.plan.target_rates}
  row.waste_supply_points=#f.waste_ports
  row.item_export_points=#(built.plan.item_exports or {})
+ row.unmarked_outputs=unmarked
  row.belt_turns=turns
  f.adjacent=c.spec.adjacent
  row.offset_labels=0
@@ -436,6 +472,7 @@ local function finish(c,built)
  end
  row.routing_work=route_work;row.generation_profile=c.prof and tostring(c.prof) or nil;row.prefs=c.args.prefs
  row.failed_placements=built.plan.failed
+ if c.spec.effects then row.surface_effect=s.global_effect end
  local check_args={surface=c.args.stamp_surface,plan_surface=c.args.plan_surface,force=force,built=built,result=c.args.result,targets=c.args.targets,real=true,u=Compact.LANE_U,ins_ips=built.ins_ips,long_ips=built.long_ips}
  local verdict=Verify.check(check_args)
  row.verification=Verify.digest(verdict)
@@ -445,7 +482,7 @@ local function finish(c,built)
   local ref=built.compact
   assert(ref.area_percent==100*built.w*built.h/(ref.classic_w*ref.classic_h))
   for _,other in ipairs(report.scenarios)do
-   if other.target==c.target and other.mode=="classic" then
+   if other.name==c.spec[1].."-classic" then
     assert(ref.classic_w==other.layout_width and ref.classic_h==other.layout_height,"Classic bounds mismatch")
    end
   end
@@ -560,12 +597,18 @@ script.on_event(defines.events.on_tick,function(ev)
    local spec=specs[math.floor((index-1)/#modes)+1];local mode=modes[(index-1)%#modes+1]
    local args={plan_surface=planet_surface or game.surfaces.nauvis,force=force,origin={x=0,y=0},keep=true,trace=true,mode=mode,targets={{kind="item",name=spec[2],rate=spec[3]}},prefs={unit="min",belt="transport-belt",inserter="fast-inserter",surplus="off",external={["item/iron-plate"]=true,["item/copper-plate"]=true,["item/steel-plate"]=true,["item/stone-brick"]=true,["item/plastic-bar"]=true,["fluid/water"]=true}}}
    if spec.inputs then args.prefs.external={} end
+   if spec.effects then
+    args.plan_surface=game.create_surface(spec[1].."-"..mode.."-plan")
+    args.plan_surface.global_effect=spec.effects
+   end
    for _,name in ipairs(spec.inputs or spec.external or {})do args.prefs.external[name]=true end
    args.targets[1].kind=spec.kind or "item"
    args.prefs.belt=spec.belt or args.prefs.belt
    if spec[1]=="cable-default" or spec.inserter then args.prefs.inserter=spec.inserter end
    args.prefs.recipe_for=spec.recipe_for
+   args.prefs.machine_for=spec.machine_for
    args.prefs.segments=spec.segments
+   args.prefs.surplus=spec.surplus or args.prefs.surplus
    if spec.coproduct then
     args.targets[#args.targets+1]=spec.coproduct
     args.prefs.external["item/"..spec.coproduct.name]=nil
@@ -574,9 +617,11 @@ script.on_event(defines.events.on_tick,function(ev)
     local result=remote.call("aether-architect","solve",args)
     local reason,detail=result.error,result.detail
     args.targets[#args.targets+1]={kind="item",name="iron-gear-wheel",rate=12}
+    args.stamp_surface=game.create_surface(spec[1].."-"..mode.."-lab")
     local mixed=remote.call("aether-architect","build",args)
     local row={name=spec[1].."-"..mode,mode=mode,surface=planet_name,target=spec[2],
-     outcome="expected_refusal",error=reason,detail=detail,ok=reason=="target-surface-conditions" and mixed.error==reason
+     outcome="expected_refusal",error=reason,build_error=mixed.error,detail=detail,
+     ok=reason=="target-surface-conditions" and mixed.error==reason
      and detail.property==spec.blocked and detail.machine==spec.machine
      and detail.value==planet_surface.get_property(spec.blocked)
      and ((detail.min and detail.value<detail.min) or (detail.max and detail.value>detail.max)) or false}
@@ -741,7 +786,7 @@ script.on_event(defines.events.on_tick,function(ev)
     end
    end
   else
-   for _,e in ipairs(f.item_exports[f.row.target] or f.outputs)do for lane=1,e.get_max_transport_line_index()do count=count+e.get_transport_line(lane).remove_item{name=f.row.target,count=100}end end
+   for _,e in ipairs(f.item_exports[f.row.target] or {})do for lane=1,e.get_max_transport_line_index()do count=count+e.get_transport_line(lane).remove_item{name=f.row.target,count=100}end end
   end
   if elapsed>warmup then
    f.delivered=f.delivered+count
@@ -749,7 +794,7 @@ script.on_event(defines.events.on_tick,function(ev)
    f.samples[sample]=(f.samples[sample] or 0)+count
   end
   if f.coproduct then
-   for _,e in ipairs(f.item_exports[f.coproduct.name] or f.outputs)do for lane=1,e.get_max_transport_line_index()do
+   for _,e in ipairs(f.item_exports[f.coproduct.name] or {})do for lane=1,e.get_max_transport_line_index()do
     local removed=e.get_transport_line(lane).remove_item{name=f.coproduct.name,count=100}
     if elapsed>warmup then f.coproduct_count=(f.coproduct_count or 0)+removed end
    end end
@@ -845,12 +890,13 @@ script.on_event(defines.events.on_tick,function(ev)
     end
    end
    if f.coproduct then
+    row.coproduct=f.coproduct
     row.coproduct_per_minute=(f.coproduct_count or 0)*3600/window
     row.ok=row.ok and row.coproduct_per_minute>=f.coproduct.rate*(accuracy and 0.95 or 1)
      and (not accuracy or row.coproduct_per_minute<=f.coproduct.rate*1.05)
    end
    local pass=row.verification.pass
-   row.ok=row.ok and #row.missing_inputs==0 and pass.plan and pass.route and pass.belts and pass.feeds
+   row.ok=row.ok and #row.missing_inputs==0 and #row.unmarked_outputs==0 and pass.plan and pass.route and pass.belts and pass.feeds
     and pass.geometry and pass.power and pass.fluids and row.fluid_mismatch_count==0
    if accuracy then
     local quantum=1

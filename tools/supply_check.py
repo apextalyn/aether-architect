@@ -25,6 +25,8 @@ CASES = (
     "agricultural", "bioflux", "blocked-recipe", "blocked-machine", "molten-copper-export", "molten-iron-export-reuse", "metallurgic",
     "metallurgic-lava", "casting-lava-reuse", "electromagnetic", "lithium", "lithium-smelting", "ice-platform",
     "circuits200", "red100", "long500", "silo1", "god-module", "four-input-module", "five-input-armor", "five-input-silo",
+    "cable-lane", "cable-express", "split-circuits", "parallel-circuits", "shared-cable", "shared-circuits", "productive-cable", "gas-export",
+    "slow-processors", "shared-inputs", "reserve-auto", "reserve-segments", "full-cable", "parallel-cable", "parallel-metals", "smelt-limit",
 )
 
 

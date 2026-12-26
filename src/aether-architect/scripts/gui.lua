@@ -471,8 +471,9 @@ local function machine_warning(result)
 end
 
 -- Overrides stay next to the step they affect. External inputs have their own section.
-local function render_result(flow, st, ru)
+local function render_result(flow, st, player)
 	flow.clear()
+	local ru = russian(player)
 	local result = st.result
 	if not result then
 		local hint_key = st.preview_stale and "aether-architect.preview-stale"
@@ -528,15 +529,26 @@ local function render_result(flow, st, ru)
 		if t.name then target_keys[(t.kind or "item") .. "/" .. t.name] = true end
 	end
 	local machine_choices = (st.choices or {}).machines or {}
+	local global = player.surface.global_effect
 
 	local function tree_table(title, columns)
 		flow.add{ type = "label", caption = { title }, style = "heading_2_label" }
 		local tree = flow.add{ type = "table", column_count = #columns }
 		tree.style.horizontal_spacing = 8
-		for _, key in ipairs(columns) do
-			tree.add{ type = "label", caption = { "aether-architect." .. key }, style = "semibold_label" }
+		for i, key in ipairs(columns) do
+			local header = tree.add{ type = "label", caption = { "aether-architect." .. key }, style = "semibold_label" }
+			if i == 1 then header.style.minimal_width = 164 end
 		end
-		return tree
+		local function finish()
+			-- Keep the grid aligned without advertising controls absent from every row.
+			local cells = tree.children
+			for i = 2, #columns do
+				local j = i + #columns
+				while cells[j] and cells[j].type == "empty-widget" do j = j + #columns end
+				if not cells[j] then cells[i].caption = "" end
+			end
+		end
+		return tree, finish
 	end
 
 	local function external_box(tree, k, state)
@@ -565,9 +577,11 @@ local function render_result(flow, st, ru)
 			{ aether_action = "tree-recipe", item = k })
 	end
 
+	local starters = {}
 	if #result.steps > 0 then
-		local tree = tree_table("aether-architect.production", { "tree-step", "tree-recipe", "tree-machine", "tree-external" })
+		local tree, finish = tree_table("aether-architect.production", { "tree-step", "tree-recipe", "tree-machine", "tree-external" })
 		for _, step in ipairs(result.steps) do
+			if step.prime_input then starters["item/" .. step.prime_input] = true end
 			local machine = string.format("%d × [entity=%s]", step.count, step.machine)
 			local rate = supply.blueprint_number(step.crafts_per_sec, ru)
 			local caption
@@ -604,8 +618,8 @@ local function render_result(flow, st, ru)
 						end
 					end
 					table.sort(list, function(a, b)
-						local sa = protos.machine_speed(prototypes.entity[a])
-						local sb = protos.machine_speed(prototypes.entity[b])
+						local sa = protos.machine_speed(prototypes.entity[a], global)
+						local sb = protos.machine_speed(prototypes.entity[b], global)
 						if sa ~= sb then return sa > sb end
 						return a < b
 					end)
@@ -617,23 +631,41 @@ local function render_result(flow, st, ru)
 				else tree.add{ type = "empty-widget" } end
 			end
 		end
+		finish()
 	end
 
 	local external_rates = result.material_routing == "enabled" and result.material_external or result.missing
 	local mkeys = {}
 	for k in pairs(external_rates) do mkeys[#mkeys + 1] = k end
+	for k in pairs(starters) do
+		if not external_rates[k] then mkeys[#mkeys + 1] = k end
+	end
 	table.sort(mkeys)
 	if #mkeys == 0 then return end
-	local inputs = tree_table("aether-architect.external-inputs", { "tree-input", "tree-recipe", "tree-external" })
+	local inputs, finish = tree_table("aether-architect.external-inputs",
+		{ "tree-input", "tree-recipe", "tree-external" })
 	for _, k in ipairs(mkeys) do
 		local item = k:find("^item/")
-		inputs.add{ type = "label", caption = { "", rich(k), " ",
-			{ "aether-architect.rate-second", supply.blueprint_number(external_rates[k], ru) }, " ",
-			{ item and "aether-architect.auto-chest" or "aether-architect.auto-pipe" } } }
-		recipe_picker(inputs, k, nil)
+		---@type LocalisedString[]
+		local caption = { "", rich(k), " " }
+		if external_rates[k] then
+			local rate_caption = { "aether-architect.rate-second", supply.blueprint_number(external_rates[k], ru) }
+			caption[#caption + 1] = rate_caption
+			caption[#caption + 1] = " "
+			caption[#caption + 1] = { item and "aether-architect.auto-chest" or "aether-architect.auto-pipe" }
+		end
+		if starters[k] then
+			if external_rates[k] then caption[#caption + 1] = " · " end
+			caption[#caption + 1] = { "aether-architect.tree-starter" }
+		end
+		inputs.add{ type = "label", caption = caption,
+			tooltip = starters[k] and { "aether-architect.tree-starter-tooltip" } or nil }
+		if external_rates[k] then recipe_picker(inputs, k, nil)
+		else inputs.add{ type = "empty-widget" } end
 		if st.prefs.external[k] then external_box(inputs, k, true)
 		else inputs.add{ type = "empty-widget" } end
 	end
+	finish()
 end
 
 function gui.destroy(player)
@@ -643,7 +675,8 @@ end
 
 local CLASSIC_PHASES = {
 	gen = 1, stamp = 1, route = 2, emit = 2, pipe = 2,
-	prune = 3, rate = 3, heat = 3, verify_belts = 3, verify_feeds = 3, verify_fluids = 3, finish = 4,
+	prune = 3, rate = 3, heat = 3, verify_belts = 3, verify_feeds = 3, verify_fluids = 3,
+	verify_material = 3, finish = 4, cleanup = 4,
 }
 local CLASSIC_PHASE_NAMES = {
 	"aether-architect.classic-phase-1", "aether-architect.classic-phase-2",
@@ -695,7 +728,7 @@ function gui.open(player)
 	st.choices = {
 		belts = protos.belt_choices(buildable),
 		inserters = protos.inserter_choices(buildable),
-		machines = protos.machine_choices(player.surface, player.force),
+		machines = protos.machine_choices(player.surface, player.force, buildable),
 	}
 	if not index_of(st.choices.belts, st.prefs.belt) then
 		st.prefs.belt = st.choices.belts[#st.choices.belts]
@@ -765,7 +798,7 @@ function gui.open(player)
 
 	body.add{ type = "line" }
 	local results = body.add{ type = "flow", name = "results", direction = "vertical" }
-	render_result(results, st, russian(player))
+	render_result(results, st, player)
 
 	local buttons = frame.add{ type = "flow", name = "buttons", direction = "horizontal" }
 	buttons.style.vertical_align = "center"
@@ -1443,7 +1476,7 @@ function gui.on_elem_changed(event)
 		return
 	end
 	unit.caption = target_unit_caption(st, t)
-	render_result(parent.parent.results, st, russian(player))
+	render_result(parent.parent.results, st, player)
 	update_create(player.gui.screen[FRAME], st)
 end
 
@@ -1547,7 +1580,7 @@ function gui.on_text_changed(event)
 	if t then
 		t.rate = el.text
 		st.result, st.solve_error = nil, nil -- the previewed plan no longer matches the targets
-		render_result(el.parent.parent.results, st, russian(player))
+		render_result(el.parent.parent.results, st, player)
 		update_create(player.gui.screen[FRAME], st)
 	end
 end
@@ -1669,8 +1702,8 @@ jobs.owners.gui = {
 		if machines > pipeline.MAX_PLAN_MACHINES then
 			-- defensive: the launch points and the per-slice check refuse
 			-- this before a build starts
-			player.print({ "aether-architect.plan-too-big", machines,
-				pipeline.MAX_PLAN_MACHINES })
+			local message = { "aether-architect.plan-too-big", machines, pipeline.MAX_PLAN_MACHINES }
+			player.print(message)
 			refresh(player)
 			return
 		end

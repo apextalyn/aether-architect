@@ -53,15 +53,9 @@ local verify = {}
 
 ------------------------------------------------------------------ helpers
 
-local function key(x, y) return x .. ":" .. y end
+local key = protos.tile_key
 
-local function box_tiles(bb)
-	local x0 = math.floor(bb.left_top.x + 0.01)
-	local y0 = math.floor(bb.left_top.y + 0.01)
-	local x1 = math.ceil(bb.right_bottom.x - 0.01) - 1
-	local y1 = math.ceil(bb.right_bottom.y - 0.01) - 1
-	return x0, y0, x1, y1
-end
+local box_tiles = protos.box_tiles
 
 local function copy(t)
 	if type(t) ~= "table" then return t end
@@ -100,15 +94,7 @@ local BELTISH = {
 local CRAFTER = {
 	["assembling-machine"] = true, ["furnace"] = true, ["rocket-silo"] = true,
 }
-local IGNORED = {
-	["resource"] = true, ["item-entity"] = true, ["character"] = true,
-	["corpse"] = true, ["character-corpse"] = true, ["highlight-box"] = true,
-	["item-request-proxy"] = true, ["tile-ghost"] = true, ["explosion"] = true,
-	["particle-source"] = true, ["smoke-with-trigger"] = true,
-	["deconstructible-tile-proxy"] = true, ["fire"] = true, ["sticker"] = true,
-	["projectile"] = true, ["speech-bubble"] = true, ["asteroid"] = true,
-	["asteroid-chunk"] = true,
-}
+local IGNORED = protos.IGNORED
 verify.IGNORED = IGNORED
 
 local function spoil_closure(name)
@@ -212,82 +198,84 @@ local function tiles_of(e)
 	return out
 end
 
-local function belts_analyse(belts, summary, mixed, ctx)
-	ctx = ctx or {}
-	-- belt neighbours and tiles are static while the analysis runs: read
-	-- once per entity (every source's flood fill asks for them again)
-	local outs_of, tiles_by = {}, {}
-	local function outputs_m(e)
-		local u = e.unit_number
-		if u == nil then return outputs(e) end
-		local o = outs_of[u]
-		if not o then
-			o = outputs(e)
-			outs_of[u] = o
+local function index_belts(ctx, limit)
+	local by_tile, by_unit, next_belts = ctx.by_tile, ctx.by_unit, ctx.next_belts
+	local first = ctx.index
+	local last = math.min(#ctx.belts, first + limit - 1)
+	for i = first, last do
+		local e = ctx.belts[i]
+		local id, kind = e.unit_number, e.type
+		by_unit[id] = e
+		local cells = tiles_of(e)
+		local stamped = false
+		for _, k in ipairs(cells) do
+			by_tile[k] = e
+			if ctx.blocked[k] then stamped = true end
 		end
-		return o
-	end
-	local function tiles_m(e)
-		local u = e.unit_number
-		if u == nil then return tiles_of(e) end
-		local t = tiles_by[u]
-		if not t then
-			t = tiles_of(e)
-			tiles_by[u] = t
+		local out = outputs(e)
+		next_belts[id] = out
+		if LOADER[kind] and e.loader_type == "output" then
+			ctx.loaders[#ctx.loaders + 1] = e
+		else
+			local voider = LOADER[kind] and e.loader_type == "input"
+			if voider then ctx.voiders[id] = e end
+			local belt = kind == "transport-belt" or kind == "splitter" or kind == "underground-belt"
+			if belt and #out == 0 then
+				ctx.dead_list[#ctx.dead_list + 1] = e
+				ctx.dead[id] = true
+			end
+			if not stamped and (belt or voider) then ctx.routed[id] = true end
 		end
-		return t
 	end
-	local function is_dead_end_m(e)
-		local t = e.type
-		if t == "transport-belt" or t == "splitter" then return #outputs_m(e) == 0 end
-		if t == "underground-belt" then
-			if e.belt_to_ground_type == "output" then return #outputs_m(e) == 0 end
-			return e.underground_belt_neighbour == nil
-		end
-		return false
-	end
-	local plan = summary.plan or {}
-	local by_tile, by_unit = {}, {}
-	for _, e in ipairs(belts) do
-		by_unit[e.unit_number] = e
-		for _, k in ipairs(tiles_m(e)) do by_tile[k] = e end
-	end
+	ctx.index = last + 1
+	return last == #ctx.belts
+end
 
+local function belt_sources(ctx, plan, mixed)
 	local sources, src_cell = {}, {}
 	for _, fk in ipairs(sorted_keys(plan.flows or {})) do
 		local flow = plan.flows[fk]
 		for j, src in ipairs(flow.sources or {}) do
-			local s = { kind = "flow", key = fk, class = class_of(fk), index = j,
+			local s = {kind = "flow", key = fk, class = class_of(fk), index = j,
 				rate = src.rate or 0, ents = {},
-				x = src.head and src.head.x, y = src.head and src.head.y }
+				x = src.head and src.head.x, y = src.head and src.head.y}
 			for _, c in ipairs(src.cells or {}) do
 				local k = key(c.x, c.y)
 				src_cell[k] = true
-				local e = by_tile[k]
+				local e = ctx.by_tile[k]
 				if e then s.ents[#s.ents + 1] = e end
 			end
 			sources[#sources + 1] = s
 		end
 	end
-	for _, e in ipairs(belts) do
-		if LOADER[e.type] and e.loader_type == "output" then
-			local items = loader_items(e)
-			local classes = {}
-			for name in pairs(items) do
-				classes[(mixed and mixed[name]) and "@mixed" or name] = true
-			end
-			if next(classes) then
-				sources[#sources + 1] = { kind = "loader", key = "loader", classes = classes,
-					items = items, ents = { e }, x = e.position.x, y = e.position.y }
-			end
+	for _, e in ipairs(ctx.loaders) do
+		local items, classes = loader_items(e), {}
+		for name in pairs(items) do
+			classes[mixed[name] and "@mixed" or name] = true
+		end
+		if next(classes) then
+			sources[#sources + 1] = {kind = "loader", key = "loader", classes = classes,
+				items = items, ents = {e}, x = e.position.x, y = e.position.y}
 		end
 	end
 	for _, e in ipairs(ctx.sushi_row or {}) do
-		sources[#sources + 1] = { kind = "script", key = "sushi",
-			classes = { ["@mixed"] = true }, items = copy(mixed or {}), ents = { e },
-			x = e.position.x, y = e.position.y }
+		sources[#sources + 1] = {kind = "script", key = "sushi",
+			classes = {["@mixed"] = true}, items = copy(mixed), ents = {e},
+			x = e.position.x, y = e.position.y}
 	end
+	return sources, src_cell
+end
 
+local function belts_analyse(summary, mixed, ctx, sliced)
+	local plan = summary.plan or {}
+	local by_tile, by_unit = ctx.by_tile, ctx.by_unit
+	local limit = sliced and 512 or math.huge
+	if not index_belts(ctx, limit) then return end
+	if not ctx.sources then
+		ctx.sources, ctx.src_cell = belt_sources(ctx, plan, mixed)
+		if sliced and #ctx.belts > limit then return end
+	end
+	local sources, src_cell = ctx.sources, ctx.src_cell
 	local function reachable(roots)
 		local seen, q, qh = {}, {}, 1
 		for _, e in ipairs(roots) do
@@ -299,29 +287,37 @@ local function belts_analyse(belts, summary, mixed, ctx)
 		while qh <= #q do
 			local e = q[qh]
 			qh = qh + 1
-			for _, o in ipairs(outputs_m(e)) do
+			for _, o in ipairs(ctx.next_belts[e.unit_number]) do
 				if o.valid and by_unit[o.unit_number] and not seen[o.unit_number] then
 					seen[o.unit_number] = true
 					q[#q + 1] = o
 				end
 			end
 		end
-		return seen
+		return seen, #q
 	end
 
-	local labels, reached_by = {}, {}
-	for i, s in ipairs(sources) do
-		local seen = reachable(s.ents)
+	local labels, reached_by = ctx.labels, ctx.reached_by
+	local work = 0
+	for i = ctx.source, #sources do
+		local s = sources[i]
+		local seen, n = reachable(s.ents)
+		work = work + n
 		s.reach = seen
 		local classes = s.classes or { [s.class] = true }
 		for unit in pairs(seen) do
 			local l = labels[unit]
 			if not l then l = {} labels[unit] = l end
 			for c in pairs(classes) do l[c] = true end
-			local rb = reached_by[unit]
-			if not rb then rb = {} reached_by[unit] = rb end
-			rb[#rb + 1] = i
+			-- Only endpoints need the identities of all contributing rows.
+			if ctx.dead[unit] or ctx.voiders[unit] then
+				local rb = reached_by[unit]
+				if not rb then rb = {} reached_by[unit] = rb end
+				rb[#rb + 1] = i
+			end
 		end
+		ctx.source = i + 1
+		if work >= 2 * limit then return end
 	end
 
 	local multi = {}
@@ -355,17 +351,23 @@ local function belts_analyse(belts, summary, mixed, ctx)
 	end
 	table.sort(multi, by_pos)
 
-	local sink_at = {}
+	local sink_at, feeds = {}, {}
 	for si, sink in ipairs(plan.sinks or {}) do
 		for _, c in ipairs(sink.cells or {}) do
 			local k = key(c.x, c.y)
 			sink_at[k] = sink_at[k] or {}
 			table.insert(sink_at[k], si)
+			local e = by_tile[k]
+			if e then
+				local id = e.unit_number
+				feeds[id] = feeds[id] or {}
+				feeds[id][sink.item] = true
+			end
 		end
 	end
 	local function sinks_on(e)
 		local out = {}
-		for _, k in ipairs(tiles_m(e)) do
+		for _, k in ipairs(tiles_of(e)) do
 			for _, si in ipairs(sink_at[k] or {}) do out[#out + 1] = si end
 		end
 		return out
@@ -390,32 +392,25 @@ local function belts_analyse(belts, summary, mixed, ctx)
 		end
 	end
 
-	local voiders = {}
-	for _, e in ipairs(belts) do
-		if LOADER[e.type] and e.loader_type == "input" then voiders[e.unit_number] = e end
-	end
+	local voiders = ctx.voiders
 	local targets = ctx.targets or {}
 	local drain_exit = {}
 	if plan.drain_exit then
 		local e = by_tile[key(plan.drain_exit.x, plan.drain_exit.y)]
-		if e and is_dead_end_m(e) then drain_exit[e.unit_number] = true end
+		if e and ctx.dead[e.unit_number] then drain_exit[e.unit_number] = true end
 	end
 	for _, port in ipairs(plan.waste_ports or {}) do
 		local e = by_tile[key(port.x, port.y)]
-		if e and is_dead_end_m(e) then drain_exit[e.unit_number] = true end
+		if e and ctx.dead[e.unit_number] then drain_exit[e.unit_number] = true end
 	end
 	for _, sink in ipairs(plan.sinks or {}) do
 		if class_of(sink.item) == "@drain" then
 			local last = (sink.cells or {})[#(sink.cells or {})]
 			local e = last and by_tile[key(last.x, last.y)]
-			if e and is_dead_end_m(e) then drain_exit[e.unit_number] = true end
+			if e and ctx.dead[e.unit_number] then drain_exit[e.unit_number] = true end
 		end
 	end
-	local dead_list = {}
-	for _, e in ipairs(belts) do
-		if is_dead_end_m(e) then dead_list[#dead_list + 1] = e end
-	end
-
+	local dead_list = ctx.dead_list
 	local exits, exit_of = {}, {}
 	local function add_exit(e, kind)
 		for c in pairs(labels[e.unit_number] or {}) do
@@ -454,9 +449,8 @@ local function belts_analyse(belts, summary, mixed, ctx)
 		for _, s in ipairs(sources) do
 			if s.kind == "flow" and s.key == "item/" .. t then supply = supply + (s.rate or 0) end
 		end
-		local n = 1
-		if supply > cap * 1.02 then n = math.max(1, math.ceil(supply / cap - 0.02)) end
-		trunks[t] = n
+		local flow = plan.flows and plan.flows["item/" .. t]
+		trunks[t] = math.max(1, math.ceil(supply / (flow and flow.bin_cap or cap) - 1e-9))
 	end
 
 	local dead, counts = {}, {}
@@ -477,7 +471,7 @@ local function belts_analyse(belts, summary, mixed, ctx)
 			kind = "target-exit"
 		else
 			local is_src = false
-			for _, k in ipairs(tiles_m(e)) do
+			for _, k in ipairs(tiles_of(e)) do
 				if src_cell[k] then is_src = true end
 			end
 			if is_src then
@@ -498,34 +492,25 @@ local function belts_analyse(belts, summary, mixed, ctx)
 	end
 	table.sort(dead, by_pos)
 
-	local blocked = ctx.blocked or {}
 	local orphans = {}
 	if not ctx.mine then
 		local supplied
-		for _, e in ipairs(belts) do
-			local t = e.type
-			local judged = t == "transport-belt" or t == "underground-belt" or t == "splitter"
-				or (LOADER[t] and e.loader_type == "input")
-			if judged and not labels[e.unit_number] then
-				local router_built = true
-				for _, k in ipairs(tiles_m(e)) do
-					if blocked[k] then router_built = false end
-				end
-				if router_built then
-					-- An external port is also a root, even beyond a splitter or tunnel.
-					if not supplied then
-						local roots = {}
-						for _, port in ipairs(plan.supply_ports or {}) do
-							if port.type == "item" then
-								local root = by_tile[key(port.x, port.y)]
-								if root then roots[#roots + 1] = root end
-							end
+		for id in pairs(ctx.routed) do
+			if not labels[id] then
+				-- An external port is also a root, even beyond a splitter or tunnel.
+				if not supplied then
+					local roots = {}
+					for _, port in ipairs(plan.supply_ports or {}) do
+						if port.type == "item" then
+							local root = by_tile[key(port.x, port.y)]
+							if root then roots[#roots + 1] = root end
 						end
-						supplied = reachable(roots)
 					end
-					if not supplied[e.unit_number] then
-						orphans[#orphans + 1] = { x = e.position.x, y = e.position.y, name = e.name }
-					end
+					supplied = reachable(roots)
+				end
+				if not supplied[id] then
+					local e = by_unit[id]
+					orphans[#orphans + 1] = {x = e.position.x, y = e.position.y, name = e.name}
 				end
 			end
 		end
@@ -538,17 +523,12 @@ local function belts_analyse(belts, summary, mixed, ctx)
 		local ok = false
 		if s.kind == "flow" then
 			for unit in pairs(s.reach) do
-				local e = by_unit[unit]
-				if voiders[unit] then ok = true break end
-				if exit_of[unit] and "item/" .. exit_of[unit] == s.key then ok = true break end
-				for _, si in ipairs(sinks_on(e)) do
-					if plan.sinks[si].item == s.key then ok = true break end
-				end
-				if ok then break end
+				if voiders[unit] or (exit_of[unit] and "item/" .. exit_of[unit] == s.key)
+					or (feeds[unit] and feeds[unit][s.key]) then ok = true break end
 			end
 		elseif s.kind == "loader" and not s.classes["@mixed"] then
 			for unit in pairs(s.reach) do
-				for _, k in ipairs(tiles_m(by_unit[unit])) do
+				for _, k in ipairs(tiles_of(by_unit[unit])) do
 					if pickup_tiles[k] then ok = true break end
 				end
 				if ok then break end
@@ -571,15 +551,15 @@ local function belts_analyse(belts, summary, mixed, ctx)
 		if class ~= "@drain" and not sink.item:match("^prime/") and e
 				and not sink.junction then
 			local term, steps, joins = e, 0, false
-			while not is_dead_end_m(term) and steps < 8 do
-				local outs = outputs_m(term)
+			while not ctx.dead[term.unit_number] and steps < 8 do
+				local outs = ctx.next_belts[term.unit_number]
 				local o = outs[1]
 				if #outs ~= 1 or not (o.valid and by_unit[o.unit_number]) then
 					joins = true
 					break
 				end
 				local into_other = voiders[o.unit_number] ~= nil
-				for _, k in ipairs(tiles_m(o)) do
+				for _, k in ipairs(tiles_of(o)) do
 					if src_cell[k] then into_other = true end
 				end
 				for _, sj in ipairs(sinks_on(o)) do
@@ -616,7 +596,7 @@ local function belts_analyse(belts, summary, mixed, ctx)
 	end
 
 	return { labels = labels, by_tile = by_tile, by_unit = by_unit, sources = sources,
-		reached_by = reached_by, multi = multi, unfed = unfed, dead = dead,
+		next_belts = ctx.next_belts, multi = multi, unfed = unfed, dead = dead,
 		dead_counts = counts, exits = exits, trunks = trunks,
 		orphans = orphans, stranded = stranded, terminals = terminals,
 		overruns = overruns, voiders = voiders, src_cell = src_cell, sink_at = sink_at }
@@ -722,55 +702,69 @@ local function chest_filters(e)
 	return out
 end
 
-local function feeds_check(ctx, ents, net, allowed)
+local function feeds_check(ctx, ents, net, allowed, state, sliced)
 	local result = ctx.result
-	local occ, inserters, machines, chests, loaders = {}, {}, {}, {}, {}
-	for _, e in ipairs(ents) do
-		local role = HOLDER[e.type]
-		if role then
+	-- Belt footprints already came from these same entities in check_a.
+	local occ = net.by_tile
+	local inserters, machines, chests, loaders = state.inserters, state.machines, state.chests, state.loaders
+	local limit = sliced and 768 or math.huge
+	local last = math.min(#ents, state.index + limit - 1)
+	for i = state.index, last do
+		local e = ents[i]
+		local kind = e.type
+		local role = HOLDER[kind]
+		if role == "machine" or role == "chest" then
 			local x0, y0, x1, y1 = box_tiles(e.bounding_box)
 			for x = x0, x1 do
 				for y = y0, y1 do occ[key(x, y)] = e end
 			end
-			if role == "machine" then machines[#machines + 1] = e end
-			if role == "chest" then chests[#chests + 1] = e end
-			if (e.type == "loader" or e.type == "loader-1x1") and e.loader_type == "output" then
-				loaders[#loaders + 1] = e
-			end
+			local list = role == "machine" and machines or chests
+			list[#list + 1] = e
+		elseif LOADER[kind] and e.loader_type == "output" then
+			loaders[#loaders + 1] = e
+		elseif kind == "inserter" then
+			inserters[#inserters + 1] = e
 		end
-		if e.type == "inserter" then inserters[#inserters + 1] = e end
 	end
+	state.index = last + 1
+	if last < #ents then return end
 
 	local step_of = {}
 	for _, s in ipairs(result.steps or {}) do
 		if s.recipe then step_of[s.recipe] = s end
 	end
+	local recipes = state.recipes
 	local function fill(m, rp)
-		m.recipe = rp
-		for _, ing in pairs(rp.ingredients) do
-			if ing.type == "item" then m.uses[ing.name] = "ingredient" end
+		local info = recipes[rp.name]
+		if not info then
+			local uses, makes = {}, {}
+			for _, ing in pairs(rp.ingredients) do
+				if ing.type == "item" then uses[ing.name] = "ingredient" end
+			end
+			for _, p in pairs(rp.products) do
+				if p.type == "item" then makes[p.name] = true end
+			end
+			local st = step_of[rp.name]
+			local fuel = st and st.fuel and st.fuel.name
+			if fuel then uses[fuel] = uses[fuel] or "fuel" end
+			info = {uses = uses, makes = with_closure(makes), fuel = fuel, recipe = rp}
+			recipes[rp.name] = info
 		end
-		for _, p in pairs(rp.products) do
-			if p.type == "item" then m.makes[p.name] = true end
-		end
-		m.makes = with_closure(m.makes)
-		local st = step_of[rp.name]
-		if st and st.fuel and st.fuel.name then
-			m.fuel = st.fuel.name
-			m.uses[st.fuel.name] = m.uses[st.fuel.name] or "fuel"
-		end
+		m.recipe, m.uses, m.makes, m.fuel = info.recipe, info.uses, info.makes, info.fuel
 	end
-	local mach = {}
-	local furnaces = {} -- recipe-less furnaces, resolved in the item flow
-	for _, e in ipairs(machines) do
-		local rp = recipe_of(e)
-		local m = { e = e, recipe = nil, uses = {}, makes = {}, fuel = nil }
-		if rp then
-			fill(m, rp)
-		elseif e.type == "furnace" then
-			furnaces[#furnaces + 1] = m
+	local mach, furnaces = state.mach, state.furnaces
+	if not state.scanned then
+		for _, e in ipairs(machines) do
+			local rp = recipe_of(e)
+			local m = { e = e, uses = {}, makes = {} }
+			if rp then
+				fill(m, rp)
+			elseif e.type == "furnace" then
+				furnaces[#furnaces + 1] = m
+			end
+			mach[e.unit_number] = m
 		end
-		mach[e.unit_number] = m
+		state.scanned = true
 	end
 	-- A furnace takes its recipe from its first input, so a freshly stamped
 	-- one has none (and no previous_recipe). It is resolved inside the item
@@ -790,24 +784,33 @@ local function feeds_check(ctx, ents, net, allowed)
 		end
 	end
 
-	local ins = {}
-	local pickup_at = {}
-	for _, e in ipairs(inserters) do
-		local okp, pp = pcall(function() return e.pickup_position end)
-		local okd, dp = pcall(function() return e.drop_position end)
-		local r = { e = e, x = e.position.x, y = e.position.y,
-			pickup = okp and pp and occ[tile_key(pp)] or nil,
-			drop = okd and dp and occ[tile_key(dp)] or nil,
-			pickup_tile = okp and pp and tile_key(pp) or nil,
-			filter = inserter_filter(e) }
-		ins[#ins + 1] = r
-		if r.pickup_tile then
-			pickup_at[r.pickup_tile] = pickup_at[r.pickup_tile] or {}
-			table.insert(pickup_at[r.pickup_tile], r)
+	local ins, pickup_at = state.ins, state.pickup_at
+	local into, outof = state.into, state.outof
+	for i = #ins + 1, math.min(#inserters, #ins + limit) do
+		local e = inserters[i]
+		local pp, dp, pos = e.pickup_position, e.drop_position, e.position
+		local k = pp and tile_key(pp)
+		local r = {e = e, x = pos.x, y = pos.y, pickup = k and occ[k],
+			drop = dp and occ[tile_key(dp)], pickup_tile = k, filter = inserter_filter(e)}
+		ins[i] = r
+		if k then
+			pickup_at[k] = pickup_at[k] or {}
+			table.insert(pickup_at[k], r)
+		end
+		if r.drop and mach[r.drop.unit_number] then
+			local u = r.drop.unit_number
+			into[u] = into[u] or {}
+			into[u][#into[u] + 1] = r
+		end
+		if r.pickup and mach[r.pickup.unit_number] then
+			local u = r.pickup.unit_number
+			outof[u] = outof[u] or {}
+			outof[u][#outof[u] + 1] = r
 		end
 	end
+	if #ins < #inserters then return end
 
-	local carried, queue, qh = {}, {}, 1
+	local carried, queue, qh = state.carried, state.queue, state.qh
 	local function grow(e, items)
 		local u = e.unit_number
 		local c = carried[u]
@@ -822,37 +825,28 @@ local function feeds_check(ctx, ents, net, allowed)
 		if grew and HOLDER[e.type] == "belt" then queue[#queue + 1] = e end
 		return grew
 	end
-	for _, port in ipairs(ctx.supply_ports or {}) do
-		if port.type == "item" then
-			local e = occ[key(port.x, port.y)]
-			if e then grow(e, with_closure({[port.name]=true})) end
-		end
-	end
-	for _, e in ipairs(loaders) do grow(e, with_closure(loader_items(e))) end
-	for _, e in ipairs(chests) do
-		if e.type == "infinity-container" then grow(e, with_closure(chest_filters(e))) end
-	end
 	local mixed = ctx.mixed or {}
-	for _, e in ipairs(ctx.sushi_row or {}) do grow(e, with_closure(mixed)) end
+	if not state.started then
+		for _, port in ipairs(ctx.supply_ports or {}) do
+			if port.type == "item" then
+				local e = occ[key(port.x, port.y)]
+				if e then grow(e, with_closure({[port.name]=true})) end
+			end
+		end
+		for _, e in ipairs(loaders) do grow(e, with_closure(loader_items(e))) end
+		for _, e in ipairs(chests) do
+			if e.type == "infinity-container" then grow(e, with_closure(chest_filters(e))) end
+		end
+		for _, e in ipairs(ctx.sushi_row or {}) do grow(e, with_closure(mixed)) end
+		state.started = true
+	end
 	local function offered(e)
 		if not e then return {} end
 		local m = mach[e.unit_number]
 		if m then return m.makes end
 		return carried[e.unit_number] or {}
 	end
-	local into, outof = {}, {}
-	for _, r in ipairs(ins) do
-		if r.drop and mach[r.drop.unit_number] then
-			into[r.drop.unit_number] = into[r.drop.unit_number] or {}
-			table.insert(into[r.drop.unit_number], r)
-		end
-		if r.pickup and mach[r.pickup.unit_number] then
-		local u = r.pickup.unit_number
-		outof[u] = outof[u] or {}
-		outof[u][#outof[u] + 1] = r
-		end
-	end
-	local resolved = 0
+	local resolved = state.resolved or 0
 	-- what a furnace's feed rows are FOR: the flow classes of the belts its
 	-- inserters pick from (fellows and spoil results ride along but are not
 	-- the row's own item), and what reaches the chests they pick from
@@ -925,14 +919,18 @@ local function feeds_check(ctx, ents, net, allowed)
 		if ok then sorters[e.unit_number] = { item = spec.name, roles = roles }
 		else bad_collectors[#bad_collectors + 1] = { x = spec.x, y = spec.y, item = spec.name } end
 	end
-	local guard = 0
+	local guard, work = state.guard or 0, 0
 	repeat
-		guard = guard + 1
 		while qh <= #queue do
+			if work >= limit then
+				state.qh, state.guard, state.resolved = qh, guard, resolved
+				return
+			end
+			work = work + 1
 			local e = queue[qh]
 			qh = qh + 1
 			local c = carried[e.unit_number]
-			for _, o in ipairs(outputs(e)) do
+			for _, o in ipairs(net.next_belts and net.next_belts[e.unit_number] or outputs(e)) do
 				if o.valid and HOLDER[o.type] == "belt" and net.by_unit[o.unit_number] then
 					local sorter = sorters[e.unit_number]
 					if not sorter then grow(o, c)
@@ -954,6 +952,7 @@ local function feeds_check(ctx, ents, net, allowed)
 			end
 		end
 		if resolve_furnaces() then any = true end
+		guard = guard + 1
 	until not any or guard > 60
 
 	local function hazard(name)
@@ -1163,7 +1162,7 @@ local function feeds_check(ctx, ents, net, allowed)
 				end
 				if lifts == true then
 					all = true
-				elseif lifts then
+				elseif type(lifts) == "table" then
 					for item in pairs(lifts) do lift[item] = true end
 				end
 				if d and not m then
@@ -1423,13 +1422,7 @@ end
 
 -------------------------------------------------------------- power (V10)
 
-local function is_consumer(e)
-	if e.type == "electric-pole" or e.type == "electric-energy-interface" then
-		return false
-	end
-	local ok, src = pcall(function() return e.prototype.electric_energy_source_prototype end)
-	return ok and src ~= nil
-end
+local is_consumer = protos.is_consumer
 
 local function pole_stats(e)
 	local ok_s, supply = pcall(function() return e.prototype.get_supply_area_distance() end)
@@ -1446,21 +1439,15 @@ local function pole_economy(poles, consumers)
 		P[i] = { x = math.floor(e.position.x), y = math.floor(e.position.y),
 			supply = supply, reach = reach }
 	end
-	local tiles = {}
-	for _, e in ipairs(consumers) do
+	local boxes = {}
+	for i, e in ipairs(consumers) do
 		local x0, y0, x1, y1 = box_tiles(e.bounding_box)
-		for x = x0, x1 do
-			for y = y0, y1 do tiles[#tiles + 1] = { x, y } end
-		end
+		boxes[i] = {x0=x0, y0=y0, x1=x1, y1=y1}
 	end
-	local useful = {}
-	for i, p in ipairs(P) do
-		for _, t in ipairs(tiles) do
-			if math.abs(t[1] - p.x) <= p.supply and math.abs(t[2] - p.y) <= p.supply then
-				useful[i] = true
-				break
-			end
-		end
+	local _, serves = protos.pole_coverage(P, boxes)
+	local useful, adj = {}, nil
+	for i, served in ipairs(serves) do
+		if served[1] then useful[i] = true end
 	end
 	local alive = {}
 	for i in ipairs(P) do alive[i] = true end
@@ -1470,17 +1457,13 @@ local function pole_economy(poles, consumers)
 			if alive[i] and useful[i] then start = i break end
 		end
 		if not start then return true end
+		adj = adj or protos.pole_graph(P)
 		local seen, q = { [start] = true }, { start }
 		while #q > 0 do
-			local a = P[table.remove(q)]
-			for j, b in ipairs(P) do
+			for _, j in ipairs(adj[table.remove(q)]) do
 				if alive[j] and not seen[j] then
-					local dx, dy = a.x - b.x, a.y - b.y
-					local r = math.min(a.reach, b.reach)
-					if dx * dx + dy * dy <= r * r then
-						seen[j] = true
-						q[#q + 1] = j
-					end
+					seen[j] = true
+					q[#q + 1] = j
 				end
 			end
 		end
@@ -1542,13 +1525,7 @@ local function classify(ents)
 	return belts, poles, consumers, crafters
 end
 
-local function scan_ents(s, area)
-	local ents = {}
-	for _, e in pairs(s.find_entities_filtered{ area = area }) do
-		if e.valid and not IGNORED[e.type] then ents[#ents + 1] = e end
-	end
-	return ents
-end
+local scan_ents = protos.scan_ents
 
 local function real_build(a)
 	if a.real ~= nil then return a.real end
@@ -1556,7 +1533,7 @@ local function real_build(a)
 		or prototypes.entity["ee-infinity-loader"] == nil
 end
 
-function verify.check_a(a)
+local function begin_belt_check(a)
 	local s, psurf, built = a.surface, a.plan_surface, a.built
 	local area = built.area
 	local gp = built.gp
@@ -1571,9 +1548,11 @@ function verify.check_a(a)
 	local ents = scan_ents(s, area)
 	local groups = {}
 
-	local belts = {}
+	local belts, pickup_tiles = {}, {}
 	for _, e in ipairs(ents) do
-		if BELTISH[e.type] then belts[#belts + 1] = e end
+		local kind = e.type
+		if BELTISH[kind] then belts[#belts + 1] = e
+		elseif kind == "inserter" and e.pickup_position then pickup_tiles[tile_key(e.pickup_position)] = true end
 	end
 
 	-- the real-game sushi loop's top row (harness static.lua): east-facing
@@ -1594,13 +1573,6 @@ function verify.check_a(a)
 		end
 		table.sort(sushi_row, function(p, q) return p.position.x < q.position.x end)
 	end
-	local pickup_tiles = {}
-	for _, e in ipairs(ents) do
-		if e.type == "inserter" then
-			local ok, pp = pcall(function() return e.pickup_position end)
-			if ok and pp then pickup_tiles[tile_key(pp)] = true end
-		end
-	end
 
 	-- plan (V1, V3) -------------------------------------------------------
 	local n_fail_real, fail_at = 0, {}
@@ -1620,8 +1592,7 @@ function verify.check_a(a)
 		elseif step.kind ~= "spoil" and not step.seeder and step.recipe and step.machine then
 			local r = prototypes.recipe[step.recipe]
 			local m = prototypes.entity[step.machine]
-			local speed
-			pcall(function() speed = m.get_crafting_speed() end)
+			local speed = m and protos.machine_speed(m, psurf and psurf.global_effect)
 			if r and speed and r.energy and r.energy > 0 then
 				cap = (step.count or 0) * speed / r.energy
 			end
@@ -1669,9 +1640,21 @@ function verify.check_a(a)
 	for _, t in ipairs(a.targets or {}) do
 		if (t.kind or "item") ~= "fluid" and t.name then target_items[t.name] = true end
 	end
-	local net = belts_analyse(belts, built, mixed, { targets = target_items,
-		blocked = blocked, mine = built.mine, sushi_row = sushi_row,
-		pickup_tiles = pickup_tiles })
+	return {groups = groups, real = real, sushi_row = sushi_row, ents = ents,
+		progress_belts = {targets = target_items, blocked = blocked, mine = built.mine,
+			sushi_row = sushi_row, pickup_tiles = pickup_tiles, belts = belts, mixed = mixed,
+			by_tile = {}, by_unit = {}, next_belts = {}, loaders = {}, voiders = {}, dead_list = {},
+			dead = {}, routed = {}, labels = {}, reached_by = {}, index = 1, source = 1}}
+end
+
+function verify.check_a(a, vs, sliced)
+	local built = a.built
+	local plan = built.plan or {}
+	vs = vs or begin_belt_check(a)
+	local ctx = vs.progress_belts
+	local target_items = ctx.targets
+	local net = belts_analyse(built, ctx.mixed, ctx, sliced)
+	if not net then return vs end
 	local stray = {}
 	for _, d in ipairs(net.dead) do
 		if d.kind == "stray" then stray[#stray + 1] = { x = d.x, y = d.y, classes = d.classes } end
@@ -1709,22 +1692,26 @@ function verify.check_a(a)
 		and g_belts.stray_dead_ends == 0 and g_belts.orphans == 0
 		and g_belts.stranded_sources == 0 and g_belts.row_overruns == 0
 		and extra == 0 and #no_exit == 0 and g_belts.rate_outlet_issues == 0
-	groups.belts = g_belts
-
-	return { groups = groups, real = real, net = net, sushi_row = sushi_row, ents = ents }
+	vs.groups.belts = g_belts
+	vs.net, vs.progress_belts = net, nil
+	return vs
 end
 
 -- feeds (check_a's belt network)
-function verify.check_f(a, vs)
+function verify.check_f(a, vs, sliced)
 	local built = a.built
 	local result = a.result or {}
 	local mixed = name_set(built.mixed)
 	local ents = vs.ents or scan_ents(a.surface, built.area)
 	local allowed = allowed_sets(result, mixed)
+	vs.progress_feeds = vs.progress_feeds or {index = 1, inserters = {}, machines = {}, chests = {}, loaders = {},
+		recipes = {}, mach = {}, furnaces = {}, ins = {}, pickup_at = {}, into = {}, outof = {},
+		carried = {}, queue = {}, qh = 1}
 	vs.groups.feeds = feeds_check({ result = result, mixed = mixed,
 		sushi_row = vs.sushi_row, supply_ports = built.plan.supply_ports,
-		material_sorters = built.plan.material_sorters }, ents, vs.net, allowed)
-	vs.net, vs.sushi_row = nil, nil
+		material_sorters = built.plan.material_sorters }, ents, vs.net, allowed, vs.progress_feeds, sliced)
+	if not vs.groups.feeds then return end
+	vs.net, vs.sushi_row, vs.progress_feeds = nil, nil, nil
 	return vs
 end
 
@@ -1977,7 +1964,7 @@ function B.geometry(a, vs)
 			local ok, conds = pcall(function() return e.prototype.surface_conditions end)
 			if ok and conds and psurf then
 				local good, c = protos.conditions_ok(conds, psurf)
-				if not good then v = { property = c.property } end
+				if not good then v = { property = assert(c).property } end
 			end
 			unplaceable_by[e.name] = v
 		end
@@ -2268,7 +2255,7 @@ function B.flow(a, vs)
 		if #fd.cyclic > 0 then g_c.flow_cyclic = fd.cyclic end
 		g_c.pass = g_c.pass and fd.short == 0
 	end
-	vs.b = nil
+	vs.ents, vs.b = vs.b.ents, nil
 	return "verdict"
 end
 

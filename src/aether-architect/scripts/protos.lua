@@ -2,6 +2,109 @@
 
 local protos = { DEFAULT_INSERTER = "inserter" }
 
+-- Factorio coordinates range from -1,000,000 to +1,000,000. Pack integer
+-- tile coordinates without allocating a string for every map lookup.
+function protos.tile_key(x, y)
+	return x * 4194304 + y
+end
+
+function protos.box_tiles(bb)
+	local x0 = math.floor(bb.left_top.x + 0.01)
+	local y0 = math.floor(bb.left_top.y + 0.01)
+	local x1 = math.ceil(bb.right_bottom.x - 0.01) - 1
+	local y1 = math.ceil(bb.right_bottom.y - 0.01) - 1
+	return x0, y0, x1, y1
+end
+
+function protos.is_consumer(e)
+	if e.type == "electric-pole" or e.type == "electric-energy-interface" then
+		return false
+	end
+	local ok, src = pcall(function() return e.prototype.electric_energy_source_prototype end)
+	return ok and src ~= nil
+end
+
+-- Static verification and layout metrics work on the same factory entities.
+local IGNORED = {
+	["resource"] = true, ["item-entity"] = true, ["character"] = true,
+	["corpse"] = true, ["character-corpse"] = true, ["highlight-box"] = true,
+	["item-request-proxy"] = true, ["tile-ghost"] = true, ["explosion"] = true,
+	["particle-source"] = true, ["smoke-with-trigger"] = true,
+	["deconstructible-tile-proxy"] = true, ["fire"] = true, ["sticker"] = true,
+	["projectile"] = true, ["speech-bubble"] = true, ["asteroid"] = true,
+	["asteroid-chunk"] = true,
+}
+protos.IGNORED = IGNORED
+
+function protos.scan_ents(s, area)
+	local ents = {}
+	for _, e in pairs(s.find_entities_filtered{ area = area }) do
+		if e.valid and not IGNORED[e.type] then ents[#ents + 1] = e end
+	end
+	return ents
+end
+
+-- Only rows within the supply square can overlap a consumer. Count a
+-- multi-tile box once, at its first row inside the square.
+function protos.pole_coverage(poles, consumers)
+	local rows = {}
+	for i, c in ipairs(consumers) do
+		for y = c.y0, c.y1 do
+			local row = rows[y] or {}
+			row[#row + 1] = i
+			rows[y] = row
+		end
+	end
+	local count, of = {}, {}
+	for i, p in ipairs(poles) do
+		local served, s = {}, p.supply
+		local first = p.y - s
+		for y = first, p.y + s do
+			for _, j in ipairs(rows[y] or {}) do
+				local c = consumers[j]
+				if (y == first or y == c.y0) and p.x >= c.x0 - s and p.x <= c.x1 + s then
+					served[#served + 1] = j
+					count[j] = (count[j] or 0) + 1
+				end
+			end
+		end
+		of[i] = served
+	end
+	return count, of
+end
+
+-- each pole's neighbours within wire reach (bucketed), ascending index
+function protos.pole_graph(poles)
+	local B = 1
+	for _, p in ipairs(poles) do B = math.max(B, math.ceil(p.reach)) end
+	local bucket = {}
+	for i, p in ipairs(poles) do
+		local k = protos.tile_key(math.floor(p.x / B), math.floor(p.y / B))
+		bucket[k] = bucket[k] or {}
+		table.insert(bucket[k], i)
+	end
+	local adj = {}
+	for i, p in ipairs(poles) do
+		local a = {}
+		local cx, cy = math.floor(p.x / B), math.floor(p.y / B)
+		for by = cy - 1, cy + 1 do
+			for bx = cx - 1, cx + 1 do
+				for _, j in ipairs(bucket[protos.tile_key(bx, by)] or {}) do
+					if j ~= i then
+						local q = poles[j]
+						local dx, dy = p.x - q.x, p.y - q.y
+						local r = math.min(p.reach, q.reach)
+						if dx * dx + dy * dy <= r * r then a[#a + 1] = j end
+					end
+				end
+			end
+		end
+		table.sort(a)
+		adj[i] = a
+	end
+	return adj
+end
+
 -- surface_conditions check (pressure, gravity, magnetic-field, ...).
 function protos.conditions_ok(conditions, surface)
 	if not conditions then return true end
@@ -14,26 +117,50 @@ function protos.conditions_ok(conditions, surface)
 	return true
 end
 
--- crafting_speed became quality-dependent in 2.0; tolerate both shapes.
-function protos.machine_speed(proto)
-	local ok, speed = pcall(function() return proto.get_crafting_speed() end)
-	if ok and speed then return speed end
-	return proto.crafting_speed or 1
+-- The receiver clamps machine and surface effects before research is added.
+local function effect(proto, kind, global)
+	local receiver = proto.effect_receiver
+	if not receiver then return 0 end
+	local bonus = receiver.base_effect[kind] or 0
+	if global and receiver.uses_surface_effects then bonus = bonus + (global[kind] or 0) end
+	local limits = receiver[kind .. "_limits"]
+	return math.max(limits.low, math.min(limits.high, bonus))
+end
+
+function protos.machine_speed(proto, global)
+	return proto.get_crafting_speed() * (1 + effect(proto, "speed", global))
 end
 
 -- Set of item names the force can currently obtain via an enabled recipe.
 -- Used to keep the planner from picking machines/belts the player can't
 -- actually build (editor super-machines, locked tiers, scenario stuff).
-function protos.buildable_items(force)
+-- When planning, index local recipes in the same pass. Equipment can be
+-- imported, so surface restrictions apply only to the recipe index.
+function protos.buildable_items(force, surface)
 	local items = {}
+	local by_product = surface and {}
 	for _, recipe in pairs(force.recipes) do
 		if recipe.enabled and not recipe.hidden then
-			for _, product in pairs(recipe.prototype.products) do
+			local proto = recipe.prototype
+			local eligible = surface and protos.conditions_ok(proto.surface_conditions, surface)
+			for _, product in pairs(proto.products) do
 				if product.type == "item" then items[product.name] = true end
+				if eligible then
+					local k = product.type .. "/" .. product.name
+					local list = by_product[k] or {}
+					list[#list + 1] = proto
+					by_product[k] = list
+				end
 			end
 		end
 	end
-	return items
+	if by_product then
+		local function by_name(a, b) return a.name < b.name end
+		for _, list in pairs(by_product) do
+			if list[2] then table.sort(list, by_name) end
+		end
+	end
+	return items, by_product
 end
 
 -- Can this entity be placed using some buildable item?
@@ -274,13 +401,15 @@ end
 -- List buildable machines allowed on this surface, fastest first. The
 -- player can choose a burner machine here even when automation prefers
 -- electric machines.
-function protos.machine_choices(surface, force)
-	local buildable = protos.buildable_items(force)
-	local by_cat = {}
+function protos.machine_choices(surface, force, buildable)
+	buildable = buildable or protos.buildable_items(force)
+	local global = surface.global_effect
+	local by_cat, speeds = {}, {}
 	for _, proto in pairs(prototypes.get_entity_filtered{ { filter = "crafting-machine" } }) do
 		if not proto.hidden
 			and protos.conditions_ok(proto.surface_conditions, surface)
 			and protos.is_buildable(proto, buildable) then
+			speeds[proto] = protos.machine_speed(proto, global)
 			for category in pairs(proto.crafting_categories) do
 				by_cat[category] = by_cat[category] or {}
 				table.insert(by_cat[category], proto)
@@ -290,8 +419,7 @@ function protos.machine_choices(surface, force)
 	local names = {}
 	for category, list in pairs(by_cat) do
 		table.sort(list, function(a, b)
-			local sa, sb = protos.machine_speed(a), protos.machine_speed(b)
-			if sa ~= sb then return sa > sb end
+			if speeds[a] ~= speeds[b] then return speeds[a] > speeds[b] end
 			return a.name < b.name
 		end)
 		local n = {}
@@ -319,56 +447,37 @@ end
 -- top-left tile (the adjoining pipe goes one tile further, off that edge).
 local EDGE_DIR = { north = 0, east = 4, south = 8, west = 12 }
 
--- One fluid name out of whatever shape a prototype filter arrives in
--- (plain string, fluid prototype, or a { filter = ... } wrapper as the
--- 2.1 `.filters` entries carry); nil/"" means "no filter".
-local function filter_name(f)
-	if f == nil then return nil end
-	local t = type(f)
-	if t == "string" then
-		if f == "" then return nil end
-		return f
-	end
-	if t == "table" or t == "userdata" then
-		local ok, n = pcall(function() return f.name end)
-		if ok and type(n) == "string" and n ~= "" then return n end
-		local ok2, inner = pcall(function() return f.filter end)
-		if ok2 and inner ~= nil and inner ~= f then
-			return filter_name(inner)
-		end
-	end
-	return nil
+-- Assembling machines bind their boxes to the recipe and ignore prototype filters.
+local function accept_set(fb)
+	local filter = fb.entity.type ~= "assembling-machine" and fb.filter
+	return filter and { [filter.name] = true } or false
 end
 
--- The fluids one fluidbox prototype ACCEPTS: false (unfiltered: accepts
--- anything) or a set { [fluid_name] = true }. Both shapes 2.1 exposes
--- are read under pcall - `.filter` (one fluid) and `.filters` (a list)
--- - the fields error on builds without them.
-local function accept_set(fb)
-	local set
-	local okf, f = pcall(function() return fb.filter end)
-	local n = okf and filter_name(f) or nil
-	if n then
-		set = { [n] = true }
-	else
-		local okl, fs = pcall(function() return fb.filters end)
-		if okl and type(fs) == "table" then
-			for _, fl in pairs(fs) do
-				local fn = filter_name(fl)
-				if fn then
-					set = set or {}
-					set[fn] = true
+-- A recipe either pins all boxes on a side or lets the game distribute its
+-- fluids. Indices count inputs and outputs separately, in prototype order.
+function protos.indexed_boxes(proto, side, entries)
+	local indexed, selected
+	for _, entry in ipairs(entries) do
+		if (entry.fluidbox_index or 0) > 0 then
+			if not indexed then
+				indexed, selected = {}, {}
+				for _, fb in ipairs(proto.fluidbox_prototypes or {}) do
+					if fb.production_type == side then indexed[#indexed + 1] = fb end
 				end
 			end
+			local box = indexed[entry.fluidbox_index]
+			if not box then return {} end
+			selected[#selected + 1] = box
 		end
 	end
-	return set or false
+	return selected
 end
+
 -- Connection offsets (cells within the footprint, {dx,dy} from the
 -- top-left tile) of every `ptype` fluidbox landing on `edge` at `facing`.
-local function conns_at_facing(proto, facing, edge, ptype)
-	local ok, fbs = pcall(function() return proto.fluidbox_prototypes end)
-	if not ok or not fbs or not fbs[1] then return nil end
+local function conns_at_facing(proto, facing, edge, ptype, boxes)
+	local fbs = boxes or proto.fluidbox_prototypes
+	if not fbs or not fbs[1] then return nil end
 	local w, h = protos.footprint(proto)
 	local want = EDGE_DIR[edge]
 	local rot = math.floor(facing / 4) + 1
@@ -396,9 +505,9 @@ protos.conns_at_facing = conns_at_facing
 
 -- Facing that lands the FIRST `ptype` connection on `edge`, plus the
 -- offsets of every `ptype` fluidbox there (nil when some box has none).
-local function fluid_conns(proto, edge, ptype)
-	local ok, fbs = pcall(function() return proto.fluidbox_prototypes end)
-	if not ok or not fbs or not fbs[1] then return nil end
+local function fluid_conns(proto, edge, ptype, boxes)
+	local fbs = boxes or proto.fluidbox_prototypes
+	if not fbs or not fbs[1] then return nil end
 	local first
 	for _, fb in ipairs(fbs) do
 		if fb.production_type == ptype then
@@ -413,11 +522,11 @@ local function fluid_conns(proto, edge, ptype)
 	end
 	if not first then return nil end
 	local facing = (EDGE_DIR[edge] - (first.direction or 0)) % 16
-	return conns_at_facing(proto, facing, edge, ptype)
+	return conns_at_facing(proto, facing, edge, ptype, fbs)
 end
 
-function protos.fluid_inputs(proto, edge)
-	return fluid_conns(proto, edge, "input")
+function protos.fluid_inputs(proto, edge, boxes)
+	return fluid_conns(proto, edge, "input", boxes)
 end
 
 -- Per-BOX placement at a fixed `facing`: for every `ptype` fluidbox, the
@@ -427,9 +536,9 @@ end
 -- this keeps boxes landing on DIFFERENT edges indexable (the
 -- electromagnetic plant's two inputs sit on opposite edges at every
 -- rotation).
-function protos.conns_by_box(proto, facing, ptype)
-	local ok, fbs = pcall(function() return proto.fluidbox_prototypes end)
-	if not ok or not fbs or not fbs[1] then return nil end
+function protos.conns_by_box(proto, facing, ptype, selected)
+	local fbs = selected or proto.fluidbox_prototypes
+	if not fbs or not fbs[1] then return nil end
 	local w, h = protos.footprint(proto)
 	local rot = math.floor(facing / 4) + 1
 	local DIR_EDGE = { [0] = "north", [4] = "east",
@@ -463,8 +572,8 @@ end
 -- sulfur binds water to its boxes 1 AND 2 and petroleum gas to box 3, a
 -- one-fluid recipe binds every box. Returns { [i] = { conns_by_box
 -- entries } } or nil.
-function protos.fluid_box_groups(proto, facing, fluid_names)
-	local boxes = protos.conns_by_box(proto, facing, "input")
+function protos.fluid_box_groups(proto, facing, fluid_names, selected)
+	local boxes = protos.conns_by_box(proto, facing, "input", selected)
 	local n = #fluid_names
 	if not boxes or n == 0 or #boxes < n then return nil end
 	local acc, any_filter = {}, false
@@ -593,19 +702,17 @@ end
 -- Where a machine's fluid OUTPUTS land — the export side of fluid-product
 -- steps (thruster fuel): the layout faces the machine so its outputs meet
 -- the east riser, and serves the inputs wherever that facing puts them.
-function protos.fluid_outputs(proto, edge)
-	return fluid_conns(proto, edge, "output")
+function protos.fluid_outputs(proto, edge, boxes)
+	return fluid_conns(proto, edge, "output", boxes)
 end
 
 -- A recipe can forbid productivity modules and still receive built-in
 -- productivity and the force's recipe productivity research.
-function protos.prod_bonus(recipe_proto, machine_proto, force)
+function protos.prod_bonus(recipe_proto, machine_proto, force, global)
 	if not (recipe_proto and machine_proto) then return 0 end
-	local receiver = machine_proto.effect_receiver
-	local base = receiver and receiver.base_effect and receiver.base_effect.productivity or 0
 	local recipe = force and force.recipes[recipe_proto.name]
-	return math.min(recipe_proto.maximum_productivity or math.huge,
-		base + (recipe and recipe.productivity_bonus or 0))
+	local bonus = effect(machine_proto, "productivity", global) + (recipe and recipe.productivity_bonus or 0)
+	return math.max(0, math.min(recipe_proto.maximum_productivity or math.huge, bonus))
 end
 
 function protos.product_amount(recipe, index, product, productivity)
@@ -669,9 +776,18 @@ function protos.fuel_for(machine_proto)
 	return best
 end
 
-local function mined_amount(p)
-	return (p.amount or ((p.amount_min or 1) + (p.amount_max or 1)) / 2)
-		* protos.product_probability(p)
+local function mined_amount(p, ignored)
+	local low, high = p.amount or p.amount_min, p.amount or p.amount_max
+	local extra = p.extra_count_fraction or 0
+	-- Apply exclusions to each possible roll before taking the mean.
+	ignored = ignored or 0
+	local first = math.max(low, ignored)
+	if first > high then return 0, 0 end
+	local eligible = (high - first + 1) / (high - low + 1)
+	local amount = eligible * ((first + high) / 2 - ignored + extra)
+	local probability = protos.product_probability(p)
+	local fixed = probability == 1 and low == high and (extra == 0 or extra == 1) and amount or nil
+	return amount * probability, fixed
 end
 
 -- Treat resources mined on this surface as external inputs. On a space
@@ -766,12 +882,13 @@ end
 -- (fastest; then name). Burner drills are left out — fuel is a logistics
 -- chain of its own — and so are resources needing a mining fluid
 -- (uranium wants sulfuric acid piped to every drill; not supported yet).
-function protos.drill_choices(resource_name, surface, force)
+function protos.drill_choices(resource_name, surface, force, buildable)
 	local res = prototypes.entity[resource_name]
 	local mp = res and res.mineable_properties
 	if not (mp and mp.minable) or mp.required_fluid then return {} end
-	local buildable = protos.buildable_items(force)
-	local list = {}
+	buildable = buildable or protos.buildable_items(force)
+	local list, speeds = {}, {}
+	local global = surface.global_effect
 	for _, d in pairs(prototypes.get_entity_filtered{
 			{ filter = "type", type = "mining-drill" } }) do
 		local cats = d.resource_categories
@@ -780,12 +897,11 @@ function protos.drill_choices(resource_name, surface, force)
 			and protos.conditions_ok(d.surface_conditions, surface)
 			and protos.is_buildable(d, buildable) then
 			list[#list + 1] = d
+			speeds[d] = d.mining_speed * (1 + effect(d, "speed", global))
 		end
 	end
 	table.sort(list, function(a, b)
-		if a.mining_speed ~= b.mining_speed then
-			return a.mining_speed > b.mining_speed
-		end
+		if speeds[a] ~= speeds[b] then return speeds[a] > speeds[b] end
 		return a.name < b.name
 	end)
 	local names = {}
@@ -793,36 +909,139 @@ function protos.drill_choices(resource_name, surface, force)
 	return names
 end
 
--- Return the requested item rate and the total belt load before transport limits.
-function protos.drill_rate(drill_name, resource_name, force, item_name)
+-- Two items fit at the drop. Beyond that the expected wait is linear
+-- in the batch size. Only empty, single and same-stack pairs need their
+-- own probabilities. Condition on the shared roll before combining stacks.
+local function small_drops(products, bonus)
+	local cuts = {0, 1}
+	for _, p in ipairs(products) do
+		local sp = p.shared_probability
+		if sp and (sp.min or 0) > 0 then cuts[#cuts + 1] = sp.min end
+		if sp and (sp.max or 1) < 1 then cuts[#cuts + 1] = sp.max end
+	end
+	table.sort(cuts)
+	local zero, one, pair = 0, 0, 0
+	for i = 2, #cuts do
+		local roll, weight = cuts[i - 1], cuts[i] - cuts[i - 1]
+		if weight > 0 then
+			local z, s, d = 1, 0, 0
+			for _, p in ipairs(products) do
+				local sp = p.shared_probability
+				if p.type == "item" and (not sp or (roll >= (sp.min or 0) and roll < (sp.max or 1))) then
+					local low, high = p.amount or p.amount_min, p.amount or p.amount_max
+					local prob = p.independent_probability or p.probability or 1
+					local top = high + (p.extra_count_fraction or 0) - (bonus and p.ignored_by_productivity or 0)
+					local function cdf(n)
+						return 1 - prob * math.max(0, math.min(1, (top - n) / (high - low + 1)))
+					end
+					local a, b, c = cdf(0), cdf(1), cdf(2)
+					d, s, z = d * a + z * (c - b), s * a + z * (b - a), z * a
+				end
+			end
+			zero, one, pair = zero + z * weight, one + s * weight, pair + d * weight
+		end
+	end
+	return zero, one, pair
+end
+
+local function mine_batch(products, item_name, bonus, lane)
+	local batch = {size = 0, target = 0, stack = 0}
+	for _, p in ipairs(products) do
+		if p.type == "item" then
+			local amount, fixed = mined_amount(p, bonus and p.ignored_by_productivity or 0)
+			batch.size = batch.size + amount
+			batch.stack = fixed and batch.stack and math.max(batch.stack, fixed)
+			if not item_name or p.name == item_name then batch.target = batch.target + amount end
+		end
+	end
+	if lane and not batch.stack then
+		batch.zero, batch.one, batch.pair = small_drops(products, bonus)
+		-- E[max(0, N - 2)] differs from max(0, E[N] - 2).
+		batch.excess = math.max(0, batch.size - 2 + 2 * batch.zero + batch.one)
+	end
+	return batch
+end
+
+-- A drill pauses mining while unloading a batch. Each product stack
+-- releases one item per tick. The lane advances one slot in 60/lane ticks.
+local function unloading_time(period, lane, batch, bonus, productivity)
+	local slot, paused = 60 / lane, 0
+	local previous, last, busy = nil, 0, 0
+	local function drop(tick, items, count)
+		local gap = tick - last
+		local backlog = math.max(0, busy - gap)
+		if previous and not previous.stack then
+			-- Average the remaining occupancy after the lane has advanced.
+			local z, s, d = previous.zero, previous.one, previous.pair
+			local full = math.max(0, 2 * slot - gap)
+			backlog = z * backlog + s * math.min(full, math.max(0, busy + slot - gap))
+				+ d * math.min(full, math.max(0, busy + 2 * slot - 1 - gap)) + (1 - z - s - d) * full
+		end
+		local delay
+		if items.stack then
+			delay = math.max(0, items.stack - 1, math.floor(backlog + (items.size - 2) * slot + 1e-9))
+			busy = backlog + items.size * slot - delay
+		else
+			delay = items.excess * slot + items.pair * math.max(0, 1 - backlog)
+				+ items.one * math.max(0, backlog - slot) + (1 - items.zero - items.one) * backlog
+			busy = backlog
+		end
+		paused = paused + count * delay
+		previous, last = items, tick
+	end
+	if not bonus or bonus.size == 0 then
+		drop(0, batch, 1)
+		return paused
+	end
+	-- Whole-percent bonuses repeat within 100 cycles. The bonus pulse
+	-- precedes the regular drop by one tick when both fall due together.
+	local previous_bonus, burst = 0, 10
+	for i = 1, 100 do
+		local earned = math.floor(i * productivity + 1e-9)
+		-- Bound work even for extreme research. Fold interior pulses
+		-- after the initial burst and retain the final pulse separately.
+		local pulses = earned - previous_bonus
+		for j = 1, math.min(pulses, burst + 1) do
+			local index = j > burst and earned or previous_bonus + j
+			local count = j == burst and math.max(1, pulses - burst) or 1
+			drop(math.ceil(index * period / productivity - 1e-9) - 1, bonus, count)
+			if count > 1 then last = math.ceil((earned - 1) * period / productivity - 1e-9) - 1 end
+		end
+		drop(math.ceil(i * period - 1e-9), batch, 1)
+		previous_bonus = earned
+	end
+	return paused / 100
+end
+
+-- Return nominal item and total rates, plus the rate after belt unloading pauses.
+function protos.drill_rate(drill_name, resource_name, force, item_name, global, lane)
 	local d = prototypes.entity[drill_name]
 	local res = prototypes.entity[resource_name]
 	local mp = res and res.mineable_properties
 	if not (d and mp) then return 0, 0 end
-	local target, total = 0, 0
-	for _, p in ipairs(mp.products or {}) do
-		if p.type == "item" then
-			local amount = mined_amount(p)
-			total = total + amount
-			if not item_name or p.name == item_name then target = target + amount end
-		end
+	local research = d.uses_force_mining_productivity_bonus and force.mining_drill_productivity_bonus or 0
+	local productivity = math.max(0, research + effect(d, "productivity", global))
+	local batch = mine_batch(mp.products or {}, item_name, false, lane)
+	local bonus = productivity > 0 and mine_batch(mp.products or {}, item_name, true, lane) or nil
+	local target = batch.target + productivity * (bonus and bonus.target or 0)
+	local total = batch.size + productivity * (bonus and bonus.size or 0)
+	local cycles = d.mining_speed * (1 + effect(d, "speed", global)) / mp.mining_time
+	local unload
+	if lane and (not batch.stack or batch.size > 1) then
+		local ticks = 60 / cycles
+		local delay = unloading_time(ticks, lane, batch, bonus, productivity)
+		if delay > 0 then unload = 60 * total / (ticks + delay) end
 	end
-	local base = 0
-	pcall(function()
-		local er = d.effect_receiver
-		base = er and er.base_effect and er.base_effect.productivity or 0
-	end)
-	local bonus = d.uses_force_mining_productivity_bonus ~= false and force.mining_drill_productivity_bonus or 0
-	local cycles = d.mining_speed / (mp.mining_time or 1) * (1 + bonus + base)
-	return cycles * target, cycles * total
+	return cycles * target, cycles * total, unload
 end
 
--- Joules one craft consumes: power draw × craft duration. Runtime
--- energy_usage is J/tick.
-function protos.energy_per_craft(recipe_proto, machine_proto)
-	local ok, eu = pcall(function() return machine_proto.energy_usage end)
-	if not ok or not eu or eu <= 0 then return 0 end
-	return eu * 60 * (recipe_proto.energy / protos.machine_speed(machine_proto))
+-- Burner fuel supplies the machine's draw divided by the burner's efficiency.
+function protos.energy_per_craft(recipe_proto, machine_proto, global)
+	local joules_per_tick = machine_proto.energy_usage or 0
+	local seconds = recipe_proto.energy / protos.machine_speed(machine_proto, global)
+	local burner = machine_proto.burner_prototype
+	return joules_per_tick * 60 * seconds * (1 + effect(machine_proto, "consumption", global))
+		/ (burner and burner.effectivity or 1)
 end
 
 -- Ordered chain of what an item spoils into (jelly -> spoilage). Empty for
@@ -859,31 +1078,37 @@ end
 -- out). Catalysts are served by a dedicated REVERSE inserter picking them
 -- back off the machine's own output belt — a long belt loop through the
 -- input belts would let them spoil in transit (bacteria live 60 s).
--- FULL catalysts (back >= amount) self-sustain: the item never rides an
--- input belt and a seeder primes the loop. PARTIAL catalysts (asteroid
--- crushing: 1 chunk in, 0.2 expected back) can NOT self-sustain — the item
+-- FULL catalysts (back >= amount) need a seeder or an outside starting
+-- batch. PARTIAL catalysts cannot self-sustain. The item
 -- still rides the input belt at the NET rate while the re-pickup recovers
 -- the returns. The recovery is not optional: the solver banks the returned
 -- share against demand (surplus banking), so without it the belts
 -- undersupply by exactly the banked fraction. `back` is the expected
 -- return per craft, `repick` what the re-pickup inserter moves.
-function protos.catalyst_of(recipe_proto)
-	for _, ing in pairs(recipe_proto.ingredients) do
+function protos.catalyst_of(recipe_proto, productivity)
+	local products = recipe_proto.products
+	for _, ing in ipairs(recipe_proto.ingredients) do
 		if ing.type == "item" then
-			for _, p in pairs(recipe_proto.products) do
+			local back = 0
+			for i, p in ipairs(products) do
 				if p.type == "item" and p.name == ing.name then
-					local amount = p.amount
-						or ((p.amount_min or 0) + (p.amount_max or 0)) / 2
-					local back = amount * protos.product_probability(p)
-					return { name = ing.name, amount = ing.amount,
-						back = back,
-						repick = math.min(ing.amount, back),
-						partial = (back < ing.amount - 1e-9) or nil }
+					back = back + protos.product_amount(recipe_proto, i, p, productivity)
 				end
+			end
+			if back > 0 then
+				return { name = ing.name, amount = ing.amount, back = back,
+					repick = math.min(ing.amount, back),
+					partial = (back < ing.amount - 1e-9) or nil }
 			end
 		end
 	end
 	return nil
+end
+
+-- A dedicated outside feed leaves the full return available for export.
+function protos.return_pickup(recipe, step)
+	if step.kind == "spoil" or (step.return_outlet and step.return_outlet.external) then return nil end
+	return protos.catalyst_of(recipe, step.productivity)
 end
 
 -- Make `to` condition-identical to `from` by copying every surface
@@ -892,6 +1117,7 @@ end
 -- bacteria chain) silently FAIL to assign on a surface that doesn't meet
 -- their conditions, leaving machines without recipes.
 function protos.copy_surface_properties(from, to)
+	to.global_effect = from.global_effect
 	for name in pairs(prototypes.surface_property or {}) do
 		pcall(function() to.set_property(name, from.get_property(name)) end)
 	end
@@ -924,12 +1150,22 @@ end
 
 -- Calculate items per second from full swings per second times researched
 -- hand size. The prototype reports turns per tick.
-function protos.inserter_throughput(name, force)
+local function swing_ticks(speed)
+	return 2 * math.max(1, math.ceil(0.5 / speed) - 1)
+end
+
+function protos.inserter_throughput(name, force, belt_ips)
 	local proto = name and prototypes.entity[name]
 	if not proto then return nil end
 	local speed = rotation_speed(proto)
 	if speed <= 0 then return nil end
-	return speed * 60 * hand_size(proto, force)
+	local hand = hand_size(proto, force)
+	if belt_ips and hand > 1 then
+		-- Picking successive items off a moving belt takes time between swings.
+		local pickup = (hand - 1) * 2
+		return math.min(belt_ips, 60 * hand / (swing_ticks(speed) + pickup))
+	end
+	return speed * 60 * hand
 end
 
 function protos.inserter_belt_output(name, force, belt_ips)
@@ -944,12 +1180,13 @@ function protos.inserter_belt_output(name, force, belt_ips)
 		hand = hand - hand % stack
 	end
 	local drops = math.ceil(hand / stack)
-	local swing_ticks = 2 * math.floor(0.5 / speed)
 	local lane_ips = belt_ips / 2
 	-- The first two drops can use the free space at the landing point.
 	-- Subsequent drops wait for the lane to move by one item spacing.
-	local drop_ticks = math.max(drops - 1, math.ceil((drops - 2) * 60 / lane_ips))
-	return math.min(lane_ips * stack, 60 * hand / math.max(1, swing_ticks + drop_ticks))
+	local drop_ticks = math.max(drops - 1, math.floor((drops - 2) * 60 / lane_ips))
+	-- A mixed output can need a separate swing for each different item.
+	local swing = swing_ticks(speed)
+	return math.min(lane_ips * stack, 60 * hand / (swing + drop_ticks)), 60 / swing
 end
 
 -- Return the standard bulk inserter if the force can build it and it can

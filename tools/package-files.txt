@@ -33,6 +33,8 @@ docs/releases/0.7.3-mod-portal.md
 docs/releases/0.7.3.md
 docs/releases/0.7.4-mod-portal.md
 docs/releases/0.7.4.md
+docs/releases/0.8.0-mod-portal.md
+docs/releases/0.8.0.md
 docs/social-preview.jpg
 src/aether-architect/LICENSE
 src/aether-architect/README.md

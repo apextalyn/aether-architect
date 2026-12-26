@@ -1,5 +1,6 @@
 -- External belt and pipe connections, displays and blueprint tags.
 local supply = {}
+local key = require("scripts.protos").tile_key
 local supply_belts = require("scripts.supply_belts")
 local vectors = {
   {dx=1,dy=0,direction=defines.direction.west},
@@ -38,7 +39,6 @@ end
 function supply.decorate(args, bs, surface)
   local plan, area = bs.plan, bs.area
   local blocked = {}
-  local function key(x,y) return x .. ":" .. y end
   for _, cell in ipairs(plan.blocked) do blocked[key(cell.x,cell.y)] = true end
   local function block(x,y)
     blocked[key(x,y)] = true
@@ -196,14 +196,15 @@ end
 
 -- Place labels beside the outer ends, keeping the continuation lanes open.
 function supply.displays(surface, force, area, plan, ru)
-  local function key(x,y) return x .. ":" .. y end
   local ports, labels = {}, {}
   local function collect(group, label, surplus)
     for _,p in ipairs(group or {})do
       if surplus == nil or surplus == (p.role == "surplus") then
         ports[#ports+1]=p
         labels[p]=label
-        if p.role == "supplement" then
+        if p.role == "prime" then
+          labels[p]=ru and "Стартовая партия" or "Starter batch"
+        elseif p.role == "supplement" then
           labels[p]=string.format(ru and "Доп. вход %s/мин" or "Supplement %s/min",
             supply.blueprint_number(string.format("%.3g",p.rate*60),ru))
         elseif p.role == "surplus" then
@@ -420,7 +421,7 @@ local function offset_description(plan, ru)
       if display and display.fallback then
         count = count+1
         if count <= limit then
-          local label = role
+          local label = port.role == "prime" and (ru and "Стартовая партия" or "Starter batch") or role
           if heat then
             label = label .. " " .. i
           else
@@ -590,10 +591,12 @@ function supply.set_icons(stack, targets, compact)
   if #icons>0 then stack.preview_icons=icons end
 end
 
-function supply.prepare(surface, force, area, plan, belt, created_entities, ru)
+-- False means a queued call is still joining input belts. Placement
+-- failures return nil and an error, as in the direct build.
+function supply.prepare(surface, force, area, plan, belt, created_entities, ru, progress)
   if plan.heat and plan.heat.error then return nil,nil,plan.heat.error,{} end
   if plan.supply_ports then
-    supply_belts.join(surface,force,plan,belt,created_entities)
+    if not supply_belts.join(surface,force,plan,belt,created_entities,progress) then return false,nil,nil,{} end
     for _,port in ipairs(plan.supply_ports)do port.tail=nil end
   end
   -- The display pass can expand the annotation bbox beyond the factory area;
@@ -606,42 +609,42 @@ function supply.prepare(surface, force, area, plan, belt, created_entities, ru)
   return w,h,nil,created
 end
 
-function supply.blueprint(stack, surface, force, area, plan, keep, belt, created_entities, ru)
-  local w,h,problem,created=supply.prepare(surface,force,area,plan,belt,created_entities,ru)
+function supply.blueprint(stack, surface, force, area, plan, keep, belt, created_entities, ru, progress)
+  local w,h,problem,created=supply.prepare(surface,force,area,plan,belt,created_entities,ru,progress)
+  if w==false then return false end
   if not w then return nil,nil,problem,created end
   local mapping=stack.create_blueprint{surface=surface,force=force,area=area}
   local displays,connectors={},{}
+  local connector={["transport-belt"]=true,["underground-belt"]=true,pipe=true,["pipe-to-ground"]=true,
+    ["loader-1x1"]=true,loader=true,["heat-pipe"]=true}
   for number,entity in pairs(mapping)do
-    if entity.name=="display-panel" then
+    local kind=entity.type
+    local index=kind=="display-panel" and displays or connector[kind] and connectors
+    if index then
       local p=entity.position
-      displays[math.floor(p.x) .. ":" .. math.floor(p.y)]=number
-    elseif entity.type=="transport-belt" or entity.type=="underground-belt"
-      or entity.type=="pipe" or entity.type=="pipe-to-ground" or entity.type=="loader-1x1"
-      or entity.type=="loader" or entity.type=="heat-pipe" then
-      local p=entity.position
-      connectors[math.floor(p.x) .. ":" .. math.floor(p.y)]=number
+      index[key(math.floor(p.x),math.floor(p.y))]=number
     end
   end
   local ports={}
   for _, port in ipairs(plan and plan.supply_ports or {}) do
-    local k=port.x .. ":" .. port.y
+    local k=key(port.x,port.y)
     ports[k]=ports[k] or {}
     ports[k][#ports[k]+1]=port
   end
   for _,port in ipairs(plan.supply_ports or {})do
     local d=port.display
-    if not (d and displays[d.x .. ":" .. d.y] and connectors[port.x .. ":" .. port.y]) then
+    if not (d and displays[key(d.x,d.y)] and connectors[key(port.x,port.y)]) then
       for _,e in ipairs(created)do if e.valid then e.destroy()end end
       return nil,nil,"display-export:" .. (port.type or "item") .. "/" .. port.name
     end
   end
   for k,tagged in pairs(ports)do stack.set_blueprint_entity_tag(connectors[k],"aether-architect-supplies",tagged) end
   for _,port in ipairs(plan.heat and plan.heat.ports or {})do
-    local number=assert(connectors[port.x .. ":" .. port.y], "missing heat port in blueprint")
+    local number=assert(connectors[key(port.x,port.y)], "missing heat port in blueprint")
     stack.set_blueprint_entity_tag(number,"aether-architect-heat",port)
   end
   for _,port in ipairs(plan.fluid_exports or {})do
-    local number=connectors[port.x .. ":" .. port.y]
+    local number=connectors[key(port.x,port.y)]
     if not number then
       for _,e in ipairs(created)do if e.valid then e.destroy()end end
       return nil,nil,"fluid-export:" .. port.fluid
@@ -650,11 +653,11 @@ function supply.blueprint(stack, surface, force, area, plan, keep, belt, created
     stack.set_blueprint_entity_tag(number,"aether-architect-product",port)
   end
   for _,port in ipairs(plan.waste_ports or {})do
-    local number=assert(connectors[port.x .. ":" .. port.y], "missing waste outlet in blueprint")
+    local number=assert(connectors[key(port.x,port.y)], "missing waste outlet in blueprint")
     stack.set_blueprint_entity_tag(number,"aether-architect-waste-export",true)
   end
   for _,port in ipairs(plan.item_exports or {})do
-    local number=assert(connectors[port.x .. ":" .. port.y], "missing item outlet in blueprint")
+    local number=assert(connectors[key(port.x,port.y)], "missing item outlet in blueprint")
     stack.set_blueprint_entity_tag(number,"aether-architect-item-export",port.name)
     stack.set_blueprint_entity_tag(number,"aether-architect-product",port)
   end

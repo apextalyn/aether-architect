@@ -35,6 +35,7 @@ local verify = require("scripts.verify")
 local metrics = require("scripts.metrics")
 local layout = require("scripts.layout")
 local protos = require("scripts.protos")
+local solver = require("scripts.solver")
 
 local compact = {}
 
@@ -658,11 +659,16 @@ end
 -- remove exactly what one build created (its args.created list, filled by
 -- pipeline.build_one's traced surface). Entities the same build already
 -- removed again (a belt a splitter replaced, a pruned pole) are skipped.
-local function destroy_created(list)
-	for i = #list, 1, -1 do
+local function destroy_created(list, progress)
+	-- Remove consumers before their poles so tearing down the network is cheap.
+	local first = progress and progress.remove_next or 1
+	local last = progress and math.min(#list, first + 511) or #list
+	for i = first, last do
 		local e = list[i]
 		if e.valid then pcall(function() e.destroy() end) end
 	end
+	if progress then progress.remove_next = last + 1 end
+	return last == #list
 end
 
 local function shallow(t)
@@ -706,9 +712,9 @@ local function check(args, built, created, u)
 	return verify.check(check_args(args, built, created, u))
 end
 
-local function measure(args, built)
+local function measure(args, built, entities)
 	return metrics.compute{
-		surface = args.stamp_surface, area = built.area,
+		surface = args.stamp_surface, area = built.area, entities = entities,
 		blocked = built.plan and built.plan.blocked, routes = built.routes,
 		pipes = built.pipes, global_power = built.gp, pole = built.pole,
 	}
@@ -923,31 +929,32 @@ function EV.check_a(job, args, P, ev)
 	if kind == "evalerror" then
 		error("compact-evalerror: injected fault after the build", 0)
 	end
-	if cand and FAULT[kind] then
+	if not ev.vs and cand and FAULT[kind] then
 		rec.fault = FAULT[kind](args, built, ev.created) or false
 	elseif cand and kind == "faultgeom" then
 		rec.fault = "G block 1 one row taller than stamped"
 	end
-	ev.vs = verify.check_a(check_args(args, built, ev.created, job.st.u))
+	ev.vs = verify.check_a(check_args(args, built, ev.created, job.st.u), ev.vs, job.sliced)
+	if ev.vs.progress_belts then return end
 	ev.stage = "check_f"
 end
 
 function EV.check_f(job, args, P, ev)
-	verify.check_f(check_args(args, ev.built, ev.created, job.st.u), ev.vs)
+	if not verify.check_f(check_args(args, ev.built, ev.created, job.st.u), ev.vs, job.sliced) then return end
 	ev.stage = "check_b"
 end
 
 function EV.check_b(job, args, P, ev)
 	ev.v = verify.check_b(check_args(args, ev.built, ev.created, job.st.u), ev.vs, job.sliced)
 	if not ev.v then return end
-	ev.vs = nil
+	ev.entities, ev.vs = ev.vs.ents, nil
 	ev.stage = "metrics"
 end
 
 function EV.metrics(job, args, P, ev)
 	local rec, cand, kind, built, v = ev.rec, ev.cand, ev.kind, ev.built, ev.v
-	local m = (not cand or v.ok) and measure(args, built)
-	ev.v = nil
+	local m = (not cand or v.ok) and measure(args, built, ev.entities)
+	ev.entities, ev.v = nil, nil
 	rec.ok = v.ok
 	rec.verify = verify.digest(v)
 	rec.groups = v.groups
@@ -1084,22 +1091,24 @@ function EV.metrics(job, args, P, ev)
 	ev.stage = measure_bounds and "bounds" or "remove"
 end
 
-local function blueprint_bounds(args, built, created)
+local function blueprint_bounds(args, built, created, progress)
 	local w, h, _, panels = supply.prepare(args.stamp_surface, args.force, built.area,
-		built.plan, built.belt_set, created, args.russian)
+		built.plan, built.belt_set, created, args.russian, progress)
 	for _, panel in ipairs(panels or {}) do created[#created + 1] = panel end
 	return w, h
 end
 
 -- Include the same external panels as a separately delivered Classic blueprint.
 function EV.bounds(job, args, P, ev)
-	ev.rec.export_w, ev.rec.export_h = blueprint_bounds(args, ev.built, ev.created)
+	ev.rec.export_w, ev.rec.export_h = blueprint_bounds(args, ev.built, ev.created, job.sliced and ev)
+	if ev.rec.export_w == false then return end
 	ev.stage = "remove"
 end
 
 -- the last stage: returns the record
 function EV.remove(job, args, P, ev)
 	local rec, cand, kind, st = ev.rec, ev.cand, ev.kind, job.st
+	if not destroy_created(ev.created, job.sliced and ev) then return end
 	if ev.err then
 		rec.ok = false
 		rec.error = ev.err
@@ -1108,7 +1117,6 @@ function EV.remove(job, args, P, ev)
 	end
 	-- what the build created (P0's sizes the route slices)
 	rec.n_created = #ev.created
-	destroy_created(ev.created)
 	-- Charge shared-belt candidates to a separate budget, including repairs
 	-- that remove the shared belt.
 	if ev.rescue then
@@ -1573,19 +1581,21 @@ end
 
 -- the shipped compact build: the caller's blueprint, then (keep = false)
 -- the build removed again, exactly what it created
-local function deliver(args, built, created)
-	if args.blueprint then
+local function deliver(args, built, created, progress)
+	if args.blueprint and not (progress and progress.remove_next) then
 		local w, h, err = supply.blueprint(args.blueprint, args.stamp_surface, args.force, built.area, built.plan, args.keep,
-			built.belt_set, created, args.russian)
+			built.belt_set, created, args.russian, progress)
+		if w == false then return false end
 		if not w then error(err or "external display placement failed", 0) end
 		supply.set_icons(args.blueprint, args.targets, true)
 		if w and h then built.w, built.h = w, h end
 	end
-	if not args.keep then destroy_created(created) end
+	return args.keep or destroy_created(created, progress)
 end
 
 -- Rank only verified candidates. A smaller area can pay for extra logistics,
 -- but charging for these costs keeps narrow, connection-heavy layouts honest.
+local PRACTICAL_MARGIN = 0.02
 local function practical_cost(rec, ref)
 	local function ratio(value, baseline)
 		return math.log((1 + (value or 0)) / (1 + (baseline or 0)))
@@ -1609,7 +1619,7 @@ local function select_winner(recs, a_cap)
 		-- An option must actually change the stamped layout to be eligible.
 		if r.ok and r.A and r.cand
 				and (not a_cap or r.A <= a_cap)
-				and (not ref.usable_classic or practical_cost(r, ref) < -0.02)
+				and (not ref.usable_classic or practical_cost(r, ref) < -PRACTICAL_MARGIN)
 				and not (r.cand.di and r.di_fused == false)
 				and not (r.cand and r.cand.bulk
 					and r.bulk_fused == false) then
@@ -1905,6 +1915,7 @@ compact.SLICE_POP = 100
 compact.SLICE_SHARE = 4
 compact.SLICE_EXP_MIN = 50
 compact.SLICE_POPS_MIN = 10
+compact.SLICE_POPS_MAX = 96
 compact.STATIC_CHUNK = 250 -- recipes per slice (P0.static)
 local PRUNE_SLICE_WORK = 2400
 
@@ -1943,7 +1954,7 @@ function compact.job_new(args)
 	local u_pct = tonumber(mode:match("^compact%-u(%d+)$"))
 	if u_pct then u = u_pct / 100 end
 	local job = { kind = kind, seed_n = seed_n, u = u, slices = 0,
-		-- the shipped plain kind re-solves with lane2/di (P0)
+		-- The standard Compact search considers direct insertion in P0.
 		resolve = (mode == "compact") or nil,
 		-- Force shared far belts for this diagnostic search.
 		force_lane2 = (mode == "compact-anatprobe-lane2"
@@ -2049,7 +2060,8 @@ function compact.job_abort(job, surface)
 	if p4 then
 		if p4.created then destroy_created(p4.created) end
 		local bs, built = p4.bs, p4.built
-		local area = (built and built.area) or (bs and bs.stage ~= "gen" and bs.area) or nil
+		local area = (built and built.area) or (bs and bs.stage ~= "gen"
+			and (bs.stage ~= "stamp" or bs.cleared) and bs.area)
 		if not p4.created and area and surface and surface.valid then
 			for _, e in pairs(surface.find_entities_filtered{ area = area }) do
 				if e.valid then e.destroy() end
@@ -2089,9 +2101,9 @@ local function slice_budget(job, created, bs)
 		+ math.ceil((bs and bs.route_hwork or 0) / compact.SLICE_H) + n
 	local base = math.max(compact.SLICE_EXP_MIN, math.ceil(n / compact.SLICE_SHARE))
 	return {
-		pops = math.max(compact.SLICE_POPS_MIN,
+		pops = math.min(compact.SLICE_POPS_MAX, math.max(compact.SLICE_POPS_MIN,
 			math.ceil(w / (compact.SLICE_SHARE * compact.SLICE_POP)))
-			* 2 ^ math.min(30, bs and bs.pipe_calls or 0),
+			* 2 ^ math.min(30, bs and bs.pipe_calls or 0)),
 		prune = math.min(PRUNE_SLICE_WORK, base * 2 ^ math.min(30, bs and bs.prune_calls or 0)) }
 end
 
@@ -2167,12 +2179,17 @@ end
 function PHASE.P0(job, args, P)
 	local st, kind = job.st, job.kind
 	job.large = job.machines > 80
-	-- Re-solve once with the slot model and direct-insertion options. Replace
-	-- the stored result in place so every build uses the same machine list.
+	-- The solver already priced each inserter. Ordinary plans need only the
+	-- direct-insertion marks. Recalculate typed flows when their use changes.
 	if job.resolve and not job.resolved and args.result and not args.result.composition_member
 		and not args.result.material_shared and args.result.material_policy ~= "auto" then
 		job.resolved = true
 		local F = compact.FEATURES
+		local res = args.result
+		if not res.flow_v and res.edges and res.requested and res.surplus and res.missing and res.raw then
+			if F.di and not res.di_groups then solver.mark_direct(res) end
+			return
+		end
 		local p2 = copy(args.prefs or {})
 		p2.anatomy = true
 		p2.lane2 = F.lane2 and true or nil
@@ -2181,10 +2198,8 @@ function PHASE.P0(job, args, P)
 			force = args.force, targets = args.targets, prefs = p2,
 			material_routing = args.result.flow_v == 1 })
 		if okr and type(r2) == "table" and r2.steps then
-			local res = args.result
 			for k in pairs(res) do res[k] = nil end
 			for k, v in pairs(r2) do res[k] = v end
-			job.resolved_flags = true
 		end
 		return
 	end
@@ -2245,8 +2260,8 @@ function PHASE.P0(job, args, P)
 		+ compact.SLICE_POP * (ref.pipe_pops or 0)
 	W0 = W0 + (ref.prune_work or 0)
 	job.budget = {
-		pops = math.max(compact.SLICE_POPS_MIN,
-			math.ceil(W0 / (compact.SLICE_SHARE * compact.SLICE_POP))),
+		pops = math.min(compact.SLICE_POPS_MAX, math.max(compact.SLICE_POPS_MIN,
+			math.ceil(W0 / (compact.SLICE_SHARE * compact.SLICE_POP)))),
 		prune = math.min(PRUNE_SLICE_WORK, math.max(compact.SLICE_EXP_MIN, math.ceil(W0 / compact.SLICE_SHARE))) }
 	if args.profile then
 		log("AETHER-ARCHITECT-TIMING-BUDGET " .. args.profile .. " pops=" .. job.budget.pops
@@ -2727,7 +2742,7 @@ function PHASE.P2(job, args, P)
 		and rec.ok and rec.A <= ref.A * 0.70
 		and (not c.bulk or rec.bulk_fused) and (not c.di or rec.di_fused)
 		and (rec.rate_error or 0) <= 0.05
-		and practical_cost(rec, ref) < (ref.usable_classic and -0.08 or 0.15) then
+		and practical_cost(rec, ref) < (ref.usable_classic and -PRACTICAL_MARGIN or 0.15) then
 		report.search_stop = "verified practical improvement"
 		job.phase = "P4"
 		return
@@ -2985,13 +3000,14 @@ end
 
 function P4.check_a(job, args, P, p4)
 	p4.vs = verify.check_a(check_args(args, p4.built, p4.created,
-		job.u or compact.LANE_U))
+		job.u or compact.LANE_U), p4.vs, job.sliced)
+	if p4.vs.progress_belts then return end
 	p4.step = "check_f"
 end
 
 function P4.check_f(job, args, P, p4)
-	verify.check_f(check_args(args, p4.built, p4.created,
-		job.u or compact.LANE_U), p4.vs)
+	if not verify.check_f(check_args(args, p4.built, p4.created,
+		job.u or compact.LANE_U), p4.vs, job.sliced) then return end
 	p4.step = "check_b"
 end
 
@@ -2999,12 +3015,13 @@ function P4.check_b(job, args, P, p4)
 	p4.v = verify.check_b(check_args(args, p4.built, p4.created,
 		job.u or compact.LANE_U), p4.vs, job.sliced)
 	if not p4.v then return end
-	p4.vs = nil
+	p4.entities, p4.vs = p4.vs.ents, nil
 	p4.step = "metrics"
 end
 
 function P4.metrics(job, args, P, p4)
-	local m = measure(args, p4.built)
+	local m = measure(args, p4.built, p4.entities)
+	p4.entities = nil
 	p4.m = { A = m.A, T = m.T, real_w = m.real_w, real_h = m.real_h }
 	p4.step = "decide"
 end
@@ -3068,12 +3085,15 @@ function P4.deliver(job, args, P, p4)
 	if not args.blueprint and report.classic_w then
 		if args.keep then
 			w, h = p4.winner.export_w, p4.winner.export_h
+		elseif p4.remove_next then
+			w, h = built.w, built.h
 		else
-			w, h = blueprint_bounds(args, built, p4.created)
+			w, h = blueprint_bounds(args, built, p4.created, job.sliced and p4)
+			if w == false then return end
 			if w then built.w, built.h = w, h end
 		end
 	end
-	deliver(args, built, p4.created)
+	if not deliver(args, built, p4.created, job.sliced and p4) then return end
 	if args.keep then reactivate(p4.deact) end
 	report.winner = "compact"
 	report.key = p4.winner.key
@@ -3121,7 +3141,9 @@ function P4.cdeliver(job, args, P, p4)
 	-- classic's own finish: the blueprint, then without keep the area
 	-- cleared (pipeline.lua's finish)
 	if args.blueprint then
-		local w, h, err = supply.blueprint(args.blueprint, args.stamp_surface, args.force, built.area, built.plan, args.keep, built.belt_set, nil, args.russian)
+		local w, h, err = supply.blueprint(args.blueprint, args.stamp_surface, args.force, built.area, built.plan,
+			args.keep, built.belt_set, nil, args.russian, job.sliced and p4)
+		if w == false then return end
 		if not w then error(err or "external display placement failed", 0) end
 		supply.set_icons(args.blueprint, args.targets, false)
 		if w and h then built.w, built.h = w, h end
@@ -3187,7 +3209,11 @@ end
 function compact.run_sync(args, P)
 	local job = compact.job_new(args)
 	while true do
-		local built = compact.job_step(job, args, P)
+		local ok, built = pcall(compact.job_step, job, args, P)
+		if not ok then
+			compact.job_abort(job, args.stamp_surface)
+			error(built, 0)
+		end
 		if built then return built end
 	end
 end

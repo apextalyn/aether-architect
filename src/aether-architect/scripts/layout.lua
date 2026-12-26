@@ -3,6 +3,7 @@
 -- routers make the connections after the rows are placed.
 
 local protos = require("scripts.protos")
+local tile_key = protos.tile_key
 local material = require("scripts.material")
 
 local layout = {}
@@ -90,12 +91,22 @@ function layout.consts(ctx)
 	return K
 end
 
--- Use the same trunk capacity for row sizing and routing. Router bins open
--- at `cap * 1.02`, so Compact divides its usable capacity by that factor.
--- Producer rows must stay within one trunk's supply.
+-- Use the same physical capacity for row sizing, routing and verification.
 function layout.bin_cap(belt_ips, cand)
-	if belt_ips and cand and cand.u then return belt_ips * cand.u / 1.02 end
+	if belt_ips and cand and cand.u then return belt_ips * cand.u end
 	return belt_ips
+end
+
+-- A machine cannot drop a fraction of its output on another trunk.
+-- Round down only when the reserved lanes cannot hold all the machines.
+local function terminal_cap(cap, step)
+	local r = step.terminal_rate
+	if cap and r and r > 0 and r <= cap / 2 and r * step.count > cap then
+		local per_lane = math.floor(cap / (2 * r) + 1e-9)
+		local trunks = math.ceil(step.count * r / cap - 1e-9)
+		if 2 * per_lane * trunks < step.count then return 2 * per_lane * r end
+	end
+	return cap
 end
 
 -- Everything the row math needs for a step, shared by stamp/measure/suggest.
@@ -235,7 +246,10 @@ local function row_cap_for(step, recipe, ings, catalyst, ctx, cand,
 			local net_rate = crafts * net_out
 			local flow = step.count and step.crafts_per_sec * net_out or 0
 			local cap_rows
-			if u then
+			if step.terminal_rate and flow > belt_ips * (u or 1) then
+				-- Parallel outlets can take one entire row on each lane.
+				cap_rows = math.floor(belt_ips * (u or 1) / (2 * gross_rate) + 1e-9)
+			elseif u then
 				-- the same two cases at u: a flow wider than one lane at u
 				-- (multi-trunk flows bin at belt x u, layout.bin_cap, so
 				-- they are wider than a lane too) gets quarter-belt rows
@@ -244,7 +258,7 @@ local function row_cap_for(step, recipe, ings, catalyst, ctx, cand,
 				else
 					cap_rows = math.floor((belt_ips / 2) * u / gross_rate)
 				end
-			elseif flow > belt_ips * 1.02 or flow > belt_ips / 2 then
+			elseif flow > belt_ips / 2 then
 				-- multi-trunk flows: quarter-belt rows halve the packing
 				-- overshoot. Single-trunk flows needing BOTH lanes: rows
 				-- alternate lanes at the merge, so each row must fit a
@@ -252,6 +266,13 @@ local function row_cap_for(step, recipe, ings, catalyst, ctx, cand,
 				cap_rows = math.floor((belt_ips / 4) / net_rate)
 			else
 				cap_rows = math.floor((belt_ips / 2) / gross_rate)
+			end
+			-- A throttled machine still unloads full hands. Budget simultaneous
+			-- swings so the last arm does not depend on fractional gaps upstream.
+			if step.rate_target and not catalyst and step.crafting_capacity and step.crafts_per_machine
+				and step.crafts_per_machine < step.crafting_capacity then
+				local rate = step.crafts_per_machine * out_items
+				cap_rows = math.min(cap_rows, math.floor(belt_ips / (2 * rate) + 1e-9))
 			end
 			row_cap = math.min(row_cap, math.max(1, cap_rows))
 		end
@@ -263,28 +284,24 @@ end
 -- Compact can omit space for poles on powered platforms, pair supply chests
 -- when the configured inserter is fast enough, and leave spare belt capacity.
 local function compute_step_geometry(step, ctx, si)
-	local mw, mh = protos.footprint(prototypes.entity[step.machine])
+	local mproto = prototypes.entity[step.machine]
+	local mw, mh = protos.footprint(mproto)
 	local recipe = step_recipe(step)
 	local cand = ctx and ctx.cand
 	local material_row = ctx and ctx.material and ctx.material.by_step[step.flow_id]
 	local a9 = (cand and cand.platform_pitch and ctx.global_power) and true or false
-	-- a FULL catalyst ingredient (returns cover consumption) never rides an
-	-- input belt: a dedicated reverse inserter re-picks it from the
-	-- machine's own output belt right after the drop, closing the loop AT
-	-- the machine (spoiling catalysts like bacteria wouldn't survive a long
-	-- belt loop). A PARTIAL catalyst (asteroid crushing returns 0.2 chunks
-	-- per 1 consumed) keeps its input belt, sized to the NET share the
-	-- re-pickup can't recover — which is exactly what the solver charged to
-	-- raw after banking the returns.
-	local catalyst = step.kind ~= "spoil" and protos.catalyst_of(recipe) or nil
+	-- A return inserter recovers the catalyst next to the machine. Keep
+	-- an inlet for the shortfall or a starting batch without a seeder.
+	local catalyst = protos.return_pickup(recipe, step)
 	local ings, fluid_names = {}, {}
 	for _, ing in ipairs(recipe.ingredients) do
 		if ing.type == "item" then
 			if not (catalyst and ing.name == catalyst.name) then
 				ings[#ings + 1] = { name = ing.name, amount = ing.amount }
-			elseif catalyst.partial then
+			elseif catalyst.partial or ing.name == step.prime_input
+				or (ctx and ctx.externals and ctx.externals["item/" .. ing.name]) then
 				ings[#ings + 1] = { name = ing.name,
-					amount = ing.amount - catalyst.back }
+					amount = ing.amount - catalyst.repick }
 			end
 		else
 			fluid_names[#fluid_names + 1] = ing.name
@@ -307,7 +324,7 @@ local function compute_step_geometry(step, ctx, si)
 	-- spur. Mirrored in the solver's effective_crafts.
 	if #ings >= 3 and ctx and ctx.externals then
 		local function ext(i)
-			return ctx.externals["item/" .. ings[i].name] ~= nil
+			return ings[i].name == step.prime_input or ctx.externals["item/" .. ings[i].name] ~= nil
 		end
 		if ext(3) then
 			if not ext(2) then
@@ -361,15 +378,16 @@ local function compute_step_geometry(step, ctx, si)
 			end
 		end
 	end
+	local inputs = #fluid_names > 0 and protos.indexed_boxes(mproto, "input", recipe.ingredients)
+	local outputs = (fluid_out or fluid_junk) and protos.indexed_boxes(mproto, "output", recipe.products)
 	if fluid_out then
-		local mproto = prototypes.entity[step.machine]
 		-- In the optional manifold layout, find each ingredient's input box and
 		-- connect its own tap from the margin.
 		local fm = cand and cand.fluid_manifold and true or false
-		fluid_out.fout = protos.fluid_outputs(mproto, "east")
+		fluid_out.fout = protos.fluid_outputs(mproto, "east", outputs)
 		if fluid_out.fout then
 			fluid_out.fin = protos.conns_at_facing(mproto,
-				fluid_out.fout.facing, "west", "input")
+				fluid_out.fout.facing, "west", "input", inputs)
 		end
 		-- machines whose inputs DON'T land on the west edge at the
 		-- east-riser facing (the electromagnetic plant's two inputs sit
@@ -380,20 +398,20 @@ local function compute_step_geometry(step, ctx, si)
 		-- boxes). Engaged only when it serves every fluid ingredient.
 		if not (fluid_out.fout and fluid_out.fin
 			and #fluid_out.fin.offsets >= #fluid_names) then
-			local drop = protos.fluid_outputs(mproto, "south")
+			local drop = protos.fluid_outputs(mproto, "south", outputs)
 			local boxes = drop
-				and protos.conns_by_box(mproto, drop.facing, "input")
+				and protos.conns_by_box(mproto, drop.facing, "input", inputs)
 			local ok2 = boxes ~= nil and #boxes >= #fluid_names
 			-- Match fluids to the boxes that accept them. When filters do not identify
 			-- a box, fall back to the order used by the selected layout.
 			local fpair
-			if ok2 and fm then
+			if boxes and ok2 and fm then
 				local acc = {}
 				for bi = 1, #boxes do acc[bi] = boxes[bi].accepts end
 				fpair = protos.pair_fluid_boxes(fluid_names, acc)
 			end
 			local pick
-			if ok2 then
+			if boxes and ok2 then
 				pick = {}
 				for fi = 1, #fluid_names do
 					local b = fpair and boxes[fpair[fi]]
@@ -426,7 +444,7 @@ local function compute_step_geometry(step, ctx, si)
 		if fm and not (cand.demote and cand.demote[si]
 			and cand.demote[si].fluid_manifold) then
 			local function boxfin(facing, need)
-				local boxes = protos.conns_by_box(mproto, facing, "input")
+				local boxes = protos.conns_by_box(mproto, facing, "input", inputs)
 				if not boxes or #boxes < need then return nil end
 				local acc = {}
 				for bi = 1, #boxes do acc[bi] = boxes[bi].accepts end
@@ -443,32 +461,26 @@ local function compute_step_geometry(step, ctx, si)
 				end
 				return { facing = facing, offsets = offsets, paired = true }
 			end
-			local fout = protos.fluid_outputs(mproto, "east")
+			local fout = protos.fluid_outputs(mproto, "east", outputs)
 			local fin = fout and boxfin(fout.facing, #fluid_names) or nil
 			if fout and not fin then
 				-- every rotation that still lands a fluid output on the
 				-- east riser edge, ranked from the data-derived one
 				for _, e in ipairs({ "south", "west", "north" }) do
-					fout = protos.fluid_outputs(mproto, e)
+					fout = protos.fluid_outputs(mproto, e, outputs)
 					fin = fout and boxfin(fout.facing, #fluid_names) or nil
 					if fin then break end
 				end
 			end
-			if fin then
+			if fin and fout then
 				-- the riser only exists for an output box ON the riser
 				-- edge at the chosen rotation; a rotation that pairs the
 				-- inputs but strands every fluid output elsewhere would
 				-- create an undrained product (defect 4 shape)
-				local outs = protos.conns_by_box(mproto, fout.facing, "output")
-				local riser_ok = outs ~= nil
-				if riser_ok then
-					local seen = false
-					for _, b in ipairs(outs) do
-						if b.edge == "east" then
-							seen = true break
-						end
-					end
-					riser_ok = seen
+				local outs = protos.conns_by_box(mproto, fout.facing, "output", outputs)
+				local riser_ok = false
+				for _, b in ipairs(outs or {}) do
+					if b.edge == "east" then riser_ok = true break end
 				end
 				if riser_ok then
 					fluid_out.fout, fluid_out.fin = fout, fin
@@ -480,11 +492,11 @@ local function compute_step_geometry(step, ctx, si)
 				-- the drop variant with paired west boxes (the EM plant's
 				-- opposite-edge inputs stay served through the gap column)
 				local drop = fluid_out.drop
-					or protos.fluid_outputs(mproto, "east")
-						or protos.fluid_outputs(mproto, "south")
+					or protos.fluid_outputs(mproto, "east", outputs)
+						or protos.fluid_outputs(mproto, "south", outputs)
 				if drop then
 					local boxes = protos.conns_by_box(mproto,
-						drop.facing, "input")
+						drop.facing, "input", inputs)
 					if boxes and #boxes >= #fluid_names then
 						local base = #boxes - #fluid_names
 						local taps, ok = {}, true
@@ -531,14 +543,13 @@ local function compute_step_geometry(step, ctx, si)
 	if cand and not ctx.heating and #fluid_names == 2 and not fluid_out and not fluid_junk
 		and not catalyst and not spur and mw == mh and mw >= 3
 		and step.kind ~= "spoil" then
-		local mproto = prototypes.entity[step.machine]
 		for _, rot in ipairs({ defines.direction.north,
 			defines.direction.east, defines.direction.south,
 			defines.direction.west }) do
 			-- the boxes each fluid REALLY binds to (protos.fluid_box_groups:
 			-- the cryogenic plant hands sulfur's water two of its three
 			-- inputs) - one south connection per fluid, >= 2 apart
-			local groups = protos.fluid_box_groups(mproto, rot, fluid_names)
+			local groups = protos.fluid_box_groups(mproto, rot, fluid_names, inputs)
 			local b1, b2
 			for _, g1 in ipairs(groups and groups[1] or {}) do
 				for _, g2 in ipairs(groups and groups[2] or {}) do
@@ -699,9 +710,8 @@ local function compute_step_geometry(step, ctx, si)
 	if header and fm and (two or #fluid_names == 1)
 		and not (cand.demote and cand.demote[si]
 			and cand.demote[si].fluid_manifold) then
-		local mproto = prototypes.entity[step.machine]
 		local function westboxes(facing)
-			local boxes = protos.conns_by_box(mproto, facing, "input")
+			local boxes = protos.conns_by_box(mproto, facing, "input", inputs)
 			if not boxes then return nil end
 			local n = #fluid_names
 			local function fin_edge(b)
@@ -738,7 +748,7 @@ local function compute_step_geometry(step, ctx, si)
 		local rot0 = defines.direction.north
 		local cands = { rot0 }
 		for _, e in ipairs({ "east", "south", "west", "north" }) do
-			local f = protos.fluid_inputs(mproto, e)
+			local f = protos.fluid_inputs(mproto, e, inputs)
 			if f and f.facing ~= rot0 then cands[#cands + 1] = f.facing end
 		end
 		-- paired rotations: every input box on the WEST edge; a machine
@@ -753,20 +763,20 @@ local function compute_step_geometry(step, ctx, si)
 			if wb then
 				local fbx, fb
 				if fluid_prod then
-					fbx = protos.conns_by_box(mproto, rot, "input")
+					fbx = protos.conns_by_box(mproto, rot, "input", inputs)
 					fb = fbx and #fbx == #fluid_names and fbx or nil
 					if not fb then
 						-- a fluid-output connection at this rotation on
 						-- the EAST edge keeps the classic riser drain
 						-- path eligible
 						local outs = protos.conns_at_facing(
-							mproto, rot, "east", "output")
+							mproto, rot, "east", "output", outputs)
 						fb = outs and #outs > 0 or nil
 					end
 				end
 				local drop
 				if fluid_prod and not fb then
-					local south = protos.conns_by_box(mproto, rot, "output")
+					local south = protos.conns_by_box(mproto, rot, "output", outputs)
 					if south then
 						for _, b in ipairs(south) do
 							if b.edge == "south" then drop = true break end
@@ -841,7 +851,7 @@ local function compute_step_geometry(step, ctx, si)
 			-- needs the west margin, its oxygen product exits south)
 			header = false
 			header_manifold = true
-			header_drop = drop_facing
+			header_drop = true
 			header_facing = drop_facing
 			local taps = paired_taps(drop_facing)
 			if taps then
@@ -949,15 +959,14 @@ local function compute_step_geometry(step, ctx, si)
 		-- selected in the eligibility gate; a rotation whose taps
 		-- collapsed fell back to the classic south-below UG anatomy
 		if not header_manifold then
-			fin = protos.fluid_inputs(prototypes.entity[step.machine], "south")
+			fin = protos.fluid_inputs(mproto, "south", inputs)
 			if fm and fluid_names[1] and mw == mh then
 				-- Rotate a square machine so every matched fluid input box faces south.
 				-- The pipes under the belt can then reach each box.
-				local mproto = prototypes.entity[step.machine]
 				for _, rot in ipairs({ defines.direction.north,
 					defines.direction.east, defines.direction.south,
 					defines.direction.west }) do
-					local boxes = protos.conns_by_box(mproto, rot, "input")
+					local boxes = protos.conns_by_box(mproto, rot, "input", inputs)
 					if boxes and #boxes >= #fluid_names then
 						local acc = {}
 						for bi = 1, #boxes do
@@ -986,10 +995,9 @@ local function compute_step_geometry(step, ctx, si)
 	elseif header_drop then
 		if not manifold_taps then header_drop = false end
 	elseif flank then
-		local mproto = prototypes.entity[step.machine]
-		fin = protos.fluid_inputs(mproto, "east")
+		fin = protos.fluid_inputs(mproto, "east", inputs)
 		if fin then
-			local groups = protos.fluid_box_groups(mproto, fin.facing, fluid_names)
+			local groups = protos.fluid_box_groups(mproto, fin.facing, fluid_names, inputs)
 			local offsets = {}
 			for i, group in ipairs(groups or {}) do
 				for _, box in ipairs(group) do
@@ -1008,7 +1016,7 @@ local function compute_step_geometry(step, ctx, si)
 		-- A single edge can miss one box when the inputs face opposite sides.
 		if #fluid_names == 2 and mw == mh and (not fin or #fin.offsets < 2) then
 			for _, facing in ipairs({defines.direction.north, defines.direction.south}) do
-				local groups = protos.fluid_box_groups(mproto, facing, fluid_names)
+				local groups = protos.fluid_box_groups(mproto, facing, fluid_names, inputs)
 				local a, b = groups and groups[1][1], groups and groups[2][1]
 				if a and b and ((a.edge == "west" and b.edge == "east")
 					or (a.edge == "east" and b.edge == "west")) then
@@ -1021,7 +1029,17 @@ local function compute_step_geometry(step, ctx, si)
 	end
 
 	-- Give heat a passage between bodies and access to the inserter rows.
-	if ctx and ctx.heating then pitch = math.max(pitch, mw + 2) end
+	if ctx and ctx.heating then
+		pitch = math.max(pitch, mw + 2)
+		-- Beside a fluid inlet, leave its two approach tiles and a heat passage.
+		if flank and step.count > 1 then
+			for _, name in ipairs(fluid_names) do
+				if ctx.externals and ctx.externals["fluid/" .. name] then
+					pitch = math.max(pitch, mw + 4)
+				end
+			end
+		end
+	end
 	local supported = extended or ((spur and lane2) and 4 or ((spur or lane2) and 3
 		or (two and 2 or math.min(#ings, 1))))
 	local row_cap = row_cap_for(step, recipe, ings, catalyst, ctx, cand, supported, pitch)
@@ -1075,14 +1093,14 @@ local function extra_trunks(steps, belt_ips)
 		-- FULL catalysts never travel between blocks (re-picked at the
 		-- machine): neither their demand nor their gross supply loads the
 		-- margins. PARTIAL catalysts load them with the belted NET share.
-		local cat = step.kind ~= "spoil" and protos.catalyst_of(recipe) or nil
+		local cat = protos.return_pickup(recipe, step)
 		for _, ing in pairs(recipe.ingredients) do
 			if ing.type == "item" then
 				local amt = ing.amount
 				if cat and ing.name == cat.name then
-					amt = cat.partial and (ing.amount - cat.back) or nil
+					amt = cat.partial and (ing.amount - cat.back) or 0
 				end
-				if amt then
+				if amt > 0 then
 					demand[ing.name] = (demand[ing.name] or 0)
 						+ step.crafts_per_sec * amt
 				end
@@ -1110,10 +1128,9 @@ local function extra_trunks(steps, belt_ips)
 		combined = math.max(combined, rate + (demand[name] or 0))
 		if demand[name] and demand[name] > 0 and rate > 0 then internal = internal + 1 end
 	end
-	local capacity = belt_ips * 1.02
-	local crowded = internal > MARGIN_X or combined > EXTRA_MARGIN_LIMIT * capacity
+	local crowded = internal > MARGIN_X or combined > EXTRA_MARGIN_LIMIT * belt_ips
 	if crowded then peak = math.max(peak, combined) end
-	return math.max(0, math.ceil(peak / capacity) - 1), crowded, internal > 0
+	return math.max(0, math.ceil(peak / belt_ips - 1e-9) - 1), crowded, internal > 0
 end
 
 -- Routing margin scales with parallel trunks: each extra belt-width of a
@@ -1279,7 +1296,7 @@ local function row_plan(step, geo, per_row, cap, rate_list, free_row, cpm_cap,
 	local out_items = protos.item_output(recipe, step_prod(step, recipe))
 	-- the re-picked share never leaves the row (recovered at the machine):
 	-- rows cover trunk bins with NET output only
-	local cat = step.kind ~= "spoil" and protos.catalyst_of(recipe) or nil
+	local cat = protos.return_pickup(recipe, step)
 	if cat then out_items = out_items - cat.repick end
 	local marks -- cumulative craft counts where a row must break
 	local cbins -- consumer bins (items/s), when consumers bin the output
@@ -1287,7 +1304,7 @@ local function row_plan(step, geo, per_row, cap, rate_list, free_row, cpm_cap,
 		local bins = { 0 }
 		for _, r in ipairs(rate_list or {}) do
 			if r > 0 then
-				if bins[#bins] > 0 and bins[#bins] + r > cap * 1.02 then
+				if bins[#bins] > 0 and bins[#bins] + r > cap + 1e-9 then
 					bins[#bins + 1] = 0
 				end
 				bins[#bins] = bins[#bins] + r
@@ -1298,20 +1315,21 @@ local function row_plan(step, geo, per_row, cap, rate_list, free_row, cpm_cap,
 			marks = {}
 			for i = 1, #bins do marks[i] = bins[i] / out_items end
 		elseif bins[1] == 0
-			and step.crafts_per_sec * out_items > cap * 1.02 then
+			and step.crafts_per_sec * out_items > cap + 1e-9 then
 			-- pure target: the router splits supply into equal bins
 			local nb = math.max(1,
-				math.ceil(step.crafts_per_sec * out_items / cap - 0.02))
+				math.ceil(step.crafts_per_sec * out_items / cap - 1e-9))
 			local free = false
 			if free_row then
 				local row_rate = math.min(free_row, step.count)
 					* step.crafts_per_sec / math.max(1, step.count) * out_items
 				free = step.crafts_per_sec * out_items / nb + row_rate
-					<= cap * 1.02 + 1e-9
+					<= cap + 1e-9
 			end
 			if nb > 1 and not free then
 				marks = {}
-				for i = 1, nb do
+				-- A row boundary needs at least one machine on its left.
+				for i = 1, math.min(nb, step.count) do
 					marks[i] = step.crafts_per_sec / nb
 				end
 			end
@@ -1453,13 +1471,13 @@ end
 local function cover_short(rows, row_rate, rates, cap, cap_rate)
 	local bins, total = { 0 }, 0
 	for _, r in ipairs(rates or {}) do
-		if bins[#bins] > 0 and bins[#bins] + r > cap * 1.02 then
+		if bins[#bins] > 0 and bins[#bins] + r > cap + 1e-9 then
 			bins[#bins + 1] = 0
 		end
 		bins[#bins] = bins[#bins] + r
 		total = total + r
 	end
-	if total <= cap * 1.02 then return false end -- one trunk
+	if total <= cap + 1e-9 then return false end -- one trunk
 	local sup, capsup, gi = {}, {}, 1
 	for _, n in ipairs(rows) do
 		if gi < #bins and ((cap_rate and capsup[gi] or sup[gi]) or 0) + 1e-9
@@ -1497,7 +1515,7 @@ function layout.unlimited_cap_rate(step, recipe, geo, ctx)
 end
 function net_out_items(step, recipe)
 	local out_items = protos.item_output(recipe, step_prod(step, recipe))
-	local cat = step.kind ~= "spoil" and protos.catalyst_of(recipe) or nil
+	local cat = protos.return_pickup(recipe, step)
 	if cat then out_items = out_items - cat.repick end
 	return out_items
 end
@@ -1838,7 +1856,7 @@ end
 -- so net and gross output rates are equal.
 local function pair_rows(rows, segids, cpm, out_items_net, cap)
 	if not cap or out_items_net <= 0 then return nil end
-	local half = cap * 1.02 / 2 -- (belt/2)*u
+	local half = cap / 2
 	-- segment extents over the row list: for EVERY index, the first and
 	-- last row of its segment
 	local seg_start, seg_end = {}, {}
@@ -1894,6 +1912,7 @@ local function all_row_plans(steps, width, ctx, margin, balanced)
 	-- lane_forecast_bad flags
 	local lanes_all = ctx and ctx.cand and ctx.cand.lanes
 	local classic_extra = ctx and ctx.classic_extra
+	local remaining_extra = classic_extra or (ctx and ctx.max_extra) or math.huge
 	local lanes_of -- si -> { row lane group }
 	local rpm_of -- si -> { row crafts/s per machine } (per-bin sizing)
 	local extras -- si -> machines added so every bin fits two lanes
@@ -1950,7 +1969,10 @@ local function all_row_plans(steps, width, ctx, margin, balanced)
 		-- layout.bin_cap, the cap the router reads back (plan.bin_cap)
 		local cap = ctx and ctx.belt_ips
 		if ctx and ctx.cand then cap = layout.bin_cap(cap, ctx.cand) end
-		local cpm_cap = layout.unlimited_cap_rate(step, recipe, geo, ctx)
+		if not vsinks[out_key] then cap = terminal_cap(cap, step) end
+		-- A target has no consumer throttling its excess. Assign the actual
+		-- planned row rates, even if an external feed can run faster.
+		local cpm_cap = vsinks[out_key] and layout.unlimited_cap_rate(step, recipe, geo, ctx)
 			and step.crafts_per_machine or nil
 		-- lane cuts only where rows feed an item trunk of their own
 		local lane_ok = (lane and not dg and out_key
@@ -1988,7 +2010,7 @@ local function all_row_plans(steps, width, ctx, margin, balanced)
 							rows[#rows + 1] = math.min(per_row, s)
 							segids[#segids + 1] = sg
 							if lrows then lrows[#rows] = lsegs[sg] end
-							if rrows then rrows[#rows] = rsegs[sg] end
+							if rrows and rsegs then rrows[#rows] = rsegs[sg] end
 							s = s - per_row
 						end
 					else
@@ -1999,7 +2021,7 @@ local function all_row_plans(steps, width, ctx, margin, balanced)
 							rows[#rows + 1] = base + ((j <= extra) and 1 or 0)
 							segids[#segids + 1] = sg
 							if lrows then lrows[#rows] = lsegs[sg] end
-							if rrows then rrows[#rows] = rsegs[sg] end
+							if rrows and rsegs then rrows[#rows] = rsegs[sg] end
 						end
 					end
 				end
@@ -2038,13 +2060,12 @@ local function all_row_plans(steps, width, ctx, margin, balanced)
 			local bins = { 0 }
 			for _, r in ipairs(rl) do
 				if r > 0 then
-					if bins[#bins] > 0 and bins[#bins] + r > cap * 1.02 then
+					if bins[#bins] > 0 and bins[#bins] + r > cap + 1e-9 then
 						bins[#bins + 1] = 0
 					end
 					bins[#bins] = bins[#bins] + r
 				end
 			end
-			if classic_lanes and #bins == 1 then return false end
 			local got, gi = { {} }, 1
 			local sup = { 0 }
 			for _, n in ipairs(rows) do
@@ -2074,13 +2095,12 @@ local function all_row_plans(steps, width, ctx, margin, balanced)
 		if lane_ok and (lanes_all or lane_forecast_bad()) then
 			s_lane, f_out = lane_ok, f_out_v
 			local r, s, l, rpm = plan_rows(step)
-			if not classic_lanes then
+			if not classic_lanes and not rpm then
 				rows, segids, lrows, rrows = r, s, l, rpm
 			elseif rpm then
 				local added = -step.count
 				for _, n in ipairs(r) do added = added + n end
-				if added <= classic_extra then
-					classic_extra = classic_extra - added
+				if added <= remaining_extra then
 					rows, segids, lrows, rrows = r, s, l, rpm
 				end
 			end
@@ -2107,7 +2127,7 @@ local function all_row_plans(steps, width, ctx, margin, balanced)
 			and not step.loop_seeded and not step.stack_target
 			and not (step.fuel and step.fuel.per_craft
 				and step.fuel.per_craft > 0) then
-			local room = math.max(1, math.ceil(step.count * 0.25))
+			local room = math.min(remaining_extra, math.max(1, math.ceil(step.count * 0.25)))
 			for add = 1, room do
 				local st2 = setmetatable({ count = step.count + add },
 					{ __index = step })
@@ -2125,6 +2145,7 @@ local function all_row_plans(steps, width, ctx, margin, balanced)
 			lanes_of = lanes_of or {}
 			lanes_of[si] = lrows
 		end
+		remaining_extra = remaining_extra - (eff_count - step.count)
 		plans[si] = rows
 		if pair_plans and (geo.spur or aligned) and not rrows
 			and pairable(geo, step,
@@ -2153,7 +2174,7 @@ local function all_row_plans(steps, width, ctx, margin, balanced)
 			local cpm = rrows and rrows[ri] or cpm0
 			for i = 1, belted do
 				local ing = dg and dg.cings[i] or geo.ings[i]
-				if not (ctx and ctx.externals
+				if ing.name ~= step.prime_input and not (ctx and ctx.externals
 					and ctx.externals["item/" .. ing.name]) then
 					local k = "item/" .. ing.name
 					vsinks[k] = vsinks[k] or {}
@@ -3159,8 +3180,7 @@ function layout.compact_facts(steps, ctx)
 	if not set[hi] then widths[#widths + 1] = hi end
 	table.sort(widths)
 	f.widths, f.inner_min, f.inner_max = widths, lo, hi
-	-- extra trunks at the candidate's trunk-bin cap (bins open past
-	-- cap * 1.02, layout.bin_cap)
+	-- Extra trunks at the candidate's usable capacity.
 	local cap = layout.bin_cap(sctx.belt_ips, cand.u and cand or nil) or 0
 	local extra, _, internal = extra_trunks(steps, cap)
 	f.extra, f.internal = extra, internal
@@ -3200,23 +3220,11 @@ end
 local function consumer_boxes(ents)
 	local is_cons, out = {}, {}
 	for _, e in ipairs(ents) do
-		if e.valid and e.type ~= "electric-pole"
-			and e.type ~= "electric-energy-interface" then
-			local c = is_cons[e.name]
-			if c == nil then
-				local ok, src = pcall(function()
-					return e.prototype.electric_energy_source_prototype end)
-				c = (ok and src ~= nil) and true or false
-				is_cons[e.name] = c
-			end
-			if c then
-				local bb = e.bounding_box
-				out[#out + 1] = { name = e.name,
-					x0 = math.floor(bb.left_top.x + 0.01),
-					y0 = math.floor(bb.left_top.y + 0.01),
-					x1 = math.ceil(bb.right_bottom.x - 0.01) - 1,
-					y1 = math.ceil(bb.right_bottom.y - 0.01) - 1 }
-			end
+		local name = e.name
+		if is_cons[name] == nil then is_cons[name] = protos.is_consumer(e) end
+		if is_cons[name] then
+			local x0, y0, x1, y1 = protos.box_tiles(e.bounding_box)
+			out[#out + 1] = {name = name, x0 = x0, y0 = y0, x1 = x1, y1 = y1}
 		end
 	end
 	table.sort(out, function(a, b)
@@ -3264,7 +3272,7 @@ local function exact_poles(E)
 	local out = { block = #poles, fills = 0, relays = 0 }
 	-- poles by bucket (B x B tiles); union-find over wire reach
 	local bucket, parent = {}, {}
-	local function bkey(bx, by) return bx .. ":" .. by end
+	local bkey = tile_key
 	local function find(i)
 		while parent[i] ~= i do
 			parent[i] = parent[parent[i]]
@@ -3435,7 +3443,10 @@ layout.exact_poles = exact_poles
 -- every block is checked against G (plan.geometry_mismatch counts the
 -- misses), sinks carry slot/blk tags and plan.slots records every priced
 -- inserter (verify V13).
-function layout.stamp(params)
+-- Yield only between complete blocks. The checkpoint contains plain data
+-- and entity references, never the temporary surface wrapper or closures.
+function layout.stamp(params, state, budget)
+	state = state or {}
 	local surface, force, area = params.surface, params.force, params.area
 	local cand = params.cand
 	local compact = cand ~= nil
@@ -3517,7 +3528,7 @@ function layout.stamp(params)
 	-- the east routing margin (classic: the same `margin` on both sides)
 	local east_margin = compact and G.east or margin
 
-	local plan = {
+	local plan = state.plan or {
 		rate_machines = {},
 		placed = 0, failed = 0,
 		skipped_fluids = 0, skipped_ingredients = 0, chest_fed = 0, loaders = 0,
@@ -3528,7 +3539,8 @@ function layout.stamp(params)
 		-- consumer's supply pipe (sinks) — plain pipes until then
 		pipe_sources = {}, pipe_sinks = {}, supply_ports = {},
 	}
-	if compact then
+	local start_count = plan.placed
+	if compact and not state.plan then
 		plan.geometry_mismatch = 0
 		plan.manual_supply = 0
 		plan.slots = {}
@@ -3569,21 +3581,21 @@ function layout.stamp(params)
 		end
 		return entity
 	end
-	local blocked_set = {}
+	local blocked_set = state.blocked or {}
 	local function block(x, y)
 		plan.blocked[#plan.blocked + 1] = { x = x, y = y }
-		blocked_set[x .. ":" .. y] = true
+		blocked_set[tile_key(x, y)] = true
 	end
 	-- columns pole rows must leave clear: spur deliveries descend the gap
 	-- columns and need room beside them for their branch splitters
-	local pole_avoid = {}
+	local pole_avoid = state.pole_avoid or {}
 	-- compact exact poles (cand.poles == "exact"): no
 	-- channel pole rows and no far-left column; exact_poles plans the grid
 	-- after the last block. exact_rects: cells inside the blocks that
 	-- routes and pipes need (seeder junk escapes, flank pipe columns), kept
 	-- free of new poles; exact_blocks: each block's rows and span
 	local exact = compact and pole ~= nil and cand.poles == "exact"
-	local exact_rects, exact_blocks = {}, {}
+	local exact_rects, exact_blocks = state.rects or {}, state.blocks or {}
 
 	-- Auto-provisioned input: one filtered supply chest PER MACHINE, sitting
 	-- where that ingredient's belt cell would be, so the machine's own feed
@@ -3594,7 +3606,7 @@ function layout.stamp(params)
 		direction = direction or defines.direction.south
 		local dy = direction == defines.direction.south and 1 or -1
 		local function free(px, py, name)
-			return not blocked_set[px .. ":" .. py] and surface.can_place_entity{
+			return not blocked_set[tile_key(px, py)] and surface.can_place_entity{
 				name=name,position={px+0.5,py+0.5},direction=direction,force=force}
 		end
 		local inlet, turn
@@ -3666,7 +3678,7 @@ function layout.stamp(params)
 			-- stamp-time poles must too)
 			local tr = plan.trackx and plan.trackx[px]
 			if not (tr and py >= tr.lo and py <= tr.hi) then
-				if not blocked_set[px .. ":" .. py]
+				if not blocked_set[tile_key(px, py)]
 					and not pole_avoid[px] then
 					put(pole, px + 0.5, py + 0.5)
 					block(px, py)
@@ -3675,7 +3687,7 @@ function layout.stamp(params)
 		end
 	end
 
-	local row_blocks = {} -- { right, channel_y } per stamped row-block
+	local row_blocks = state.row_blocks or {} -- { right, channel_y } per stamped row-block
 	-- catalyst tails are only registered when a seeder exists to feed them
 	local primed = {}
 	for _, s in ipairs(params.steps) do
@@ -3791,7 +3803,7 @@ function layout.stamp(params)
 	-- compact only: the G.blocks index of the block being stamped, sink
 	-- tags (slot = near|far|spur|prime|drain, blk) for the repair ladder,
 	-- and plan.slots, every priced inserter for the slot audit (V13)
-	local blk_i = 0
+	local blk_i = state.blk_i or 0
 	local function tag(sink, slot_kind, blk)
 		if slot_kind == "near" or slot_kind == "far" or slot_kind == "spur" then sink.step = cur_si end
 		if compact then
@@ -3838,22 +3850,20 @@ function layout.stamp(params)
 		return bulk_ctx.name, { need = need, bonus = bulk_ctx.bonus,
 			derate = BULK_DERATE }
 	end
-	local drain_rate = 0 -- total spoilage flowing to the exit belt
 	-- each drain source gets its OWN flow key: drains never merge with each
 	-- other (single-source flows skip the producer-merge machinery — the
 	-- interior spur stubs could never converge into one net anyway); they
 	-- all join the shared exit belt independently
-	local drains = {} -- { {key, rate} }, sinks registered with the exit
+	local drains = state.drains or {} -- { {key, rate} }, sinks registered with the exit
 	local function register_drain(x, y2, rate)
 		local k = "drain/spoilage/" .. (#drains + 1)
 		plan.flows[k] = { sources = { { cells = { { x = x, y = y2 } },
 			head = { x = x, y = y2 }, rate = rate } } }
 		drains[#drains + 1] = { key = k, rate = rate }
 		if compact then drains[#drains].blk = blk_i end
-		drain_rate = drain_rate + rate
 		plan.taps = plan.taps + 1
 	end
-	local y = y0 + (compact and G.top or CHANNEL)
+	local y = state.y or y0 + (compact and G.top or CHANNEL)
 
 	-- MIXED INPUT LOOP + SORTER (see layout.mixed_inputs): one closed
 	-- sushi loop the player feeds, filtered inserters lifting each type
@@ -3865,7 +3875,7 @@ function layout.stamp(params)
 	-- filtered lanes into ONE loop lane, and the nearer lane starves the
 	-- other forever (user report: "ice + metal chunks only loads ice");
 	-- a head-on splitter merge preserves both lanes.
-	if mixed then
+	if mixed and not state.plan then
 		local names = {}
 		for n in pairs(mixed) do names[#names + 1] = n end
 		table.sort(names)
@@ -3996,17 +4006,20 @@ function layout.stamp(params)
 	if compact then will_drain = G.will_drain else will_drain = layout.needs_drain(params.steps, geo_ctx) end
 	-- compact: G's row plans (sized with G's inner width and one ctx)
 	local row_plans, extras, lanes, rpm
-	if compact then
+	if state.rows then
+		row_plans, extras, lanes, rpm = state.rows, state.extras, state.lanes, state.rpm
+	elseif compact then
 		row_plans, extras, lanes, rpm = G.rows, G.extra, G.lanes, G.rpm
 	else
 		local plans, _, _, _, extra, lane_groups, rates =
 			all_row_plans(params.steps, width, geo_ctx, margin)
 		row_plans, extras, lanes, rpm = plans, extra, lane_groups, rates
 	end
-	local last_bottom -- compact: the last stamped block's bottom row
-	for si = #params.steps, 1, -1 do
+	local last_bottom = state.last_bottom
+	for si = state.si or #params.steps, 1, -1 do
 		local step = params.steps[si]
-		cur_si, sink_seq = si, 0
+		local resume = si == state.si
+		cur_si, sink_seq = si, resume and state.sink_seq or 0
 		local recipe_proto = step_recipe(step)
 
 		-- shared row math; ingredients come back highest-volume first (near
@@ -4014,6 +4027,8 @@ function layout.stamp(params)
 		-- one, the third the side spur - must match solver effective_crafts)
 		-- (compact: G's own step geometry, the one its heights came from)
 		local geo = compact and G.geos[si] or step_geometry(step, geo_ctx)
+		local output_boxes = (geo.fluid_junk or geo.header_drop)
+			and protos.indexed_boxes(prototypes.entity[step.machine], "output", recipe_proto.products)
 		local item_side = geo.material_row and geo.material_row.kind == "item" and geo.material_row
 		local liquid_row = geo.material_row and geo.material_row.kind == "fluid" and geo.material_row
 		local mw, mh = geo.mw, geo.mh
@@ -4045,11 +4060,11 @@ function layout.stamp(params)
 			-- the mains run the block's full height in the margin)
 			fluids_served = math.max(fluids_served, #geo.fluid_names)
 		end
-		if #geo.fluid_names > fluids_served then
+		if not resume and #geo.fluid_names > fluids_served then
 			plan.skipped_fluids = plan.skipped_fluids + (#geo.fluid_names - fluids_served)
 		end
 		local supported = geo.supported
-		if #ing_items > supported then
+		if not resume and #ing_items > supported then
 			plan.skipped_ingredients = plan.skipped_ingredients + (#ing_items - supported)
 		end
 		if geo.extended then
@@ -4059,6 +4074,7 @@ function layout.stamp(params)
 
 		local out_product = step_out_product(step, recipe_proto, params.ctx)
 		local out_key = out_product and (out_product.type .. "/" .. out_product.name)
+		local terminal_return = geo.catalyst and step.return_outlet
 		-- round 9: a co-product row (co_item). Nothing in the plan eats
 		-- the item: its belt drains like spoilage instead of being a source
 		local co_p = co_item(step, recipe_proto, params.ctx)
@@ -4139,7 +4155,8 @@ function layout.stamp(params)
 					will_drain and (x1 - 5) or (x1 - 2))
 			end
 		end
-		local row_i = 0
+		local row_i = resume and state.row_i or 0
+		if resume then remaining = state.remaining end
 		-- this row's crafts/s per machine - its trunk
 		-- bin's share under per-bin sizing (G.rpm), else uniform
 		local rpm_s = rpm and rpm[si]
@@ -4194,7 +4211,7 @@ function layout.stamp(params)
 			-- no loader mod is available, fall back to a supply chest per
 			-- machine (placed in the machine loop below, no belt).
 			local near_ext, far_ext
-			local block_tapped = false
+			local block_tapped
 			local spur_drains = {} -- gap columns whose spur taps dive down
 			-- input rows END at their LAST feed pickup: a run-out past it
 			-- (under the pole gap) let fresh items drift beyond every feed
@@ -4241,7 +4258,10 @@ function layout.stamp(params)
 					belt_with_heat_gap(x, r, crossing)
 					if crossing ~= "gap" then cells[#cells + 1] = {x = x, y = r} end
 				end
-				if externals[item_key] then
+				if item_name == step.prime_input then
+					input_loader(item_name, r, last_pick, 0, lead)
+					plan.supply_ports[#plan.supply_ports].role = "prime"
+				elseif externals[item_key] then
 					input_loader(item_name, r, last_pick, row_crafts * (amount or 1), lead)
 				elseif not packed3 then
 					plan.sinks[#plan.sinks + 1] = { item = item_key,
@@ -4414,7 +4434,7 @@ function layout.stamp(params)
 					stubbed = stubbed or fluid_consumed[jn]
 				end
 				local jc = stubbed and protos.conns_at_facing(
-					prototypes.entity[step.machine], row_facing(geo), "north", "output")
+					prototypes.entity[step.machine], row_facing(geo), "north", "output", output_boxes)
 				if jc then
 					local taken = { [math.floor(mw / 2)] = true }
 					for ji = 1, #geo.fluid_junk do
@@ -4529,6 +4549,7 @@ function layout.stamp(params)
 				local left = bx + i * pitch
 				local cx = left + math.floor(mw / 2)
 				local far_c = left + far_shift
+				local fresh
 				if near_ext then supply_chest(near_ext, cx, r_near) end
 				if chest_pair then
 					-- A8: the ing-2 chest beside the ing-1 chest, fed into the
@@ -4548,7 +4569,8 @@ function layout.stamp(params)
 					local bneed = cpm_max * geo.ings[1].amount
 					local bn, binfo = bulk_for(bneed, near_ext)
 					local nm = bn or inserter
-					put(nm, cx + 0.5, r_ins + 0.5, IN_DIR)
+					local arm = put(nm, cx + 0.5, r_ins + 0.5, IN_DIR)
+					if geo.catalyst and ing_items[1] == geo.catalyst.name then fresh = arm end
 					block(cx, r_ins)
 					slot("near", nm, cx, r_ins, nil, binfo)
 				end
@@ -4557,7 +4579,8 @@ function layout.stamp(params)
 					block(far_c, r_ins)
 					slot("far", inserter, far_c, r_ins, true)
 				elseif two then
-					put(LONG_INSERTER, far_c + 0.5, r_ins + 0.5, IN_DIR)
+					local arm = put(LONG_INSERTER, far_c + 0.5, r_ins + 0.5, IN_DIR)
+					if geo.catalyst and ing_items[2] == geo.catalyst.name then fresh = arm end
 					block(far_c, r_ins)
 					slot("far", LONG_INSERTER, far_c, r_ins)
 				end
@@ -4618,14 +4641,19 @@ function layout.stamp(params)
 					local gy = (part == "lower")
 						and (r_mach + mh - 1) or r_mach
 					local gx = left + mw
-					put(inserter, gx + 0.5, gy + 0.5, defines.direction.east)
+					local arm = put(inserter, gx + 0.5, gy + 0.5, defines.direction.east)
+					if geo.catalyst and ing_items[geo.spur_i or 3] == geo.catalyst.name then fresh = arm end
 					block(gx, gy)
 					slot("spur", inserter, gx, gy)
 					local k3 = "item/" .. ing_items[geo.spur_i or 3]
-					if externals[k3] then
+					if externals[k3] or ing_items[geo.spur_i or 3] == step.prime_input then
 						supply_chest(ing_items[geo.spur_i or 3], gx + 1, gy,
 							part == "lower" and defines.direction.north or defines.direction.south,
 							row_cpm() * geo.ings[geo.spur_i or 3].amount)
+						if ing_items[geo.spur_i or 3] == step.prime_input then
+							plan.supply_ports[#plan.supply_ports].role = "prime"
+							plan.supply_ports[#plan.supply_ports].rate = 0
+						end
 					elseif part == "lower" then
 						put(belt, gx + 1 + 0.5, gy + 0.5,
 							defines.direction.north)
@@ -4730,7 +4758,7 @@ function layout.stamp(params)
 						pc = left + 1
 					end
 					if pc and #ing_items >= 1
-						and not blocked_set[pc .. ":" .. r_ins] then
+						and not blocked_set[tile_key(pc, r_ins)] then
 						put(pole, pc + 0.5, r_ins + 0.5)
 						block(pc, r_ins)
 					end
@@ -4744,6 +4772,21 @@ function layout.stamp(params)
 				local mdir = row_facing(geo)
 				local machine = put(step.machine, left + mw / 2, r_mach + mh / 2, mdir,
 					step.kind ~= "spoil" and step.recipe or nil)
+				if terminal_return and fresh and machine and machine.type == "assembling-machine" then
+					-- Leave room for returns before the fresh feed fills the input buffer.
+					local red = defines.wire_connector_id.circuit_red
+					local a, b = machine.get_wire_connector(red, true), fresh.get_wire_connector(red, true)
+					if a and b and a.connect_to(b, true, defines.wire_origin.player) then
+						---@type LuaAssemblingMachineControlBehavior
+						local reader = machine.get_or_create_control_behavior()
+						reader.circuit_read_contents, reader.include_in_crafting = true, false
+						---@type LuaInserterControlBehavior
+						local control = fresh.get_or_create_control_behavior()
+						control.circuit_condition = {first_signal = {type = "item", name = geo.catalyst.name},
+							comparator = "<", constant = geo.catalyst.amount}
+						control.circuit_enable_disable = true
+					end
+				end
 				if real and machine and (step.rate_target or step.rate_perishable) and not step.seeder then
 					local machines = plan.rate_machines[si]
 					if not machines then machines = {}; plan.rate_machines[si] = machines end
@@ -4796,7 +4839,7 @@ function layout.stamp(params)
 							local tapx = left + off.dx
 								+ ((off.edge == "west") and -1 or 1)
 							local py2 = r_mach + off.dy
-							if not blocked_set[tapx .. ":" .. py2] then
+							if not blocked_set[tile_key(tapx, py2)] then
 								fluid_supply(fname, tapx, py2)
 							else
 								plan.skipped_fluids = plan.skipped_fluids + 1
@@ -4823,7 +4866,7 @@ function layout.stamp(params)
 					local mproto = prototypes.entity[step.machine]
 					local conns
 					for _, edge in ipairs({ "north", "east", "south", "west" }) do
-						conns = protos.conns_at_facing(mproto, mdir, edge, "output")
+						conns = protos.conns_at_facing(mproto, mdir, edge, "output", output_boxes)
 						if conns then
 							conns.step = ({ north = { 0, -1 }, east = { 1, 0 },
 								south = { 0, 1 }, west = { -1, 0 } })[edge]
@@ -4832,18 +4875,18 @@ function layout.stamp(params)
 					end
 					for ji, jname in ipairs(geo.fluid_junk) do
 						local off = conns and conns.offsets[ji]
-						local vx = off and (left + off.dx + conns.step[1])
-						local vy = off and (r_mach + off.dy + conns.step[2])
+						local vx = conns and off and (left + off.dx + conns.step[1])
+						local vy = conns and off and (r_mach + off.dy + conns.step[2])
 						if (compact or co_p or fluid_exports[jname]) and fluid_consumed[jname] then
 							-- round 9: another step drinks it. A plain stub
 							-- per machine, each a pipe source: the piper
 							-- joins them all (join_sources)
-							if vx and not blocked_set[vx .. ":" .. vy] then
+							if vx and not blocked_set[tile_key(vx, vy)] then
 								local source_y = vy
 								if fluid_exports[jname] and conns and conns.step[2] == -1 then
 									-- Bring the output past the input belts before routing the collector.
 									local exit_y = (r_far or r_near) - 1
-									if exit_y < vy and not blocked_set[vx .. ":" .. exit_y]
+									if exit_y < vy and not blocked_set[tile_key(vx, exit_y)]
 										and surface.can_place_entity{name = PIPE_UG,
 											position = {vx + 0.5, exit_y + 0.5}, force = force} then
 										put(PIPE_UG, vx + 0.5, vy + 0.5, defines.direction.south)
@@ -4887,7 +4930,7 @@ function layout.stamp(params)
 							end
 						elseif not params.pipe then
 							-- real config, nothing drinks it: as before
-						elseif vx and not blocked_set[vx .. ":" .. vy] then
+						elseif vx and not blocked_set[tile_key(vx, vy)] then
 							local pe = place(surface, force, params.pipe,
 								vx + 0.5, vy + 0.5, nil, nil, real)
 							if pe then
@@ -4903,7 +4946,7 @@ function layout.stamp(params)
 							end
 							block(vx, vy)
 							local px3 = vx - 1
-							if px3 >= 0 and not blocked_set[px3 .. ":" .. vy] then
+							if px3 >= 0 and not blocked_set[tile_key(px3, vy)] then
 								put(PIPE, px3 + 0.5, vy + 0.5)
 								block(px3, vy)
 							end
@@ -4924,9 +4967,9 @@ function layout.stamp(params)
 					if geo.fin then
 						local pairing = false
 						if cand and not paired_flanks and not geo.fin.paired then
-							local fconns = protos.conns_at_facing(
-								prototypes.entity[step.machine],
-								geo.fin.facing, "east", "input")
+							local mproto = prototypes.entity[step.machine]
+							local fconns = protos.conns_at_facing(mproto, geo.fin.facing, "east", "input",
+								protos.indexed_boxes(mproto, "input", recipe_proto.ingredients))
 							if fconns
 								and #fconns.offsets
 								>= #geo.fluid_names then
@@ -5066,7 +5109,7 @@ function layout.stamp(params)
 						local dropf = protos.conns_by_box(mproto,
 							(geo.fin and geo.fin.facing) or geo.header_facing
 							or defines.direction.north,
-							"output") or {}
+							"output", output_boxes) or {}
 						for _, off in ipairs(dropf) do
 							if off.edge == "south" then
 								for ry = r_mach + off.dy + 1, r_out + 2 do
@@ -5124,7 +5167,7 @@ function layout.stamp(params)
 								px2 = left + off.dx
 									+ ((off.dx == 0) and -1 or 1)
 								py2 = r_mach + off.dy
-							else
+							elseif box then
 								px2 = left + box.dx
 									+ (box.edge == "west" and -1 or 1)
 								py2 = r_mach + box.dy
@@ -5135,7 +5178,7 @@ function layout.stamp(params)
 								local tapx = o2 and (left + o2.dx
 									+ ((o2.edge == "west") and -1 or 1)) or nil
 								local py3 = o2 and (r_mach + o2.dy) or py2
-								if tapx and not blocked_set[tapx .. ":" .. py3] then
+								if tapx and not blocked_set[tile_key(tapx, py3)] then
 									fluid_supply(fname, tapx, py3)
 								else
 									plan.skipped_fluids = plan.skipped_fluids + 1
@@ -5313,10 +5356,10 @@ function layout.stamp(params)
 						opc = left
 					end
 					if rear_col then
-						while opc < left + mw and blocked_set[opc .. ":" .. r_outins] do opc = opc + 1 end
+						while opc < left + mw and blocked_set[tile_key(opc, r_outins)] do opc = opc + 1 end
 						if opc == left + mw then opc = left - 1 end
 					end
-					if not rear_col or not blocked_set[opc .. ":" .. r_outins] then
+					if not rear_col or not blocked_set[tile_key(opc, r_outins)] then
 						put(pole, opc + 0.5, r_outins + 0.5)
 						block(opc, r_outins)
 					end
@@ -5331,7 +5374,7 @@ function layout.stamp(params)
 			if pole and block_tapped then
 				for _, c in ipairs({ block_tapped, block_tapped + 1,
 					block_tapped + 2 }) do
-					if c < x1 and not blocked_set[c .. ":" .. r_ins] then
+					if c < x1 and not blocked_set[tile_key(c, r_ins)] then
 						put(pole, c + 0.5, r_ins + 0.5)
 						block(c, r_ins)
 						break
@@ -5417,8 +5460,19 @@ function layout.stamp(params)
 			if head_x then
 				out_right = head_x
 			end
+			-- A terminal sorter must sit past the last catalyst pickup.
+			if terminal_return then
+				out_right = math.max(out_right, math.min(last_drop + 1, x1 - 2))
+			end
 			-- A single final row needs a pickup point, with no merge past the last drop.
 			if final_row then out_right = math.min(out_right, last_drop + 1) end
+			-- A shared target needs an overflow tap before any consumer branches.
+			local overflow
+			if step.rate_target and sole_product and consumed[out_product.name] and #row_sizes == 1
+				and not (blk and blk.flow == "west") then
+				if not head_x then out_right = math.max(out_right, math.min(last_drop + 4, x1 - 2)) end
+				if out_right >= last_drop + 2 then overflow = {x = last_drop + 1, y = r_out} end
+			end
 			if item_side then
 				out_right = math.min(right + 1, x1 - (will_drain and 11 or 8))
 				assert(out_right >= last_drop, "material splitter has no clear run-out: " .. item_side.key)
@@ -5456,9 +5510,11 @@ function layout.stamp(params)
 				end
 			elseif part ~= "lower" then
 				local heat_crossing = {}
-				if geo_ctx.heating and geo.header and not geo.header_manifold and mw >= 3 then
-					for i = 1, n - 1 do
-						local x = bx + i * pitch
+				if geo_ctx.heating and mw >= 3 and not geo.header_manifold and (geo.header or pitch >= mw + 2) then
+					-- Plain rows can continue the input heat gap across the output belt.
+					local gap = geo.header and pitch or mw
+					for i = 0, n - 2 do
+						local x = bx + i * pitch + gap
 						heat_crossing[x - 1], heat_crossing[x], heat_crossing[x + 1] = "input", "gap", "output"
 					end
 				end
@@ -5469,7 +5525,7 @@ function layout.stamp(params)
 					belt_with_heat_gap(x, r_out, crossing)
 					if x >= first_src and crossing ~= "gap" then
 						cells[#cells + 1] = { x = x, y = r_out,
-							port = (x <= last_drop) or nil }
+							port = (x <= last_drop or overflow and x <= overflow.x + 2) or nil }
 					end
 				end
 				if item_side then
@@ -5574,6 +5630,7 @@ function layout.stamp(params)
 					local src = {
 						cells = cells,
 						head = { x = out_right, y = r_out },
+						overflow = overflow,
 						rate = src_rate,
 						step = sole_product and reg_key == sole_product and cur_si or nil,
 						from_outside = sole_product and reg_key == sole_product and internal_count == 0 or nil,
@@ -5596,6 +5653,8 @@ function layout.stamp(params)
 						src.lanes = { [ln] = src_rate }
 					end
 					flow.sources[#flow.sources + 1] = src
+					-- The next row's external spur must not reserve this belt's landing tile.
+					if not compact then blocked_set[tile_key(out_right + 1, r_out)] = true end
 				end
 			end
 
@@ -5703,7 +5762,7 @@ function layout.stamp(params)
 				local dropf = protos.conns_by_box(mproto,
 					(geo.fin and geo.fin.facing) or geo.header_facing
 					or defines.direction.north,
-					"output") or {}
+					"output", output_boxes) or {}
 				for _, off in ipairs(dropf) do
 					if off.edge == "south" then
 						west_drop = math.min(west_drop, bx + off.dx)
@@ -5714,7 +5773,7 @@ function layout.stamp(params)
 					block(x, hd)
 				end
 				for x = bx - 1, west_drop - 1 do
-					if not blocked_set[x .. ":" .. hd] then
+					if not blocked_set[tile_key(x, hd)] then
 						put(PIPE, x + 0.5, hd + 0.5)
 						block(x, hd)
 					end
@@ -5984,7 +6043,7 @@ function layout.stamp(params)
 							and cand.demote[cur_si]
 							and cand.demote[cur_si].bulk) then
 						d_nm = bulk_ctx and bulk_ctx.name
-						if d_nm then
+						if d_nm and bulk_ctx then
 							plan.bulk_info = plan.bulk_info or {
 								name = bulk_ctx.name,
 								ips = bulk_ctx.ips,
@@ -6034,18 +6093,18 @@ function layout.stamp(params)
 					local pole_every = (pitch_g >= 5) and 1 or 2
 					if pole and (j + 1) % pole_every == 0 then
 						local px2 = pcx
-						if not blocked_set[px2 .. ":" .. r_ins] then
+						if not blocked_set[tile_key(px2, r_ins)] then
 							put(pole, px2 + 0.5, r_ins + 0.5)
 							block(px2, r_ins)
 						end
 						local px3 = ccx
-						if not blocked_set[px3 .. ":" .. r_cins] then
+						if not blocked_set[tile_key(px3, r_cins)] then
 							put(pole, px3 + 0.5, r_cins + 0.5)
 							block(px3, r_cins)
 						end
 					end
 					local pd = ux + mwg
-					if pole and not blocked_set[pd .. ":" .. r_cins] then
+					if pole and not blocked_set[tile_key(pd, r_cins)] then
 						put(pole, pd + 0.5, r_cins + 0.5)
 						block(pd, r_cins)
 					end
@@ -6256,6 +6315,19 @@ function layout.stamp(params)
 			end
 			remaining = remaining - n
 			end
+			if budget and plan.placed - start_count >= budget then
+				return nil, {plan = plan, si = si, row_i = row_i, remaining = remaining,
+					y = y, last_bottom = last_bottom, blk_i = blk_i, sink_seq = sink_seq,
+					blocked = blocked_set, pole_avoid = pole_avoid, rects = exact_rects,
+					blocks = exact_blocks, row_blocks = row_blocks, drains = drains,
+					rows = row_plans, extras = extras, lanes = lanes, rpm = rpm}
+			end
+		end
+	end
+	if plan.bin_cap then
+		for _, step in ipairs(params.steps) do
+			local flow = step.terminal_rate and plan.flows[step.item]
+			if flow then flow.bin_cap = terminal_cap(plan.bin_cap, step) end
 		end
 	end
 	if compact and (blk_i ~= #G.blocks or y ~= y0 + G.y_end) then
@@ -6414,7 +6486,7 @@ function layout.stamp(params)
 			-- track column the flow rides
 			local tr = plan.trackx and plan.trackx[lx]
 			if not (tr and py >= tr.lo and py <= tr.hi)
-				and not blocked_set[lx .. ":" .. py] and py < y1 then
+				and not blocked_set[tile_key(lx, py)] and py < y1 then
 				put(pole, lx + 0.5, py + 0.5)
 				block(lx, py)
 			end
@@ -6435,7 +6507,7 @@ function layout.stamp(params)
 	-- The west edge may already carry an external belt.
 	if pole then
 		for py = y0, math.min(y_used, y1 - 1), POLE_SPACING do
-			if not blocked_set[x0 .. ":" .. py] then
+			if not blocked_set[tile_key(x0, py)] then
 				put(pole, x0 + 0.5, py + 0.5)
 				block(x0, py)
 			end
@@ -6464,7 +6536,7 @@ function layout.exact_ctx(P)
 	local x1 = math.ceil(area.right_bottom.x)
 	local y1 = math.ceil(area.right_bottom.y)
 	local av = {}
-	local function a(x, y) av[x .. ":" .. y] = true end
+	local function a(x, y) av[tile_key(x, y)] = true end
 	for _, sk in ipairs(plan.sinks) do
 		local c = sk.cells and sk.cells[1]
 		if c then
@@ -6555,7 +6627,7 @@ function layout.exact_ctx(P)
 			end
 			if cols[x] then return false end
 			if trackx and trackx[x] then return false end
-			local k = x .. ":" .. y
+			local k = tile_key(x, y)
 			if blocked[k] or av[k] then return false end
 			for _, r in ipairs(rects) do
 				if x >= r[1] and x <= r[3] and y >= r[2] and y <= r[4] then
@@ -6582,80 +6654,54 @@ end
 -- over. Returns the number of poles added.
 local compact_fill = { MAX_GAP = 40, MAX_POLES = 16 }
 function layout.fill_power(surface, area, pole_name, force, reserved)
-	local proto = prototypes.entity[pole_name]
-	if not proto then return 0 end
-	local ok_s, sup = pcall(function() return proto.get_supply_area_distance() end)
-	local ok_w, rch = pcall(function() return proto.get_max_wire_distance() end)
-	sup = math.floor(ok_s and sup or 3)
-	rch = ok_w and rch or 9
-	local poles, consumers = {}, {}
-	for _, e in pairs(surface.find_entities_filtered{ area = area }) do
+	if not prototypes.entity[pole_name] then return 0 end
+	local sup, rch = pole_stats(pole_name)
+	local list = surface.find_entities_filtered{area = area}
+	local poles = {}
+	for _, e in ipairs(list) do
 		if e.type == "electric-pole" then
-			poles[#poles + 1] = { x = math.floor(e.position.x), y = math.floor(e.position.y) }
-		else
-			local ok, src = pcall(function()
-				return e.prototype.electric_energy_source_prototype end)
-			if ok and src and e.type ~= "electric-energy-interface" then
-				local bb, tiles = e.bounding_box, {}
-				for x = math.floor(bb.left_top.x + 0.01),
-					math.ceil(bb.right_bottom.x - 0.01) - 1 do
-					for y = math.floor(bb.left_top.y + 0.01),
-						math.ceil(bb.right_bottom.y - 0.01) - 1 do
-						tiles[#tiles + 1] = { x = x, y = y }
-					end
-				end
-				consumers[#consumers + 1] = tiles
-			end
+			poles[#poles + 1] = {x = math.floor(e.position.x), y = math.floor(e.position.y), supply = sup}
 		end
 	end
 	if not poles[1] then return 0 end
-	local function hits(tiles, px, py)
-		for _, t in ipairs(tiles) do
-			if math.abs(t.x - px) <= sup and math.abs(t.y - py) <= sup then return true end
-		end
-		return false
-	end
-	local function covered(tiles)
-		for _, p in ipairs(poles) do
-			if hits(tiles, p.x, p.y) then return true end
-		end
-		return false
+	local consumers = consumer_boxes(list)
+	local coverage = protos.pole_coverage(poles, consumers)
+	local function hits(c, x, y)
+		return x >= c.x0 - sup and x <= c.x1 + sup and y >= c.y0 - sup and y <= c.y1 + sup
 	end
 	local gap = {}
-	for _, tiles in ipairs(consumers) do
-		if not covered(tiles) then gap[#gap + 1] = tiles end
+	for i, c in ipairs(consumers) do
+		if not coverage[i] then gap[#gap + 1] = c end
 	end
 	if not gap[1] or #gap > compact_fill.MAX_GAP then return 0 end
 	local x0, y0 = math.ceil(area.left_top.x), math.ceil(area.left_top.y)
 	local x1, y1 = math.floor(area.right_bottom.x) - 1, math.floor(area.right_bottom.y) - 1
 	local added = 0
 	local blocked = {}
-	for _, cell in ipairs(reserved or {}) do blocked[cell.x .. ":" .. cell.y] = true end
+	for _, cell in ipairs(reserved or {}) do blocked[tile_key(cell.x, cell.y)] = true end
 	while gap[1] and added < compact_fill.MAX_POLES do
 		local seen, best, best_n = {}, nil, 0
-		for _, tiles in ipairs(gap) do
-			for _, t in ipairs(tiles) do
-				for x = math.max(x0, t.x - sup), math.min(x1, t.x + sup) do
-					for y = math.max(y0, t.y - sup), math.min(y1, t.y + sup) do
-						local k = x .. ":" .. y
-						if not seen[k] and not blocked[k] then
-							seen[k] = true
-							local n = 0
-							for _, g in ipairs(gap) do
-								if hits(g, x, y) then n = n + 1 end
+		for _, c in ipairs(gap) do
+			for x = math.max(x0, c.x0 - sup), math.min(x1, c.x1 + sup) do
+				for y = math.max(y0, c.y0 - sup), math.min(y1, c.y1 + sup) do
+					local k = tile_key(x, y)
+					if not seen[k] and not blocked[k] then
+						seen[k] = true
+						local n = 0
+						for _, g in ipairs(gap) do
+							if hits(g, x, y) then n = n + 1 end
+						end
+						if n > best_n or (n == best_n and best
+							and (y < best.y or (y == best.y and x < best.x))) then
+							local wired = false
+							for _, p in ipairs(poles) do
+								local dx, dy = p.x - x, p.y - y
+								if dx * dx + dy * dy <= rch * rch then wired = true break end
 							end
-							if n > best_n or (n == best_n and best
-								and (y < best.y or (y == best.y and x < best.x))) then
-								local wired = false
-								for _, p in ipairs(poles) do
-									local dx, dy = p.x - x, p.y - y
-									if dx * dx + dy * dy <= rch * rch then wired = true break end
-								end
-								if wired and not surface.find_entities_filtered{
-									area = { { x + 0.01, y + 0.01 }, { x + 0.99, y + 0.99 } },
-									limit = 1 }[1] then
-									best, best_n = { x = x, y = y }, n
-								end
+							if wired and not surface.find_entities_filtered{
+								area = { { x + 0.01, y + 0.01 }, { x + 0.99, y + 0.99 } },
+								limit = 1 }[1] then
+								best, best_n = { x = x, y = y }, n
 							end
 						end
 					end
@@ -6692,26 +6738,30 @@ function layout.prune_poles(surface, area)
 end
 
 -- Prune poles in batches so generation can resume on the next tick.
--- `prune_step` returns true when done. A grid check costs approximately
--- `poles^2 / 50` work units. State holds the pole entities and their coverage.
-local reach_graph
+
+local POLE_STATS = {}
+local function stats_of(name)
+	local s = POLE_STATS[name]
+	if not s then
+		local sup, reach = pole_stats(name)
+		s = { supply = sup, reach = reach }
+		POLE_STATS[name] = s
+	end
+	return s
+end
 
 function layout.prune_begin(surface, area)
 	local poles, tiles = {}, {}
-	for _, e in pairs(surface.find_entities_filtered{ area = area }) do
+	for _, e in pairs(surface.find_entities_filtered{ area = area, type = {
+		"electric-pole", "inserter", "assembling-machine", "furnace", "mining-drill", "entity-ghost" } }) do
 		local is_ghost = e.type == "entity-ghost"
 		local etype = is_ghost and e.ghost_type or e.type
 		if etype == "electric-pole" then
-			local proto = prototypes.entity[is_ghost and e.ghost_name or e.name]
-			local ok_s, supply = pcall(function()
-				return proto.get_supply_area_distance() end)
-			local ok_w, reach = pcall(function()
-				return proto.get_max_wire_distance() end)
+			local st = stats_of(is_ghost and e.ghost_name or e.name)
 			poles[#poles + 1] = {
 				e = e,
 				x = math.floor(e.position.x), y = math.floor(e.position.y),
-				supply = math.floor(ok_s and supply or 3),
-				reach = ok_w and reach or 9,
+				supply = st.supply, reach = st.reach,
 			}
 		elseif etype == "inserter" or etype == "assembling-machine"
 			or etype == "furnace" or etype == "mining-drill" then
@@ -6745,54 +6795,57 @@ function layout.prune_begin(surface, area)
 		pruned = 0, checks = 0 }
 end
 
-local function prune_one_grid(ps)
-	local poles, alive, useful = ps.poles, ps.alive, ps.useful
-	local start
-	for pi in ipairs(poles) do
-		if alive[pi] and useful[pi] then start = pi break end
+-- Deleting a pole cannot break a path if its live neighbours still reach
+-- each other. Stop the local search as soon as the last one is reached.
+local function connected(ps, required, gone)
+	local seen, q, left = {}, {}, 0
+	for _, i in ipairs(required) do
+		if ps.alive[i] then
+			if not q[1] then q[1], seen[i] = i, true
+			else seen[i], left = false, left + 1 end
+		end
 	end
-	if not start then return true end
-	local seen, q = { [start] = true }, { start }
-	while #q > 0 do
-		local a = table.remove(q)
-		for _, j in ipairs(ps.adj[a]) do
-			if alive[j] and not seen[j] then
+	local head = 1
+	while left > 0 and head <= #q do
+		local edges = ps.adj[q[head]]
+		ps.work = ps.work + 1 + #edges
+		for _, j in ipairs(edges) do
+			if j ~= gone and ps.alive[j] and not seen[j] then
+				if seen[j] == false then left = left - 1 end
 				seen[j] = true
 				q[#q + 1] = j
 			end
 		end
+		head = head + 1
 	end
-	for pi in ipairs(poles) do
-		if alive[pi] and useful[pi] and not seen[pi] then return false end
-	end
-	return true
+	return left == 0
 end
 
 function layout.prune_step(ps, budget)
 	local poles = ps.poles
 	local n = #poles
-	if not ps.adj then
-		ps.adj = reach_graph(poles)
-		ps.work = n
-		for _, neighbours in ipairs(ps.adj) do ps.work = ps.work + #neighbours end
+	ps.work = 0
+	if not ps.clients then
+		ps.adj = ps.adj or protos.pole_graph(poles)
+		ps.clients = {}
+		for i = 1, n do
+			if ps.useful[i] then ps.clients[#ps.clients + 1] = i end
+		end
+		if not connected(ps, ps.clients) then ps.pi = n + 1 end
 	end
-	local calls = budget and math.max(1, math.floor(budget * 8 / math.max(1, ps.work)))
 	-- Once a relay is essential, further deletions cannot reconnect its clients.
 	while ps.pi <= n do
 		local pi = ps.pi
 		local p = poles[pi]
 		if ps.alive[pi] and not ps.useful[pi] then
-			if calls then
-				if calls <= 0 then return false end
-				calls = calls - 1
-			end
+			if budget and ps.work >= budget * 8 then return false end
+			ps.work = ps.work + 128
 			ps.checks = ps.checks + 1
-			ps.alive[pi] = false
-			if prune_one_grid(ps) then
+			-- A disconnected branch is harmless if it has no consumers.
+			if connected(ps, ps.adj[pi], pi) or connected(ps, ps.clients, pi) then
+				ps.alive[pi] = false
 				p.e.destroy()
 				ps.pruned = ps.pruned + 1
-			else
-				ps.alive[pi] = true
 			end
 		end
 		ps.pi = pi + 1
@@ -6808,83 +6861,15 @@ end
 -- y); sweeps repeat until one removes nothing. Then layout.wire_poles.
 --   rs = layout.redundant_begin(surface, area)   the scan, cover counts
 --   layout.redundant_step(rs, budget) -> true once done (rs.pruned)
--- budget: work units as prune_step's (a grid check costs poles^2 / 50).
+-- budget: work units as in prune_step.
 -- rs holds plain data and the poles' LuaEntity references.
-local POLE_STATS = {}
-local function stats_of(name)
-	local s = POLE_STATS[name]
-	if not s then
-		local sup, reach = pole_stats(name)
-		s = { supply = sup, reach = reach }
-		POLE_STATS[name] = s
-	end
-	return s
-end
-
--- each pole's neighbours within wire reach (bucketed), ascending index
-reach_graph = function(poles)
-	local B = 1
-	for _, p in ipairs(poles) do B = math.max(B, math.ceil(p.reach)) end
-	local bucket = {}
-	for i, p in ipairs(poles) do
-		local k = math.floor(p.x / B) .. ":" .. math.floor(p.y / B)
-		bucket[k] = bucket[k] or {}
-		table.insert(bucket[k], i)
-	end
-	local adj = {}
-	for i, p in ipairs(poles) do
-		local a = {}
-		local cx, cy = math.floor(p.x / B), math.floor(p.y / B)
-		for by = cy - 1, cy + 1 do
-			for bx = cx - 1, cx + 1 do
-				for _, j in ipairs(bucket[bx .. ":" .. by] or {}) do
-					if j ~= i then
-						local q = poles[j]
-						local dx, dy = p.x - q.x, p.y - q.y
-						local r = math.min(p.reach, q.reach)
-						if dx * dx + dy * dy <= r * r then a[#a + 1] = j end
-					end
-				end
-			end
-		end
-		table.sort(a)
-		adj[i] = a
-	end
-	return adj
-end
-
--- reach components among the live poles (skipping `gone`)
-local function components(rs, gone)
-	local seen, n = {}, 0
-	for i in ipairs(rs.poles) do
-		if rs.alive[i] and i ~= gone and not seen[i] then
-			n = n + 1
-			seen[i] = true
-			local q = { i }
-			while #q > 0 do
-				local a = table.remove(q)
-				for _, j in ipairs(rs.adj[a]) do
-					if rs.alive[j] and j ~= gone and not seen[j] then
-						seen[j] = true
-						q[#q + 1] = j
-					end
-				end
-			end
-		end
-	end
-	return n
-end
 
 function layout.redundant_begin(surface, area)
 	local list, poles = {}, {}
 	local bx0, by0, bx1, by1
 	for _, e in pairs(surface.find_entities_filtered{ area = area }) do
 		list[#list + 1] = e
-		local bb = e.bounding_box
-		local ex0 = math.floor(bb.left_top.x + 0.01)
-		local ey0 = math.floor(bb.left_top.y + 0.01)
-		local ex1 = math.ceil(bb.right_bottom.x - 0.01) - 1
-		local ey1 = math.ceil(bb.right_bottom.y - 0.01) - 1
+		local ex0, ey0, ex1, ey1 = protos.box_tiles(e.bounding_box)
 		if not bx0 then
 			bx0, by0, bx1, by1 = ex0, ey0, ex1, ey1
 		else
@@ -6907,41 +6892,48 @@ function layout.redundant_begin(surface, area)
 		return a.y < b.y
 	end)
 	local cons = consumer_boxes(list)
-	local count, of = {}, {}
-	for i, p in ipairs(poles) do
-		local s = p.supply
-		local mine = {}
-		for ci, c in ipairs(cons) do
-			if p.x >= c.x0 - s and p.x <= c.x1 + s
-				and p.y >= c.y0 - s and p.y <= c.y1 + s then
-				mine[#mine + 1] = ci
-				count[ci] = (count[ci] or 0) + 1
-			end
-		end
-		of[i] = mine
-	end
+	local count, of = protos.pole_coverage(poles, cons)
 	local alive = {}
 	for i in ipairs(poles) do alive[i] = true end
-	local rs = { poles = poles, adj = reach_graph(poles), alive = alive,
+	local rs = { poles = poles, adj = protos.pole_graph(poles), alive = alive,
 		count = count, of = of, pi = 1, changed = false, pruned = 0,
 		checks = 0 }
-	rs.comps = components(rs, nil)
 	return rs
+end
+
+-- Wire the surviving grid before cutting its old paths. Splitting a large
+-- live electric network after each deletion can stall the entire game.
+local function remove_redundant(rs, budget)
+	if not rs.remove_index then
+		local _, retry = layout.wire_poles(rs)
+		rs.retry_wires, rs.remove_index = retry, 1
+	end
+	for i = rs.remove_index, #rs.poles do
+		if not rs.alive[i] and rs.poles[i].e.valid then
+			if budget and rs.work >= budget * 8 then
+				rs.remove_index = i
+				return false
+			end
+			rs.poles[i].e.destroy()
+			rs.work = rs.work + 128
+		end
+	end
+	-- A temporary wire can occupy the last connection of a kept pole.
+	if rs.retry_wires then
+		local added = rs.wires_added
+		rs.wires_added = added + layout.wire_poles(rs)
+	end
+	rs.wired = true
+	return true
 end
 
 function layout.redundant_step(rs, budget)
 	local poles = rs.poles
 	local n = #poles
-	local calls = budget and math.max(1, math.floor(budget * 50 / math.max(1, n * n)))
+	rs.work = 0
 	while true do
 		if rs.pi > n then
-			if not rs.changed then
-				if not rs.wired then
-					layout.wire_poles(rs)
-					rs.wired = true
-				end
-				return true
-			end
+			if not rs.changed then return rs.wired or remove_redundant(rs, budget) end
 			rs.changed = false
 			rs.pi = 1
 		end
@@ -6952,20 +6944,14 @@ function layout.redundant_step(rs, budget)
 				if rs.count[ci] < 2 then spare = false break end
 			end
 			if spare then
-				if calls then
-					if calls <= 0 then return false end
-					calls = calls - 1
-				end
+				if budget and rs.work >= budget * 8 then return false end
+				rs.work = rs.work + 128
 				rs.checks = rs.checks + 1
-				local after = components(rs, pi)
-				if after <= rs.comps then
+				if connected(rs, rs.adj[pi], pi) then
 					rs.alive[pi] = false
-					rs.comps = after
 					for _, ci in ipairs(rs.of[pi]) do
 						rs.count[ci] = rs.count[ci] - 1
 					end
-					local e = poles[pi].e
-					if e.valid then e.destroy() end
 					rs.pruned = rs.pruned + 1
 					rs.changed = true
 				end
@@ -7036,18 +7022,20 @@ function layout.wire_poles(rs)
 		if a.i ~= b.i then return a.i < b.i end
 		return a.j < b.j
 	end)
-	local added = 0
+	local added, retry = 0, false
 	for _, ed in ipairs(edges) do
 		if find(ed.i) ~= find(ed.j) and conn[ed.i] and conn[ed.j] then
 			local ok, done = pcall(function() return conn[ed.i].connect_to(conn[ed.j]) end)
 			if ok and done then
 				union(ed.i, ed.j)
 				added = added + 1
+			else
+				retry = true
 			end
 		end
 	end
 	rs.wires_added = added
-	return added
+	return added, retry
 end
 
 function layout.clear(surface, force, area)

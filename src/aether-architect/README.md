@@ -13,10 +13,10 @@ Plan production in Factorio and generate factory blueprints from target rates.
 Requires **Factorio 2.1**. Space Age is optional.
 
 - **In game** — Open **Mods → Explore**, find [Aether Architect](https://mods.factorio.com/mod/aether-architect), and select **Install**.
-- **Manual install** — Put the [v0.7.4 mod ZIP](https://github.com/apextalyn/aether-architect/releases/download/v0.7.4/aether-architect_0.7.4.zip) in your Factorio mods folder without extracting it. Enable **Aether Architect** in **Mods → Manage**.
+- **Manual install** — Put the [v0.8.0 mod ZIP](https://github.com/apextalyn/aether-architect/releases/download/v0.8.0/aether-architect_0.8.0.zip) in your Factorio mods folder without extracting it. Enable **Aether Architect** in **Mods → Manage**.
 - **Update** — In **Mods → Updates**, select **Aether Architect** and choose **Update selected**.
 
-> **Before updating from v0.7.3**, finish or cancel running builds. The update
+> **Before updating from v0.7.4**, finish or cancel running builds. The update
 > cancels unfinished jobs without restarting them. It keeps your targets,
 > compatible settings, and any blueprints or books waiting for delivery.
 
@@ -24,9 +24,9 @@ Reopen the planner, review your settings, and restart any unfinished jobs.
 You can collect saved blueprints and books once. Older temporary surfaces
 stay untouched if the planner cannot verify ownership.
 
-To apply the v0.7.4 correction for **Reserve** set to **Off**, calculate
-the plan again and create a new blueprint. Some plans need another machine
-and more ingredients.
+To use the new rate calculations and layouts, select **Calculate** and
+create a new blueprint. Check the machine counts and supply rates before
+you build. The update leaves existing factories and blueprints unchanged.
 
 ## Plan production
 
@@ -57,6 +57,10 @@ For example, switching from 120/min to /s gives 120/s. Enter 2 to keep the origi
 | **Reserve** → **Auto** | Add spare capacity when a step needs several output belts. |
 | **Reserve** → **1 %**, **2 %**, **5 %** | Add a fixed margin. Machine counts and ingredient rates can increase. |
 | **Segments** | Split each target among identical copies. For 120 circuits/min in two segments, place two copies rated at 60/min each. |
+
+The calculation includes machine and surface effects, recipe productivity limits,
+and burner efficiency. Reserve changes the capacity and input requirements.
+Where circuit control is available, the output setting stays at your target.
 
 Supply each copy separately. Rounding can increase the total machine count.
 The build limit is **2,000 machines per copy**, including drills. For books,
@@ -108,6 +112,13 @@ and reloading the save.
    Let belts and machines fill, then measure output over several cycles.
    Allow longer for low rates, large batches, or random yields.
 
+**Returned ingredients.** A final recipe that produces an item and returns
+one ingredient can reuse that ingredient. Supply the shortfall continuously.
+If the recipe recovers the full input and no other recipe starts it, feed the
+inlet marked **Starter batch** until every machine runs. Keep the separate
+return outlet clear. Marking the ingredient **External** supplies the full
+amount and sends all returns to that outlet.
+
 **Partial blueprint.** Check the connection warnings. Some fluid connections
 or heating systems need manual work. You can also change the recipe or
 machine, or supply an intermediate product from outside.
@@ -126,6 +137,8 @@ when a compatible drill is available.
 - **One field.** Place it over the deposit and supply power. Collect all
   products on the east side before rotation. The planner reserves belt space
   for every product and counts only the requested item toward the target.
+  The estimate allows for drill unloading time. Actual output depends on
+  deposit coverage and random yields. Mining with fluid inputs is unsupported.
 - **Several fields or a mix of mining and manufacturing.** Select **Calculate**,
   review the layouts, then select **Create blueprint book**. The planner
   delivers the book when all layouts are ready. Titles and icons identify
@@ -217,6 +230,8 @@ on each step for machines without an unlocked crafting recipe.
 | `targets` | List of products with `kind` (`"item"` or `"fluid"`), prototype `name`, and positive `rate` |
 | `prefs.unit` | `"s"` (remote default), `"min"`, or `"belt"` (fluids stay per second) |
 | `prefs.belt`, `prefs.inserter` | Prototype names. The defaults are the fastest craftable belt (basic belt if none) and the standard inserter. |
+| `prefs.external` | Map product keys such as `"item/iron-plate"` to `true` for outside supply. A value of `false` keeps automatic planning. |
+| `prefs.recipe_for`, `prefs.machine_for` | Map product keys to recipe names and recipe names to machine names, respectively. |
 | `material_routing` | Omit for **Standard**, use `true` for **Use co-products** or `"auto"` for **Auto** when solving. |
 | `stamp_surface`, `origin` | A separate `LuaSurface` and coordinates such as `{x = 0, y = 0}` for builds |
 | `mode` | `"classic"` (default) or `"compact"` |
@@ -231,7 +246,10 @@ explains automatic recipe changes or fallback to **Standard**.
 as `args.blueprint`. `build` writes to that stack and returns a summary.
 `out.result` is present only when `build` calculated the plan itself.
 
-**Errors.** If the calculation fails to converge, `solve` returns `plan-unconverged`. Builds above
+**Errors.** Invalid surfaces, malformed options, and incomplete production steps
+can return `bad-args:` with details before a job enters the queue. An invalid
+target rate returns `invalid-target-rate` with the row number in `detail`.
+If the calculation fails to converge, `solve` returns `plan-unconverged`. Builds above
 2,000 machines per copy return `plan-too-big`. For `material-routing-unsupported`,
 inspect `detail.reason`. A later `material_verified == true` confirms structural
 checks only. See [how to check the result](https://github.com/apextalyn/aether-architect/blob/main/docs/MATERIAL_ROUTING.md#check-the-result).
@@ -241,6 +259,7 @@ checks only. See [how to check the result](https://github.com/apextalyn/aether-a
 Queued jobs share a temporary surface by taking turns. A synchronous `build`
 returns `stamp-surface-busy` if a job already reserves that surface. A queued
 build with `keep = true` keeps its entities and requires an exclusive reservation.
+Keep planning surfaces separate from every reserved build surface.
 `job_start_bundle` rejects `keep = true`.
 
 To receive the result, specify a registered remote function when queuing the

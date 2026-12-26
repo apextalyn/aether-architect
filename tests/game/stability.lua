@@ -5,6 +5,7 @@ local Jobs = require("__MOD__/scripts/jobs")
 local Piper = require("__MOD__/scripts/piper")
 local Supply = require("__MOD__/scripts/supply")
 local Layout = require("__MOD__/scripts/layout")
+local Metrics = require("__MOD__/scripts/metrics")
 local Protos = require("__MOD__/scripts/protos")
 local Router = require("__MOD__/scripts/router")
 local Verify = require("__MOD__/scripts/verify")
@@ -197,6 +198,153 @@ local function check_cancel_all()
 		and not Jobs.get(first) and not Jobs.get(second) and #queue == 0, #calls)
 end
 
+local function check_remote_args()
+	local api = "aether-architect"
+	local function reject(method, label, key, value)
+		local bad = shallow(args)
+		bad.result = nil
+		bad[key] = value
+		local ok, out = pcall(remote.call, api, method, bad)
+		check("reject-" .. method .. "-" .. label, ok and not out.id
+			and out.error and out.error:match("^bad%-args:"), ok and out.error or out)
+		if ok and out.id then remote.call(api, "job_cancel", out.id) end
+	end
+	for _, method in ipairs{"solve", "build", "job_start", "job_start_bundle"} do
+		reject(method, "force", "force", nil)
+		reject(method, "targets", "targets", {true})
+		reject(method, "belt", "prefs", {belt = "steel-chest"})
+	end
+	reject("solve", "sparse", "targets", {args.targets[1], [3] = args.targets[1]})
+	reject("solve", "inserter", "prefs", {inserter = "missing-inserter"})
+	reject("solve", "external-value", "prefs", {external = {["item/iron-plate"] = "false"}})
+	reject("solve", "machine-value", "prefs", {machine_for = {["iron-plate"] = {}}})
+	reject("solve", "recipe-key", "prefs", {recipe_for = {"iron-plate"}})
+	reject("job_start", "callback", "on_done", {interface = "stability"})
+	reject("job_start", "keep", "keep", "false")
+	reject("job_start", "infinite", "origin", {x = math.huge, y = 0})
+	reject("job_start", "nan", "origin", {x = 0, y = 0/0})
+	reject("job_start", "outside", "origin", {x = -1000001, y = 0})
+	reject("build", "extent", "origin", {x = 999999, y = 0})
+	for _, method in ipairs{"build", "job_start", "job_start_bundle"} do
+		reject(method, "step", "result", {steps = {true}})
+		reject(method, "incomplete-step", "result", {steps = {{count = 1}}})
+		local stale = shallow(args.result.steps[1])
+		stale.machine = "steel-chest"
+		reject(method, "wrong-machine", "result", {steps = {stale}})
+		stale = shallow(args.result.steps[1])
+		stale.item = "item/copper-cable"
+		reject(method, "wrong-product", "result", {steps = {stale}})
+		reject(method, "count", "result", {steps = {{count = 2001}, {count = -2}}})
+	end
+	local inv = game.create_inventory(1)
+	local bp = inv[1]
+	assert(bp.set_stack("blueprint"))
+	bp.set_blueprint_entities{{name = "steel-chest", entity_number = 1, position = {0.5, 0.5}}}
+	local original = bp.export_stack()
+	reject("build", "nonempty", "blueprint", bp)
+	check("preserve-supplied-blueprint", bp.export_stack() == original)
+	inv.destroy()
+	reject("build", "fake", "blueprint", {})
+	check("reject-before-stamp", clean_area() == 0 and #remote.call(api, "jobs") == 0)
+
+	local sentinel = assert(lab.create_entity{name="steel-chest", position={96.5, 96.5}, force=force})
+	local direct = shallow(args)
+	direct.result, direct.targets = nil, {{name = "iron-gear-wheel", rate = "60"}}
+	direct.prefs = {unit = "min", belt = "transport-belt", inserter = "fast-inserter",
+		external = {["item/iron-plate"] = false}}
+	local internal = remote.call(api, "solve", direct)
+	check("explicit-false-keeps-production", internal.missing and not internal.missing["item/iron-plate"])
+	direct.prefs.external["item/iron-plate"] = true
+	direct.material_routing = "auto"
+	direct.clear_area, direct.created = {{96, 96}, {97, 97}}, {}
+	local built = remote.call(api, "build", direct)
+	check("remote-ignores-candidate-controls", built.result and built.plan.routing_issues.belt_network == 0
+		and sentinel.valid and clean_area() == 1, built.error)
+	-- A stale plan can fail during placement, after the first machines are standing.
+	direct.result = built.result
+	local step = direct.result.steps[1]
+	step.crafts_per_sec = 15
+	reject("job_start", "inconsistent-rate", "result", direct.result)
+	step.crafts_per_machine = 15
+	for _, mode in ipairs{"classic", "compact"} do
+		direct.mode, direct.keep = mode, true
+		local failed = remote.call(api, "build", direct)
+		check("sync-failure-cleans-" .. mode, failed.error and sentinel.valid and clean_area() == 1, failed.error)
+	end
+	if sentinel.valid then sentinel.destroy() end
+	direct.targets[1].rate = 1e-12
+	local tiny = remote.call(api, "solve", direct)
+	check("no-empty-plan", tiny.error == "target-unavailable" or tiny.steps and tiny.steps[1], tiny.error)
+end
+
+local function check_spatial_searches()
+	-- Compare the indexed searches with complete pairwise tests. Include
+	-- negative coordinates, unequal reach, off-grid centres and wide boxes.
+	local poles, boxes, machines, belts = {}, {}, {}, {}
+	for i=1,80 do
+		local x,y = (i%10-5)*4, (math.floor(i/10)-4)*8
+		poles[i] = {x=x, y=y, reach=6+i%9, supply=2+i%4}
+		boxes[i] = {x0=x-3, x1=x+i%6, y0=y-2, y1=y+i%5}
+		machines[i] = {x=x+0.5+(i%3)*0.004, y=y+0.5, w=2+i%3, h=2+i%5, r=math.floor(i%10/3)}
+		if i%2==0 then belts[Protos.tile_key(x,y+4)] = true end
+	end
+	local count, served = Protos.pole_coverage(poles, boxes)
+	local graph = Protos.pole_graph(poles)
+	local expected, symmetry = {}, 0
+	for i,p in ipairs(poles) do
+		local neighbours, coverage, m, score = {}, 0, machines[i], 0
+		for j,q in ipairs(poles) do
+			if i~=j and (p.x-q.x)^2+(p.y-q.y)^2<=math.min(p.reach,q.reach)^2 then
+				neighbours[#neighbours+1]=j
+			end
+			local b = boxes[j]
+			if math.max(b.x0-p.x,p.x-b.x1,b.y0-p.y,p.y-b.y1)<=p.supply then
+				coverage=coverage+1
+				expected[j]=(expected[j] or 0)+1
+			end
+			local o = machines[j]
+			if i~=j and o.r==m.r then
+				local dx,dy=math.abs(o.x-m.x),math.abs(o.y-m.y)
+				if dx<0.01 and dy>0.01 and dy<=2*m.h+4
+					and belts[Protos.tile_key(math.floor(m.x),math.floor((m.y+o.y)/2))] then score=1 end
+				if dy<0.01 and dx>=m.w-0.01 and dx<=m.w+3.01 then score=math.max(score,0.5) end
+			end
+		end
+		assert(table.concat(neighbours,",")==table.concat(graph[i],",") and #served[i]==coverage)
+		symmetry=symmetry+score
+	end
+	for i=1,#boxes do assert(count[i]==expected[i]) end
+	check("power-coverage-and-symmetry-match-exhaustive-search",
+		symmetry>0 and Metrics.symmetry(machines,belts)==symmetry, symmetry)
+end
+
+local function check_pole_pruning()
+	-- Two paths between clients, a mandatory relay and an unused branch.
+	local function run(adj, budget)
+		local ps = {adj=adj, poles={}, alive={}, useful={[1]=true, [5]=true},
+			pi=1, checks=0, pruned=0}
+		for i=1,#adj do
+			ps.alive[i] = true
+			ps.poles[i] = {e={destroy=function() assert(not ps.alive[i]) end}}
+		end
+		local slices=1
+		while not Layout.prune_step(ps, budget) do
+			slices=slices+1
+			assert(slices <= #adj+1)
+		end
+		return ps, slices
+	end
+	local graph = {{2,3},{1,4},{1,4},{2,3,5,6},{4},{4,7},{6}}
+	local whole = run(graph)
+	local sliced, slices = run(graph, 1)
+	check("pole-prune-keeps-relay", whole.pruned==3 and whole.alive[3] and whole.alive[4]
+		and not whole.alive[2] and not whole.alive[6] and not whole.alive[7])
+	check("pole-prune-slice-equivalence", slices>1
+		and helpers.table_to_json(whole.alive)==helpers.table_to_json(sliced.alive), slices)
+	local broken = run({{2},{1,3},{2,4},{3},{}}, 1)
+	check("pole-prune-preserves-disconnected-grid", broken.pruned==0)
+end
+
 local function setup()
 	force = game.create_force("stability")
 	force.research_all_technologies()
@@ -228,6 +376,9 @@ local function setup()
 	end
 	args.result = result
 	check_cancel_all()
+	check_remote_args()
+	check_spatial_searches()
+	check_pole_pruning()
 	report.factorio = script.active_mods.base
 	report.mod_version = script.active_mods["aether-architect"]
 	check("mod-version", remote.call("aether-architect", "version") == report.mod_version)
@@ -312,6 +463,22 @@ local function setup()
 	local geometry = Layout.geometry(rails.result.steps, ctx)
 	check("compact-external-spur-in-bounds", geometry.geos[1].spur and geometry.top >= 1, geometry.top)
 
+	-- At the shared limit, whole machines must fit each reserved lane.
+	local smelt = shallow(args)
+	smelt.targets = {{kind="item", name="iron-plate", rate=75000}}
+	smelt.prefs = {unit="min", belt="transport-belt", inserter="fast-inserter",
+		external={["item/iron-ore"]=true}, recipe_for={["item/iron-plate"]="iron-plate"},
+		machine_for={["iron-plate"]="electric-furnace"}}
+	smelt.result = assert(P.solve(smelt))
+	local full = P.compact_ctx(smelt, {inner=36, u=0.95, lanes=true, chan={profile="one"}})
+	local packed = Layout.geometry(smelt.result.steps, full)
+	local total, max_row = 0, 0
+	for _, row in ipairs(packed.rows[1]) do
+		total, max_row = total + row, math.max(max_row, row)
+	end
+	check("compact-whole-lanes-at-limit", total == P.MAX_PLAN_MACHINES and full.max_extra == 0
+		and max_row == 11 and not packed.extra, {total, max_row})
+
 	-- A narrow, off-grid rectangle must not generate a square around its center.
 	local chunks, requests = {}, 0
 	local scratch = {
@@ -345,6 +512,7 @@ local function setup()
 	segment_args.prefs.surplus = "5"
 	local reserve = assert(P.solve(segment_args))
 	check("rate-headroom", reserve.steps[1].count == 15
+		and math.abs(reserve.steps[1].base_crafts - segment.steps[1].crafts_per_sec) < 1e-9
 		and math.abs(reserve.steps[1].crafts_per_sec / segment.steps[1].crafts_per_sec - 1.05) < 1e-9)
 	for _, invalid_segments in ipairs{2.5, 0, -1, "2", true, math.huge, -math.huge, 0/0} do
 		segment_args.prefs.segments = invalid_segments
@@ -379,6 +547,19 @@ local function setup()
 	impostor.stamp_surface = {valid = true, object_name = "LuaSurface", index = lab.index}
 	local bad_surface = remote.call("aether-architect", "job_start", impostor)
 	check("reject-surface-lookalike", bad_surface.error and not bad_surface.id and sentinel.valid)
+	local bs = P.build_begin(args)
+	repeat P.build_step(args, bs, {}) until bs.stage == "stamp"
+	for _, mode in ipairs{"classic", "compact"} do
+		local early = shallow(args)
+		early.mode = mode
+		local id = assert(Jobs.start{owner = "remote", args = early})
+		local job = Jobs.get(id)
+		if mode == "classic" then job.bs = bs else job.engine.p4 = {bs = bs} end
+		job.force_ref = game.forces.player
+		local _, gone = Jobs.live_args(job)
+		check("reject-reused-force-" .. mode, gone == "the force is gone")
+		check("cancel-before-stamp-" .. mode, Jobs.cancel(id, "remote") and sentinel.valid)
+	end
 	local old_gui = assert(Jobs.start{owner = "gui", player_index = 713, args = args})
 	local old = Jobs.get(old_gui)
 	old.stamp_ref = nil
@@ -405,6 +586,19 @@ local function setup()
 
 	local item = "item/iron-plate"
 	local head = { x = 5, y = 5 }
+	local function output_slices(rate)
+		local route = {surface=lab, force=force, fast=true, targets={item},
+			area={left_top={x=0,y=0},right_bottom={x=15,y=15}},
+			belt_set=Protos.belt_set(Protos.buildable_items(force),"transport-belt"),
+			plan={flows={[item]={sources={{head=head,cells={head},rate=rate}}}},sinks={},blocked={}}}
+		local state, slices = Router.route_begin(route), 0
+		while not state.done do
+			Router.route_pass(route, state, 16)
+			slices = slices + 1
+		end
+		return slices
+	end
+	check("skip-empty-output-trunks", output_slices(1500) == output_slices(15))
 	local blocked = Router.route{
 		surface = lab, force = force, build = "real",
 		area = { left_top = { x = 0, y = 0 }, right_bottom = { x = 15, y = 15 } },
@@ -488,6 +682,21 @@ local function setup()
 	params.plan.pipe_sinks = {{x=3,y=7,fluid="water"}}
 	local routed = Piper.route(params)
 	check("multi-header-route", #routed.unpiped == 0 and routed.failed == 0)
+	local function pipe_path(clear)
+		local path = {}
+		for _,e in pairs(lab.find_entities_filtered{area=params.area,type={"pipe","pipe-to-ground"}}) do
+			path[#path+1] = string.format("%s %g %g %d",e.name,e.position.x,e.position.y,e.direction)
+			if clear and e~=fluid_fixture[1] and e~=fluid_fixture[2] and e~=fluid_fixture[3] then e.destroy() end
+		end
+		table.sort(path)
+		return table.concat(path,";")
+	end
+	local expected = pipe_path(true)
+	local resumed = Piper.route_begin(params)
+	local passes = 1
+	while not Piper.route_step(params, resumed, 2) do passes=passes+1 end
+	check("multi-header-sliced-path", passes>1 and expected==pipe_path(false)
+		and resumed.res.failed==0 and #resumed.res.unpiped==0, passes)
 	stage = "fluid-check"
 end
 
@@ -538,6 +747,18 @@ local function start_overlap()
 		assert(started.id, started.error)
 		overlap.ids[i] = started.id
 	end
+	local other = game.create_surface("stability-other")
+	local cross = shallow(args)
+	cross.plan_surface, cross.stamp_surface = lab, other
+	for _, method in ipairs{"solve", "build", "job_start"} do
+		local out = remote.call("aether-architect", method, cross)
+		check("protect-active-stamp-" .. method, out.error == "stamp-surface-busy", out.error)
+	end
+	cross.plan_surface, cross.stamp_surface = other, args.plan_surface
+	local busy = remote.call("aether-architect", "job_start", cross)
+	check("protect-active-plan", busy.error == "stamp-surface-busy", busy.error)
+	if busy.id then remote.call("aether-architect", "job_cancel", busy.id) end
+	game.delete_surface(other)
 	local blocked = remote.call("aether-architect", "build", args)
 	check("sync-build-protects-queued-surface", blocked.error == "stamp-surface-busy", blocked.error)
 end
@@ -649,6 +870,21 @@ local function start_heat()
 	job.targets = { { kind = "item", name = "lithium-plate", rate = 12 } }
 	job.prefs = shallow(args.prefs)
 	job.prefs.external = { ["item/lithium"] = true }
+	for _, trial in ipairs{
+		{"lithium-plate", {["item/holmium-plate"] = true, ["fluid/ammonia"] = true,
+			["fluid/lithium-brine"] = true}},
+		{"ice-platform", {["item/ice"] = true, ["fluid/ammonia"] = true}},
+	} do
+		local multi = shallow(job)
+		multi.prefs = shallow(job.prefs)
+		multi.prefs.external = trial[2]
+		multi.targets = {{kind = "item", name = trial[1], rate = 36}}
+		local result = remote.call("aether-architect", "build", multi)
+		local network = result.plan and result.plan.heat
+		check("heat-rows-" .. trial[1], network and not network.error and network.pipes > 0
+			and #network.ports > 0 and result.plan.routing_issues.belts == 0
+			and result.plan.routing_issues.fluids == 0 and clean_area() == 0, result.error)
+	end
 	local pipe = force.recipes["heat-pipe"]
 	local enabled = pipe.enabled
 	pipe.enabled = false
@@ -721,6 +957,12 @@ local function start_fallback()
 	job.on_done = { interface = "stability", func = "done" }
 	-- Fault-injection modes are internal to the test harness.
 	job.result = assert(P.solve(job))
+	local cable
+	for _, step in ipairs(job.result.steps) do
+		if step.item == "item/copper-cable" then cable = step end
+	end
+	check("dependent-branches-share-input", cable and cable.count == math.ceil(cable.crafts_per_sec / cable.crafts_per_machine),
+		cable and cable.count)
 	local id, err = Jobs.start{owner = "remote", args = job,
 		on_done = job.on_done, blueprint_out = true}
 	check("compact-fallback-start", id, err)
@@ -858,10 +1100,13 @@ local function check_mining()
 	else
 		local inv = game.create_inventory(1)
 		assert(inv[1].import_stack(out.blueprint) == 0)
-		local drills = 0
+		local drills, turns = 0, 0
 		for _, e in pairs(inv[1].get_blueprint_entities()) do
-			if prototypes.entity[e.name].type == "mining-drill" then drills = drills + 1 end
+			local kind = prototypes.entity[e.name].type
+			if kind == "mining-drill" then drills = drills + 1 end
+			if kind == "transport-belt" and e.direction ~= defines.direction.east then turns = turns + 1 end
 		end
+		check("mine-direct-collectors-" .. m.mode, #out.field.exits == 50 and turns == 0, turns)
 		local chunks = 0
 		for _ in m.surface.get_chunks() do chunks = chunks + 1 end
 		check("mine-bounded-chunks-" .. m.mode, chunks < 400, chunks)
@@ -944,10 +1189,9 @@ local function run_cancel()
 	job.mode = "classic"
 	job.blueprint_out = false
 	job.on_done = { interface = "stability", func = "done" }
-	-- a deliberately invalid plan: build_begin must fail and the job must
-	-- be removed instead of erroring every tick
-	job.result = { missing = {}, steps = { { kind = "factory", count = 1,
-		machine = "no-such-machine", recipe = "no-such-recipe" } } }
+	-- The origin is legal but the measured build crosses the map edge.
+	-- A build_begin error must retire the job and notify its owner once.
+	job.origin = {x = 999999, y = 0}
 	local id = remote.call("aether-architect", "job_start", job)
 	check("init-start", id and id.id, id and id.error)
 	if not (id and id.id) then finish() end
@@ -968,6 +1212,7 @@ local function start_refusal()
 	-- A precomputed multi-output plan without a routable fluid ledger.
 	job.result = { flow_v = 1, missing = {}, material_flows = {}, steps = {
 		{ kind = "factory", count = 1, machine = "oil-refinery",
+			crafts_per_sec = 0.1, crafts_per_machine = 0.2,
 			recipe = "advanced-oil-processing", item = "fluid/petroleum-gas" },
 	} }
 	local started = remote.call("aether-architect", "job_start", job)

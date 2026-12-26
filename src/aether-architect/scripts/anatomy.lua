@@ -23,16 +23,6 @@ local function key(kind, name)
 	return kind .. "/" .. name
 end
 
--- Expected item yield before machine productivity.
-local function expected_amount(product)
-	local amount = product.amount or ((product.amount_min + product.amount_max) / 2)
-	amount = amount * protos.product_probability(product)
-	if product.extra_count_fraction then
-		amount = amount + product.extra_count_fraction
-	end
-	return amount
-end
-
 -- Give chest spoilage a synthetic recipe so the slot model can treat it
 -- like an ordinary step with one input and one output.
 local function step_recipe(step)
@@ -51,15 +41,15 @@ end
 -- return, move external ingredients to belt rows, and add burner fuel.
 -- `ext` identifies external ingredients. A missing lookup treats all
 -- ingredients as produced in the plan.
-local function belt_items(proto, catalyst, ext)
+local function belt_items(proto, catalyst, ext, prime_input)
 	local items = {}
 	for _, ing in pairs(proto.ingredients) do
 		if ing.type == "item" then
 			if not (catalyst and ing.name == catalyst.name) then
 				items[#items + 1] = { name = ing.name, amount = ing.amount }
-			elseif catalyst.partial then
+			elseif catalyst.partial or ing.name == prime_input or (ext and ext(ing.name)) then
 				items[#items + 1] = { name = ing.name,
-					amount = ing.amount - catalyst.back }
+					amount = ing.amount - catalyst.repick }
 			end
 		end
 	end
@@ -71,7 +61,7 @@ local function belt_items(proto, catalyst, ext)
 	-- step_geometry — raw items get loader-fed belts, not spur chests)
 	if #items >= 3 and ext then
 		local function ext3(i)
-			return ext(items[i].name) ~= nil
+			return items[i].name == prime_input or ext(items[i].name)
 		end
 		if ext3(3) then
 			if not ext3(2) then
@@ -87,7 +77,7 @@ end
 -- Burner fuel as a belt item: one craft's share of fuel, or nil. `fuel` is
 -- the step's { name, per_craft } when the caller has a stamped step; a
 -- bare (proto, machine) caller (pricing) derives the same numbers here.
-local function fuel_item(step, proto, machine, fuel_of)
+local function fuel_item(step, proto, machine, fuel_of, global)
 	local fuel = step and step.fuel
 	if fuel then
 		if fuel.per_craft and fuel.per_craft > 0 then
@@ -99,7 +89,7 @@ local function fuel_item(step, proto, machine, fuel_of)
 	local f = fuel_of(machine)
 	if not f then return nil end
 	return { name = f.name,
-		amount = protos.energy_per_craft(proto, machine) / f.fuel_value }
+		amount = protos.energy_per_craft(proto, machine, global) / f.fuel_value }
 end
 
 -- A fluid product leaves through a pipe. Add an output inserter only
@@ -131,11 +121,11 @@ function anatomy.slots(step, ctx)
 	local inserter = ctx.inserter or INSERTER
 	local ips = ctx.ins_ips
 	local long_ips = ctx.long_ips or ips
-	local catalyst = step.kind ~= "spoil" and protos.catalyst_of(proto) or nil
+	local catalyst = protos.return_pickup(proto, step)
 	local ext = ctx.externals and function(name)
 		return ctx.externals[key("item", name)] ~= nil
 	end or nil
-	local items = belt_items(proto, catalyst, ext)
+	local items = belt_items(proto, catalyst, ext, step.prime_input)
 	local fuel = fuel_item(step, proto, prototypes.entity[step.machine], nil)
 	if fuel then items[#items + 1] = fuel end
 	-- a packed row the stamp re-ordered (junction.ings_order)
@@ -187,11 +177,11 @@ function anatomy.slots(step, ctx)
 	end
 
 	local out_items
-	for _, p in pairs(proto.products) do
+	for i, p in ipairs(proto.products) do
 		if p.type == "item" then
 			out_items = out_items or {}
 			out_items[#out_items + 1] = { name = p.name,
-				amount = expected_amount(p) }
+				amount = protos.product_amount(proto, i, p, step.productivity) }
 		end
 	end
 	-- S11: the fused P's product leaves through the d-column stacks -
@@ -245,10 +235,12 @@ function anatomy.context(params)
 	return {
 		ips = ips,
 		output_ips = params.output_ips or ips,
+		output_swings = params.output_swings,
 		long_ips = params.long_ips or ips,
-		missing = params.missing or {},
+		outside = params.outside,
 		fuel_of = params.fuel_of,
 		force = params.force,
+		global = params.global,
 		belt_input = params.belt_input,
 		-- The layout decides whether each candidate can share the far belt.
 		-- Keep the same solver estimates for candidates that share it and those
@@ -257,22 +249,20 @@ function anatomy.context(params)
 end
 
 -- Estimate one machine's sustainable crafts per second from the slot model.
-function anatomy.eff_crafts(proto, machine, anat)
-	local cap = protos.machine_speed(machine) / proto.energy
+function anatomy.eff_crafts(proto, machine, anat, step)
+	local cap = protos.machine_speed(machine, anat.global) / proto.energy
 	local ips = anat.ips
 	if not ips then return cap end
 	local long_ips = anat.long_ips or ips
-	local catalyst = protos.catalyst_of(proto)
+	local productivity = protos.prod_bonus(proto, machine, anat.force, anat.global)
+	local catalyst
+	if step then catalyst = protos.return_pickup(proto, step)
+	else catalyst = protos.catalyst_of(proto, productivity) end
 	if catalyst then cap = math.min(cap, ips / catalyst.repick) end
-	local ext = anat.missing and function(name)
-		return anat.missing[key("item", name)] ~= nil
-	end or nil
-	local items = belt_items(proto, catalyst, ext)
-	local fuel = fuel_item(nil, proto, machine, anat.fuel_of)
+	local items = belt_items(proto, catalyst, anat.outside, step and step.prime_input)
+	local fuel = fuel_item(nil, proto, machine, anat.fuel_of, anat.global)
 	if fuel then items[#items + 1] = fuel end
-	local extended = not catalyst and not fuel and protos.extended_feeds(proto, machine, items, function(name)
-		return ext and ext(name)
-	end)
+	local extended = not catalyst and not fuel and protos.extended_feeds(proto, machine, items, anat.outside)
 	-- Use per-ingredient caps in the solver. The layout and verifier check the
 	-- combined demand separately if they put both ingredients on the far belt.
 	-- ingredient 1: near belt (configured inserter); 2: far belt
@@ -282,10 +272,24 @@ function anatomy.eff_crafts(proto, machine, anat)
 		local long = i == 2 or (extended and i == 3)
 		local through = long and long_ips or ips
 		through = anat.belt_input(through, (extended and i == 3) and 2 or i, ing.name)
-		cap = math.min(cap, through / ing.amount)
+		if ing.amount > 0 then cap = math.min(cap, through / ing.amount) end
 	end
-	local out_items = protos.item_output(proto, protos.prod_bonus(proto, machine, anat.force))
-	if out_items > 0 then cap = math.min(cap, anat.output_ips / out_items) end
+	if catalyst and anat.output_swings and #proto.products > 1 then
+		-- A loop must return its ingredient before the next cycle can rely on
+		-- it. One swing cannot carry both the return and a different product.
+		local time = 0
+		for i, product in ipairs(proto.products) do
+			if product.type == "item" then
+				local amount = protos.product_amount(proto, i, product, productivity)
+				local swings = math.min(amount, protos.product_probability(product))
+				time = time + math.max(amount / anat.output_ips, swings / anat.output_swings)
+			end
+		end
+		if time > 0 then cap = math.min(cap, 1 / time) end
+	else
+		local out_items = protos.item_output(proto, productivity)
+		if out_items > 0 then cap = math.min(cap, anat.output_ips / out_items) end
+	end
 	return cap
 end
 
@@ -305,7 +309,7 @@ local function audit_record(sl, ctx, ents_by_tile)
 			return "bulk class not the planned one"
 		end
 		if ents_by_tile then
-			local e = ents_by_tile[sl.x .. ":" .. sl.y]
+			local e = ents_by_tile[protos.tile_key(sl.x, sl.y)]
 			if e and e.name ~= ctx.plan.bulk_info.name then
 				return "bulk class not the planned one"
 			end
@@ -317,7 +321,7 @@ local function audit_record(sl, ctx, ents_by_tile)
 		end
 	end
 	if ents_by_tile then
-		local e = ents_by_tile[sl.x .. ":" .. sl.y]
+		local e = ents_by_tile[protos.tile_key(sl.x, sl.y)]
 		if not e then return "missing" end
 		if e.name ~= sl.name then return "wrong inserter " .. e.name end
 	end
@@ -403,11 +407,11 @@ function anatomy.audit(step, ctx)
 		ents_by_tile = {}
 		for _, e in ipairs(ctx.surface.find_entities_filtered{
 			area = ctx.area, type = "inserter" }) do
-			ents_by_tile[math.floor(e.position.x) .. ":"
-				.. math.floor(e.position.y)] = e
+			ents_by_tile[protos.tile_key(math.floor(e.position.x), math.floor(e.position.y))] = e
 		end
 	end
 	local configured = ctx.inserter or INSERTER
+	local far = model.far
 	local far_exempt = ctx.ins_ips == nil or ctx.long_ips == nil
 		or ctx.ins_ips >= ctx.long_ips
 	for _, sl in ipairs(rec) do
@@ -425,10 +429,10 @@ function anatomy.audit(step, ctx)
 			end
 		end
 		-- The far inserter must move both ingredients at their combined rate.
-		if not why and sl.kind == "far" and model.far and model.far.pack
+		if not why and sl.kind == "far" and far and far.pack
 			and ctx.ins_ips then
 			local ips = protos.inserter_throughput(sl.name, ctx.force)
-			local need = model.far.pack
+			local need = far.pack
 				* (step.crafts_per_sec or 0)
 				/ math.max(1, step.count or 1)
 			if not ips or ips + 1e-9 < need then

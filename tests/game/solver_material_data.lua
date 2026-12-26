@@ -49,6 +49,10 @@ recipe(cz, {slot(cd, 1)}, {slot(cz, 1), slot(cb, 2)})
 local recovered = "aether-solver-recovery"
 item(recovered)
 recipe(recovered, {slot("copper-ore", 2)}, {slot(recovered, 1), slot("copper-ore", 1)})
+definitions[#definitions + 1] = {
+	type = "recipe", name = recovered .. "-seed", energy_required = 1, enabled = false,
+	ingredients = {slot("iron-ore", 1)}, results = {slot("copper-ore", 1)}, main_product = "copper-ore",
+}
 
 local ore, side = "aether-solver-ore", "aether-solver-ore-side"
 item(ore); item(side)
@@ -56,6 +60,28 @@ local deposit = table.deepcopy(data.raw.resource["iron-ore"])
 deposit.name, deposit.autoplace = ore, nil
 deposit.minable = {mining_time = 1, results = {slot(ore, 1), slot(side, 3)}}
 definitions[#definitions + 1] = deposit
+
+local varied, fixed = ore .. "-varied", ore .. "-fixed"
+item(varied); item(fixed)
+local mixed = table.deepcopy(deposit)
+mixed.name = varied
+mixed.minable.results = {
+	{type = "item", name = varied, amount_min = 0, amount_max = 2,
+		extra_count_fraction = 0.5, ignored_by_productivity = 1},
+	{type = "item", name = fixed, amount = 0, extra_count_fraction = 1, ignored_by_productivity = 1},
+}
+definitions[#definitions + 1] = mixed
+
+local drill_name = "aether-solver-rectangular-drill"
+local drill = table.deepcopy(data.raw["mining-drill"]["electric-mining-drill"])
+drill.name, drill.minable.result, drill.mining_speed = drill_name, drill_name, 0.25
+drill.collision_box, drill.selection_box = {{-1.4, -2.4}, {1.4, 2.4}}, {{-1.5, -2.5}, {1.5, 2.5}}
+drill.vector_to_place_result, drill.input_fluid_box = {0.8, -2.85}, nil
+local drill_item = table.deepcopy(data.raw.item["electric-mining-drill"])
+drill_item.name, drill_item.place_result = drill_name, drill_name
+definitions[#definitions + 1] = drill
+definitions[#definitions + 1] = drill_item
+recipe(drill_name, {slot("iron-plate", 1)}, {slot(drill_name, 1)})
 
 -- The more attractive item-only route just moves the same fluid in a loop.
 local fluid_name = "aether-solver-cycle-tonic"
@@ -86,6 +112,8 @@ local function add_recipe(name, main, ingredients, products, liquid)
 		categories = liquid and {"chemistry"} or nil,
 	}
 end
+
+add_recipe(loop_a .. "-alternate", loop_a, {slot("copper-plate", 1)}, {slot(loop_a, 1)})
 
 for _, variant in ipairs{"early", "late"} do
 	local p = "aether-solver-branch-" .. variant .. "-"
@@ -175,6 +203,7 @@ local function assembly(name, category, speed, slots, fixed, burner)
 	definitions[#definitions + 1] = clone
 	definitions[#definitions + 1] = placing
 	recipe(name, {slot("iron-plate", 1)}, {slot(name, 1)})
+	return clone
 end
 
 for _, p in ipairs{"aether-solver-capacity-", "aether-solver-different-"} do
@@ -194,6 +223,23 @@ for _, p in ipairs{"aether-solver-capacity-", "aether-solver-different-"} do
 	assembly("ap-calib-" .. p .. "wide", p .. "category", 2, 2)
 end
 
+local boxes = "aether-solver-capacity-"
+local wet = assembly(boxes .. "wet", boxes .. "category", 1, 1)
+wet.fluid_boxes = table.deepcopy(data.raw["assembling-machine"]["chemical-plant"].fluid_boxes)
+local indexed = liquid("water", 2)
+indexed.fluidbox_index = 2
+for _, spec in ipairs{
+	{"inputs", {liquid("water", 2), liquid("crude-oil", 1)}, {}},
+	{"indexed", {indexed}, {}},
+	{"outputs", {slot("iron-plate", 1)}, {liquid("water", 1), liquid("steam", 1)}},
+} do
+	local name = boxes .. spec[1]
+	item(name)
+	table.insert(spec[3], slot(name, 1))
+	definitions[#definitions + 1] = {type = "recipe", name = name, main_product = name, enabled = true,
+		categories = {boxes .. "category"}, ingredients = spec[2], results = spec[3]}
+end
+
 local burn = "aether-solver-burn-"
 local fuel = table.deepcopy(data.raw.item.coal)
 fuel.name, fuel.fuel_value, fuel.fuel_categories = burn .. "fuel", "1MJ", {burn .. "category"}
@@ -207,6 +253,11 @@ definitions[#definitions + 1] = {type = "recipe", name = burn .. "product", enab
 	energy_required = 1, categories = {burn .. "crafting"},
 	ingredients = {slot("copper-plate", 1)}, results = {slot(burn .. "product", 1)}}
 assembly(burn .. "machine", burn .. "crafting", 1, 2, nil, burn .. "category")
+local bounded = assembly(burn .. "bounded", burn .. "crafting", 0.5, 2, nil, burn .. "category")
+bounded.energy_source.effectivity = 0.5
+bounded.effect_receiver = {base_effect = {speed = -0.25, consumption = -0.5, productivity = 0.25},
+	speed_limits = {low = -0.5}, productivity_limits = {high = 0.5}}
+effects[#effects + 1] = {type = "change-recipe-productivity", recipe = burn .. "product", change = 0.25}
 
 local research = table.deepcopy(data.raw.technology.automation)
 research.name = "aether-solver-productivity"

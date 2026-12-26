@@ -197,7 +197,7 @@ class CommandLine(unittest.TestCase):
                       patch("factorio.subprocess.Popen") as launch):
                     create.return_value.returncode = 0
                     launch.return_value.poll.return_value = 0
-                    run_harness(work, work, mods, harness_name="fixture", harness_title="Fixture",
+                    result, *_ = run_harness(work, work, mods, harness_name="fixture", harness_title="Fixture",
                                 harness_dependency="aether-architect", test_source="",
                                 report_name=report.name, ticks=1, locale=locale,
                                 space_age=locale is not None, extra_mods=("fixture-addon",))
@@ -214,11 +214,14 @@ class CommandLine(unittest.TestCase):
                 if locale is None:
                     create.assert_called_once()
                     self.assertIn("--create", create.call_args.args[0])
+                    argv = create.call_args.args[0]
+                    self.assertEqual(int(argv[argv.index("--map-gen-seed") + 1]), result["map_gen_seed"])
                     self.assertNotIn("--disable-audio", create.call_args.args[0])
                     self.assertIn("--benchmark", command)
                     self.assertNotIn("--disable-audio", command)
                 else:
                     create.assert_not_called()
+                    self.assertNotIn("map_gen_seed", result)
                     self.assertIn("--load-scenario", command)
                     self.assertIn("--disable-audio", command)
 

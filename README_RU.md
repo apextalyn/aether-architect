@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/apextalyn/aether-architect/releases/tag/v0.7.4"><img src="assets/release-badge.svg" alt="Выпуск v0.7.4"></a>
+  <a href="https://github.com/apextalyn/aether-architect/releases/tag/v0.8.0"><img src="assets/release-badge.svg" alt="Выпуск v0.8.0"></a>
   <a href="#установка"><img src="assets/factorio-badge.svg" alt="Factorio 2.1"></a>
   <a href="LICENSE"><img src="assets/license-badge.svg" alt="Лицензия кода MIT"></a>
 </p>
@@ -44,15 +44,15 @@
 Требуется **Factorio 2.1**. Дополнение Space Age необязательно.
 
 - **В игре** — Откройте **Моды → Просмотр и установка**, найдите [Aether Architect](https://mods.factorio.com/mod/aether-architect) и нажмите **Установить**.
-- **Вручную** — Поместите [ZIP мода v0.7.4](https://github.com/apextalyn/aether-architect/releases/download/v0.7.4/aether-architect_0.7.4.zip) в папку модов Factorio без распаковки. Включите **Aether Architect** в меню **Моды → Управление**.
+- **Вручную** — Поместите [ZIP мода v0.8.0](https://github.com/apextalyn/aether-architect/releases/download/v0.8.0/aether-architect_0.8.0.zip) в папку модов Factorio без распаковки. Включите **Aether Architect** в меню **Моды → Управление**.
 - **Обновление** — В меню **Моды → Обновления** отметьте **Aether Architect** и нажмите **Обновить выбранные**.
 
-> **Перед обновлением с v0.7.3** завершите или отмените текущие задания.
+> **Перед обновлением с v0.7.4** завершите или отмените текущие задания.
 > Незавершённые задания отменяются и не запускаются заново. Цели, совместимые
 > настройки и ожидающие выдачи чертежи и книги сохраняются.
 
-[Заметки к релизу (англ.)](docs/releases/0.7.4.md) ·
-[Руководство для v0.7.4](https://github.com/apextalyn/aether-architect/blob/v0.7.4/src/aether-architect/README_RU.md) ·
+[Заметки к релизу (англ.)](docs/releases/0.8.0.md) ·
+[Руководство для v0.8.0](https://github.com/apextalyn/aether-architect/blob/v0.8.0/src/aether-architect/README_RU.md) ·
 [Журнал изменений (англ.)](src/aether-architect/changelog.txt)
 
 ## Использование

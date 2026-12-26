@@ -3,7 +3,7 @@ local protos = require("scripts.protos")
 local supply = require("scripts.supply")
 local rate = {}
 
-local MIN_PERIOD, MAX_PERIOD = 600, 36000
+local MAX_PERIOD = 36000
 local CLOCK = { type = "virtual", name = "signal-T" }
 local wire = defines.wire_connector_id
 local direction = defines.direction
@@ -54,7 +54,20 @@ local function hits_protected(e, cells)
 	return false
 end
 
-local function add_clock(surface, create, area, force, machine, period, on_ticks, global_power, protected)
+-- Round the period down so tick quantization never underprovisions a target.
+local function clock_cycle(duty)
+	local on = math.max(1, math.floor(MAX_PERIOD * duty + 1e-9))
+	return math.min(MAX_PERIOD, math.floor(on / duty + 1e-9)), on
+end
+
+local function enable_clock(machine, reset, on_ticks)
+	---@type LuaGenericOnOffControlBehavior
+	local control = machine.get_or_create_control_behavior()
+	control.circuit_condition = { first_signal = CLOCK, comparator = ">", constant = reset - on_ticks - 1 }
+	control.circuit_enable_disable = true
+end
+
+local function add_clock(surface, create, area, force, machine, period, on_ticks, global_power, protected, phase)
 	if machine.type ~= "assembling-machine" and machine.type ~= "furnace" then return end
 	local poles = not global_power and surface.find_entities_filtered{
 		position = machine.position, radius = 20, type = "electric-pole", force = force,
@@ -98,24 +111,25 @@ local function add_clock(surface, create, area, force, machine, period, on_ticks
 	---@type LuaConstantCombinatorControlBehavior
 	local constant = one.get_or_create_control_behavior()
 	local section = assert(constant.get_section(1) or constant.add_section())
-	section.set_slot(1, { value = { type = CLOCK.type, name = CLOCK.name, quality = "normal", comparator = "=" }, min = 1 })
+	section.set_slot(1, { value = { type = CLOCK.type, name = CLOCK.name, quality = "normal", comparator = "=" },
+		min = phase and 1 or on_ticks })
 	---@type LuaDeciderCombinatorControlBehavior
 	local decider = clock.get_or_create_control_behavior()
-	-- Feed the counter back with +1 each tick and reset it at the period.
+	-- Normally spread the active ticks across the period. For slow batches
+	-- count one tick at a time and shift both ends of the active window.
+	local reset = period - (phase or 0)
 	decider.parameters = {
-		conditions = {{ first_signal = CLOCK, comparator = "<", constant = period }},
+		conditions = {{ first_signal = CLOCK, comparator = "<", constant = reset }},
 		outputs = {{ signal = CLOCK, copy_count_from_input = true }},
-		else_outputs = {},
+		else_outputs = {{ signal = CLOCK, copy_count_from_input = true },
+			{ signal = CLOCK, copy_count_from_input = false, constant = -period }},
 	}
-	---@type LuaGenericOnOffControlBehavior
-	local control = machine.get_or_create_control_behavior()
-	control.circuit_condition = { first_signal = CLOCK, comparator = ">", constant = period - on_ticks - 1 }
-	control.circuit_enable_disable = true
+	enable_clock(machine, reset, on_ticks)
 	if create then
 		create[#create + 1] = clock
 		create[#create + 1] = one
 	end
-	return true
+	return reset
 end
 
 local function split_outlet(args, surface, area, plan, belt_set, head, filter, output_ports)
@@ -193,7 +207,7 @@ local function overflow_sites(surface, force, plan, key, sources)
 		end
 	end
 	for _, source in ipairs(sources) do
-		local head = source.head
+		local head = source.overflow or source.head
 		local start = head and surface.find_entities_filtered{
 			position = {head.x + 0.5, head.y + 0.5},
 			type = {"transport-belt", "underground-belt", "splitter"}, force = force,
@@ -214,7 +228,10 @@ local function overflow_sites(surface, force, plan, key, sources)
 					site.sources = site.sources + 1
 					site.distance = site.distance + i
 				end
-				for _, next_belt in ipairs(outputs) do queue[#queue + 1] = next_belt end
+				-- Taking surplus after a fork can starve the other branch.
+				if not source.overflow or #outputs == 1 then
+					for _, next_belt in ipairs(outputs) do queue[#queue + 1] = next_belt end
+				end
 			end
 		end
 	end
@@ -222,7 +239,10 @@ local function overflow_sites(surface, force, plan, key, sources)
 	for _, site in pairs(candidates) do sites[#sites + 1] = site end
 	table.sort(sites, function(a, b)
 		if a.sources ~= b.sources then return a.sources > b.sources end
-		if a.distance ~= b.distance then return a.distance > b.distance end
+		if a.distance ~= b.distance then
+			if #sources == 1 and sources[1].overflow then return a.distance < b.distance end
+			return a.distance > b.distance
+		end
 		if a.y ~= b.y then return a.y < b.y end
 		return a.x < b.x
 	end)
@@ -233,7 +253,7 @@ local function waste_outlets(args, surface, area, plan, belt_set, output_ports)
 	local requested = args.result.requested or {}
 	local edges = args.result.edges or {}
 	local warnings = {}
-	local outlets = {}
+	local outlets, recovered = {}, {}
 	plan.waste_ports = {}
 	plan.item_exports = {}
 	for _, step in ipairs(args.result.steps) do
@@ -241,14 +261,18 @@ local function waste_outlets(args, surface, area, plan, belt_set, output_ports)
 		if recipe then
 			local perishable = step.rate_perishable
 			local mixed = #recipe.products > 1
+			-- A full input buffer can let returned ingredients escape the pickup.
+			local separate = step.return_outlet
 			for i, product in ipairs(recipe.products) do
 				if product.type == "item" then
 					local key = "item/" .. product.name
-					if step.rate_target and perishable and requested[key] and not edges[key] and not mixed then
+					if separate and key == step.item then
+						outlets[key], recovered[key] = product.name, separate.name
+					elseif step.rate_target and perishable and requested[key] and not edges[key] and not mixed then
 						outlets[key] = product.name
 					elseif step.rate_target and requested[key] and edges[key] then
 						outlets[key] = false
-					elseif mixed and edges[key] and not requested[key]
+					elseif mixed and not separate and edges[key] and not requested[key]
 					and not (plan.material_items and plan.material_items[key]) then
 						local demand = 0
 						for _, amount in pairs(edges[key]) do demand = demand + amount end
@@ -283,7 +307,7 @@ local function waste_outlets(args, surface, area, plan, belt_set, output_ports)
 					plan.item_exports[#plan.item_exports + 1] = exit
 				else
 					local products = filter and protos.spoil_closure(filter) or {}
-					exit.name = products[1] or key:sub(6)
+					exit.name = recovered[key] or products[1] or key:sub(6)
 					plan.waste_ports[#plan.waste_ports + 1] = exit
 				end
 				added = added + 1
@@ -302,6 +326,7 @@ function rate.apply(args, surface, area, plan, belt_set, output_ports)
 	local rows = plan.rate_machines
 	plan.rate_machines = nil
 	plan.production = {}
+	local warnings = waste_outlets(args, surface, area, plan, belt_set, output_ports)
 	local protected = protected_cells(plan, output_ports)
 	for si, step in ipairs(args.result.steps) do
 		local machines = rows[si]
@@ -310,15 +335,14 @@ function rate.apply(args, surface, area, plan, belt_set, output_ports)
 			local capacity = #machines * step.crafts_per_machine
 			-- Perishable intermediates cannot use a full belt as a reserve.
 			-- Give them a small replenishment margin for spoilage and bursts.
-			local target_crafts = step.rate_target_crafts
-			local margin = target_crafts and 0 or step.crafts_per_sec * 0.15
-			local tolerance = target_crafts and target_crafts * 0.05 or step.crafts_per_sec * 0.20
-			local desired = step.crafts_per_sec + margin
+			local target_crafts = step.rate_target and (step.base_crafts or step.crafts_per_sec)
+			local desired = target_crafts or step.crafts_per_sec * 1.15
+			local threshold = target_crafts and target_crafts + 1e-9 or step.crafts_per_sec * 1.20
 			local reason = "machine-count"
 			local trimmed = 0
 			local per_machine = step.crafts_per_machine
 			local transport_limited = per_machine < physical * 0.999
-			if capacity > step.crafts_per_sec + tolerance then
+			if capacity > threshold then
 				if args.result.rate_control_unavailable then
 					reason = "circuit-unavailable"
 				else
@@ -326,31 +350,49 @@ function rate.apply(args, surface, area, plan, belt_set, output_ports)
 					-- Size the on interval using crafting speed, capped by sustained logistics.
 					local excess = capacity - desired
 					local clocks = math.min(#machines, math.ceil(excess / (0.95 * per_machine)))
-					-- On split, transport-limited rows the other flanks cannot
-					-- borrow a throttled machine's share of the inputs.
-					if target_crafts and transport_limited and plan.extended_feeds
-						and plan.extended_feeds[si] then clocks = #machines end
+					-- Independent feeds and return loops cannot borrow another machine's share.
+					local local_feed = transport_limited or step.return_outlet
+					if target_crafts and local_feed then clocks = #machines end
 					local duty = (per_machine - excess / clocks) / physical
-					local period = step.rate_perishable and MIN_PERIOD
-						or math.min(MAX_PERIOD, math.max(MIN_PERIOD, math.ceil(25 / duty)))
-					local on = math.max(1, math.min(period, math.ceil(period * duty - 1e-9)))
+					local period, on = clock_cycle(duty)
+					-- Below one craft per minute per machine, a shared signal can
+					-- synchronize entire batches. Phase one craft per window instead.
+					local stagger = false
+					if target_crafts and clocks > 1 and transport_limited and per_machine < 1 / 60
+						and not step.return_outlet and not step.rate_perishable then
+						local active = math.ceil(60 / physical - 1e-9)
+						if active / duty <= MAX_PERIOD then
+							period, on, stagger = math.floor(active / duty + 1e-9), active, true
+						end
+					end
 					-- Throttle the downstream machine so full-speed inserters get a clear lane.
 					local flow = transport_limited and plan.flows[step.item]
 					local west = flow and #flow.sources == 1 and flow.sources[1].dir == direction.west
-					local added = 0
+					local added, previous, reset = 0, nil, period
 					for j = 1, #machines do
-						if added == clocks then break end
+						if added == clocks or on == period then break end
 						local i = west and j or #machines - j + 1
-						if on < period and add_clock(surface, args.created, area,
-							args.force, machines[i], period, on, args.result.global_power, protected) then
-							added = added + 1
+						local machine = machines[i]
+						local phase = stagger and math.floor(added * period / clocks) or nil
+						local linked = not stagger and previous and connect(previous, wire.circuit_green, machine, wire.circuit_green)
+						local counter = not linked and add_clock(surface, args.created, area, args.force, machine,
+							period, on, args.result.global_power, protected, phase)
+						if counter then
+							reset = counter
 							plan.placed = plan.placed + 2
+						elseif linked or (stagger and previous and connect(previous, wire.circuit_green, machine, wire.circuit_green)) then
+							-- Sharing also keeps the rate when an independent clock will not fit.
+							enable_clock(machine, reset, on)
+						else
+							goto continue
 						end
+						added, previous = added + 1, machine
+						::continue::
 					end
 					trimmed = added * (per_machine - math.min(per_machine, physical * on / period))
 					reason = added == clocks and "circuit" or "circuit-placement"
 				end
-			elseif transport_limited and capacity < step.crafts_per_sec - tolerance then
+			elseif transport_limited and capacity + 1e-9 < (target_crafts or step.crafts_per_sec * 0.80) then
 				reason = "transport"
 			end
 			plan.production[step.recipe] = {
@@ -360,7 +402,6 @@ function rate.apply(args, surface, area, plan, belt_set, output_ports)
 		end
 	end
 
-	local warnings = waste_outlets(args, surface, area, plan, belt_set, output_ports)
 	for _, port in ipairs(plan.material_item_exports or {}) do
 		plan.item_exports[#plan.item_exports + 1] = port
 	end
@@ -400,7 +441,7 @@ function rate.apply(args, surface, area, plan, belt_set, output_ports)
 		local recipe = step.recipe and prototypes.recipe[step.recipe]
 		if recipe then
 			local row = plan.production[step.recipe]
-			local crafts = row and step.rate_target and row.crafts_per_sec or step.crafts_per_sec
+			local crafts = row and step.rate_target and row.crafts_per_sec or step.base_crafts or step.crafts_per_sec
 			for i, product in ipairs(recipe.products) do
 				local key = product.type .. "/" .. product.name
 				local target = targets[key]

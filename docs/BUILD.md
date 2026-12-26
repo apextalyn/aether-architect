@@ -148,6 +148,9 @@ pass `--factorio <directory>` or set `FACTORIO_ROOT`. A headless installation
 works for the command-line tests. The `--locale` checks need a graphical
 client in Sandbox.
 
+For benchmarks, the runner creates a new map with seed `74028` and records
+`map_gen_seed` in the report. Graphical Sandbox checks load a scenario.
+
 Each run creates an isolated `aa-*` profile under `aether-architect` in the
 system temporary directory. To change the root, set `AETHER_RUNTIME` to an
 absolute path. Keep your main profile, saves, and installed mods out of test
@@ -263,8 +266,8 @@ save hashes and results from all stages in the final report. A
 
 ### Verify an upgrade
 
-Use separate copies of saves made with the published 0.7.3 ZIP to check the
-upgrade to 0.7.4. Keep the originals unchanged. Reloading the same version
+Use separate copies of saves made with the published 0.7.4 ZIP to check the
+upgrade to 0.8.0. Keep the originals unchanged. Reloading the same version
 tests queue recovery.
 
 1. Leave a generation job unfinished. After loading with the new ZIP, verify
@@ -317,8 +320,8 @@ the paths to their reports.
 python tools/perf_compare.py before.json after.json --require-same-outcome
 ```
 
-The tool compares the recorded engine and mod versions, active mods,
-scenarios, settings, and measurement periods. It shows timing changes by
+The tool compares the recorded engine and mod versions, active mods, map
+seed, scenarios, settings, and measurement periods. It shows timing changes by
 scenario and stage without launching Factorio. With `--require-same-outcome`,
 it also requires identical blueprint checksums, routing work, and average
 production and delivery over the full measurement window. Without the flag,
@@ -332,8 +335,8 @@ Use `$packageArgs` from [Select the build](#select-the-build).
 The harness reimports each blueprint, feeds raw materials through the marked
 inputs, and measures production and delivery separately. Without
 `--mode`, it tests both Classic and Compact. Repeat `--case` to select several
-cases for the same surface. Check `scenarios` for each requested case and
-mode. If some cases belong to another surface, the harness can skip them.
+cases for the same surface. A case unavailable on that surface stops the run.
+Check `scenarios` for each requested case and mode.
 
 ```powershell
 python tools/supply_check.py @packageArgs --case battery-chain `
@@ -390,6 +393,38 @@ python tools/supply_check.py @packageArgs --queued --case god-module `
 The `four-input-module`, `five-input-armor`, and `five-input-silo` cases check
 all item inputs on standard recipes.
 
+For a full-size factory, run the following check on its own. The harness
+generates the chunks covered by the imported blueprint and its connections,
+checks that all 2,000 electric furnaces were placed, and measures iron plates
+at a target of 75,000/min. A large import can briefly pause the game.
+
+```powershell
+python tools/supply_check.py @packageArgs --queued --case smelt-limit `
+    --warmup-minutes 4 --measure-minutes 5 --accuracy --require-target
+```
+
+### Check transport limits and shared outputs
+
+Use the same inputs and time windows for both layouts. The first run tests
+a single lane with standard inserters and a small shared export at 25% surface
+productivity. The second covers parallel belts, independent products, reserve,
+and segments. The last two give slow recipes time to fill their buffers.
+
+```powershell
+python tools/supply_check.py @packageArgs --queued --base-only `
+    --case cable-lane --case productive-cable `
+    --warmup-minutes 15 --measure-minutes 20 --accuracy --require-target
+python tools/supply_check.py @packageArgs --queued `
+    --case parallel-cable --case parallel-circuits --case parallel-metals `
+    --case reserve-auto --case reserve-segments `
+    --warmup-minutes 25 --measure-minutes 20 --accuracy --require-target
+python tools/supply_check.py @packageArgs --queued `
+    --case shared-inputs --case shared-circuits --case slow-processors `
+    --warmup-minutes 45 --measure-minutes 40 --accuracy --require-target
+python tools/supply_check.py @packageArgs --queued --case five-input-silo `
+    --warmup-minutes 60 --measure-minutes 60 --accuracy --require-target
+```
+
 ### Interpret the measurements
 
 Allow belts and machine buffers to fill before measuring. The defaults are
@@ -409,7 +444,11 @@ if any scenario fails. Use both to enforce these limits.
 | Batch size | At most 5% of the expected total. At one item per minute in batches of one, measure at least 20 minutes after warm-up. |
 | Additional target | Average delivery within ±5% of that target. |
 
-The harness measures delivery at the normal outlets. The exported blueprint
+The harness measures delivery at marked outlets. An unmarked output fails
+the case. For a second item target, compare `coproduct_per_minute` with
+`coproduct.rate`. An internal consumer can fill its input belt before a small
+surplus reaches the outlet. Record warm-up and steady output separately.
+The exported blueprint
 strings go to `userdata/script-output/` in the profile named in the report.
 
 An isolated underground pipe pair can bring a fluid inlet inside the factory

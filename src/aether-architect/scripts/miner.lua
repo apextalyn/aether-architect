@@ -16,6 +16,7 @@
 -- lane, so the upper half fills the collector's north lane and the lower
 -- half its south lane: one full belt out, both lanes used. A field bigger
 -- than one belt stacks BANDS (half, collector, half), one exit belt each.
+-- With one row on each side, drills can feed the collector directly.
 --
 -- Place poles between drill columns. When the columns are too far apart,
 -- a row of poles along the top connects them.
@@ -33,13 +34,17 @@ local function pole_stats(pole)
 	return math.floor(ok_s and supply or 2.5), math.floor(ok_w and reach or 7.5)
 end
 
--- The field's shape for `step` (a solver "mine" step):
---   { D, pitch, cols, pairs (per half, per column), bands, per_band = drills
---     placed in each band, band_h, width, height, relay_row = bool }
--- ctx: { belt_ips, pole }
 function miner.geometry(step, ctx)
-	local D = protos.footprint(prototypes.entity[step.machine])
-	local pitch = 2 * D + 2 -- gap + drill + belt + drill
+	local drill = prototypes.entity[step.machine]
+	local D, H = protos.footprint(drill)
+	local drop = drill.vector_to_place_result
+	-- Align opposite drills to one belt using the prototype's north-facing drop tile.
+	if not drop then error("unsupported-mine-output: " .. step.machine, 0) end
+	local offset = drop[1]
+	local forward, back = math.floor(H / 2 - drop[2]), -math.floor(H / 2 + drop[2])
+	if forward < H or back < 1 or math.abs(offset) >= D / 2 then
+		error("unsupported-mine-output: " .. step.machine, 0)
+	end
 	local n = step.count
 	-- A drill can fill only its collector lane. Do not stamp a stale plan priced above it.
 	local lane = ctx.belt_ips / 2
@@ -55,42 +60,41 @@ function miner.geometry(step, ctx)
 		per_band[b] = math.floor(n / bands) + ((b <= n % bands) and 1 or 0)
 	end
 	local m = per_band[1] -- the biggest band sets the grid
-	-- pick columns x pairs (4 drill slots each) as square as possible.
-	-- Lanes need no constraint here: the band holds <= 2*per_lane drills
-	-- and stamp alternates halves, so neither half exceeds per_lane
-	local best
-	for cols = 1, m do
-		local pairs = math.ceil(m / (4 * cols))
-		local w = cols * pitch + 2
-		local h = bands * (2 * pairs * D + 1)
-		local waste = 4 * pairs * cols - m
-		local score = math.max(w, h) / math.min(w, h) + waste / m
-		if not best or score < best.score then
-			best = { cols = cols, pairs = pairs, score = score }
+	-- Balance aspect ratio and occupied area, including incomplete columns.
+	local _, reach = pole_stats(ctx.pole)
+	local best, score
+	for columns = 1, math.ceil(m / 4) do
+		local pairs = math.ceil(m / (4 * columns))
+		local direct = pairs == 1
+		local pitch = direct and 2 * D + 1 or forward + back + H + 1
+		local band_h = direct and forward + back + H or 2 * pairs * D + 1
+		if n == 1 then band_h = forward + 1 end
+		local cols = math.ceil(m / (4 * pairs))
+		local right = m - (cols - 1) * 4 * pairs > 2
+		local last_gap = right and cols or cols - 1
+		local relay = ctx.pole ~= nil and last_gap > 0 and pitch > reach
+		local w = right and cols * pitch + 1 or (cols - 1) * pitch + (direct and D or forward) + 2
+		local h = bands * band_h + (relay and 1 or 0)
+		local cost = math.max(w, h) / math.min(w, h) + w * h / (n * D * H)
+		if not score or cost < score then
+			score = cost
+			best = {D = D, H = H, forward = forward, back = back, offset = offset,
+				pitch = pitch, direct = direct, cols = cols, pairs = pairs, last_gap = last_gap,
+				bands = bands, per_band = per_band, band_h = band_h,
+				width = w, height = h, relay_row = relay}
 		end
 	end
-	-- Empty columns add long belts and entire chains of unused poles.
-	local slots = 4 * best.pairs
-	local cols = math.ceil(m / slots)
-	local last_gap = cols - 1
-	if m - last_gap * slots > 2 then last_gap = cols end
-	local _, reach = pole_stats(ctx.pole)
-	local relay_row = ctx.pole ~= nil and last_gap > 0 and pitch > reach
-	local band_h = 2 * best.pairs * D + 1
-	return {
-		D = D, pitch = pitch, cols = cols, pairs = best.pairs, last_gap = last_gap,
-		bands = bands, per_band = per_band, band_h = band_h,
-		width = cols * pitch + 2,
-		height = bands * band_h + (relay_row and 1 or 0),
-		relay_row = relay_row,
-	}
+	return best
 end
 
 -- Resume at a column or a pole. Only counters and placement results cross ticks.
 function miner.stamp(params, state, budget)
 	local surface, force, step = params.surface, params.force, params.step
 	local belt, pole, g = params.belt_set.belt, params.pole, state.geometry
-	local D = g.D
+	-- Saved square fields from earlier builds have only D.
+	local D, H = g.D, g.H or g.D
+	local forward, back, offset = g.forward or D, g.back or 1, g.offset or 0
+	local middle = g.direct and forward or g.pairs * D
 	local x0 = math.floor(params.area.left_top.x)
 	local y0 = math.floor(params.area.left_top.y) + (g.relay_row and 1 or 0)
 	local real = params.build == "real"
@@ -106,36 +110,54 @@ function miner.stamp(params, state, budget)
 		local ok, e = pcall(surface.create_entity, args)
 		if ok and e then
 			out.placed = out.placed + 1
+			if name == step.machine then out.drills = out.drills + 1 end
 		else
 			out.failed = out.failed + 1
 		end
-		return ok and e
 	end
 
 	for b = state.band or 1, g.bands do
-		local cy = y0 + (b - 1) * g.band_h + g.pairs * D
+		local cy = y0 + (b - 1) * g.band_h + middle
 		for c = state.column or 1, g.cols do
-			local bx = x0 + (c - 1) * g.pitch + 1 + D
+			local x = x0 + (c - 1) * g.pitch + 1
+			local bx, top, bottom = x + forward, cy, cy
 			-- Alternate halves within each side, filling the nearest slots first.
 			local n = math.min(4 * g.pairs, g.per_band[b] - (c - 1) * 4 * g.pairs)
 			if n <= 0 then break end
 			for i = 0, n - 1 do
-				local pair = math.floor(i / 4) + 1
-				local left = i % 4 < 2
-				local dx = left and bx - D or bx + 1
-				local dy = i % 2 == 0 and cy - pair * D or cy + 1 + (pair - 1) * D
-				put(step.machine, dx + D / 2, dy + D / 2, left and EAST or WEST)
-				out.drills = out.drills + 1
+				local left, above = i % 4 < 2, i % 2 == 0
+				if g.direct then
+					put(step.machine, x + (left and 0.5 or 1.5) * D,
+						cy + (above and -forward or back) + H / 2, above and SOUTH or NORTH)
+				else
+					local dy = (math.floor(i / 4) + 0.5) * D
+					local y = cy + (above and -dy or dy + 1)
+					put(step.machine, (left and x or bx + back) + H / 2, y, left and EAST or WEST)
+					local drop_y = math.floor(y + (left and offset or -offset))
+					top, bottom = math.min(top, drop_y), math.max(bottom, drop_y)
+				end
 			end
-			for y = cy - math.ceil(n / 4) * D, cy - 1 do put(belt, bx + 0.5, y + 0.5, SOUTH) end
-			for y = cy + 1, cy + math.ceil((n - 1) / 4) * D do put(belt, bx + 0.5, y + 0.5, NORTH) end
+			for y = top, cy - 1 do put(belt, bx + 0.5, y + 0.5, SOUTH) end
+			for y = cy + 1, bottom do put(belt, bx + 0.5, y + 0.5, NORTH) end
 			if out.placed + out.failed >= limit then
 				state.band, state.column = b, c + 1
 				return
 			end
 		end
 		local last = x0 + g.width - 1
-		for x = x0 + 1 + D, last do put(belt, x + 0.5, cy + 0.5, EAST) end
+		local first = forward
+		if g.direct then
+			local shift = g.per_band[b] > 1 and math.abs(offset) or offset
+			first = math.floor(D / 2 - shift)
+		end
+		for x = state.collector_x or x0 + 1 + first, last do
+			if out.placed + out.failed >= limit then
+				state.band, state.column, state.collector_x = b, g.cols + 1, x
+				return
+			end
+			put(belt, x + 0.5, cy + 0.5, EAST)
+		end
+		state.collector_x = nil
 		out.exits[#out.exits + 1] = { x = last, y = cy }
 		state.band, state.column = b + 1, nil
 		if out.placed + out.failed >= limit then return end
@@ -143,7 +165,8 @@ function miner.stamp(params, state, budget)
 
 	if pole then
 		local supply, wire = pole_stats(pole)
-		local step_y = math.max(1, math.min(wire - 1, 2 * supply + D - 1))
+		local row_h = g.direct and H or D
+		local step_y = math.max(1, math.min(wire - 1, 2 * supply + row_h - 1))
 		local y_end = y0 + g.bands * g.band_h - 1
 		for c = state.pole_column or 0, g.last_gap do
 			local px = x0 + c * g.pitch
@@ -154,9 +177,9 @@ function miner.stamp(params, state, budget)
 					return
 				end
 				local at = py
-				if (at - y0) % g.band_h == g.pairs * D then at = at + 1 end
+				if (at - y0) % g.band_h == middle then at = at + 1 end
 				put(pole, px + 0.5, math.min(at, y_end) + 0.5)
-				if at + supply >= y_end - D + 1 or at >= y_end then break end
+				if at + supply >= y_end - row_h + 1 or at >= y_end then break end
 				py = at + step_y
 			end
 			state.pole_y = nil

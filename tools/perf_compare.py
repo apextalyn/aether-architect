@@ -69,7 +69,7 @@ def timings(a, b, *, overall, label):
 
 def compare(before, after, *, require_same_outcome=False):
     old_rows, new_rows = cases(before, "before"), cases(after, "after")
-    match(before, after, RUN_FIELDS, "run")
+    match(before, after, (*RUN_FIELDS, "map_gen_seed"), "run")
     if old_rows.keys() != new_rows.keys():
         raise ValueError("different scenario sets")
     rows = {}

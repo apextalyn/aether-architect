@@ -8,7 +8,7 @@
 --   jobs.of_player(index) -> job or nil, jobs.status(id) -> digest or nil
 --
 -- State: storage.compact_jobs = { jobs = { [id] = job }, queue = { id .. },
--- seq, next_tick }. A job stores surface references, indices and force name, a copy
+-- seq, next_tick }. A job stores surface and force references, indices and force name, a copy
 -- of the plan and preferences, and the current build state. That state can
 -- reference entities awaiting the next slice. Jobs resume from storage after
 -- a normal save and load. A configuration change cancels pending builds.
@@ -43,7 +43,7 @@ local jobs = {}
 jobs.owners = {}
 -- Classic uses the same staged pipeline as Compact. Count work units
 -- independently of wall time to keep the result deterministic.
-jobs.CLASSIC_BUDGET = { pops = 3000, prune = 2400, route = 1000 }
+jobs.CLASSIC_BUDGET = { pops = compact.SLICE_POPS_MAX, prune = 2400, route = 1000 }
 
 local function root(create)
 	local r = storage.compact_jobs
@@ -83,31 +83,48 @@ local function is_obj(x, name)
 	local ok, valid = pcall(function()
 		if not x.valid or x.object_name ~= name then return false end
 		if name == "LuaSurface" then return game.get_surface(x.index) == x end
+		if name == "LuaItemStack" then
+			return x.valid_for_read and x.is_blueprint and not x.is_blueprint_setup()
+		end
 		return game.forces[x.name] == x
 	end)
 	return ok and valid
 end
 
--- Check that the job can store valid surface indices, a force name,
--- and origin coordinates before queueing work.
-function jobs.check_args(a)
+function jobs.check_plan(a)
 	if type(a) ~= "table" then return "bad-args: args must be a table" end
 	if not is_obj(a.plan_surface, "LuaSurface") then
 		return "bad-args: plan_surface must be a valid LuaSurface"
 	end
-	if not is_obj(a.stamp_surface, "LuaSurface") then
-		return "bad-args: stamp_surface must be a valid LuaSurface"
-	end
 	if not is_obj(a.force, "LuaForce") then
 		return "bad-args: force must be a valid LuaForce"
 	end
+end
+
+function jobs.check_args(a, direct)
+	local bad = jobs.check_plan(a)
+	if bad then return bad end
+	if not is_obj(a.stamp_surface, "LuaSurface") then
+		return "bad-args: stamp_surface must be a valid LuaSurface"
+	end
 	local same = pipeline.surface_error(a)
 	if same then return same end
-	local o = a.origin
-	if type(o) ~= "table" or type(o.x) ~= "number" or type(o.y) ~= "number" then
-		return "bad-args: origin must be { x = <number>, y = <number> }"
+	if not pipeline.fits_map(a.origin, 1, 1) then
+		return "bad-args: origin must be { x = <number>, y = <number> } inside the map"
 	end
-	return nil
+	if a.keep ~= nil and type(a.keep) ~= "boolean" then return "bad-args: keep must be boolean" end
+	if direct and a.blueprint ~= nil and not is_obj(a.blueprint, "LuaItemStack") then
+		return "bad-args: blueprint must be a blank LuaItemStack blueprint"
+	end
+	-- Stamping changes the conditions of an entire surface, including other jobs' plans.
+	local r = root(false)
+	for _, job in pairs(r and r.jobs or {}) do
+		local plan, stamp = job.args.plan_surface, job.args.stamp_surface
+		if a.stamp_surface.index == plan or a.plan_surface.index == stamp
+			or (a.stamp_surface.index == stamp and (direct or a.keep or job.args.keep)) then
+			return "stamp-surface-busy"
+		end
+	end
 end
 
 -- spec.args: pipeline.build's args (LuaObjects allowed; the job keeps their
@@ -128,6 +145,7 @@ local function record(spec, a, id, result)
 		-- An index alone cannot distinguish a replacement surface after deletion.
 		stamp_ref = a.stamp_surface,
 		plan_ref = a.plan_surface,
+		force_ref = a.force,
 		args = {
 			plan_surface = a.plan_surface.index,
 			stamp_surface = a.stamp_surface.index,
@@ -174,18 +192,6 @@ function jobs.stamp_busy(index, except, include_queued)
 	return false
 end
 
--- A kept build must not be erased by another queued build on the same
--- surface. Reject shared reservations involving keep=true; callers can use a
--- separate surface or wait for the kept build to finish.
-local function kept_surface_conflict(a)
-	local r = root(false)
-	for _, job in pairs(r and r.jobs or {}) do
-		if job.args.stamp_surface == a.stamp_surface.index
-			and (a.keep or job.args.keep) then return true end
-	end
-	return false
-end
-
 local function queue(r, job)
 	r.jobs[job.id] = job
 	r.queue[#r.queue + 1] = job.id
@@ -199,7 +205,6 @@ function jobs.start(spec)
 	local too_big = pipeline.plan_error(a.result)
 	if too_big then return nil, too_big end
 	if pipeline.classify(a.result) == "bundle" then return nil, "mixed-layout-requires-composition" end
-	if kept_surface_conflict(a) then return nil, "stamp-surface-busy" end
 	local r = root(true)
 	r.seq = r.seq + 1
 	local job, err = leaf_job(spec, a, r.seq)
@@ -214,7 +219,6 @@ function jobs.start_bundle(spec)
 	local bad = jobs.check_args(a)
 	if bad then return nil, bad end
 	if a.keep then return nil, "bundle-blueprint-only" end
-	if kept_surface_conflict(a) then return nil, "stamp-surface-busy" end
 	local plan, err, detail = pipeline.partition(a)
 	if not plan then return nil, err, detail end
 	local r = root(true)
@@ -334,8 +338,10 @@ local function abort(job)
 		local surface = stamp_surface(job)
 		if not surface then return end
 		if job.kind == "classic" then
-			if job.bs and job.bs.area and job.bs.stage ~= "gen" and (not job.bs.mine_step or job.bs.cleared) then
-				pipeline.clear_area(surface, job.bs.area)
+			local bs = job.bs
+			-- A new job can be cancelled between generating chunks and its first stamp.
+			if bs and bs.area and (bs.cleared or not bs.mine_step and bs.stage ~= "gen" and bs.stage ~= "stamp") then
+				pipeline.clear_area(surface, bs.area)
 			end
 		else
 			compact.job_abort(job.engine, surface)
@@ -382,7 +388,9 @@ local function live_args(job)
 	if not (ss and ss.valid) then return nil, "the stamp surface is gone" end
 	local same = pipeline.surface_error{plan_surface = ps, stamp_surface = ss}
 	if same then return nil, same end
-	if not (force and force.valid) then return nil, "the force is gone" end
+	if not (force and force.valid) or (job.force_ref and job.force_ref ~= force) then
+		return nil, "the force is gone"
+	end
 	return { plan_surface = ps, stamp_surface = ss, force = force,
 		result = a.result, targets = a.targets, prefs = a.prefs,
 		origin = a.origin, keep = a.keep, trace = a.trace, mode = a.mode,
@@ -407,12 +415,19 @@ end
 local function log_build_error(job, phase, err)
 	local message = tostring(err)
 	-- These guards deliberately refuse a build; other exceptions remain bugs.
-	local refused = message:match("^material%-route%-unverified: ")
+	local refused = message:match("^bad%-args: ")
+		or message:match("^material%-route%-unverified: ")
 		or message:match("^material%-cold%-start: ")
 		or message:match("^unsupported%-[a-z%-]+: ")
 	log("AETHER-ARCHITECT-JOBS " .. (refused and "refused" or "bug")
 		.. " [job " .. job.id .. "] " .. phase .. message)
 	return message
+end
+
+local function log_slice(prof, profile, slices, phase)
+	prof.stop()
+	local message = { "", string.format("AETHER-ARCHITECT-TIMING %s#s%02d-%s ", profile, slices, phase), prof }
+	log(message)
 end
 
 -- A classic plan: pipeline.build_begin once, then one staged build
@@ -438,11 +453,7 @@ local function run_classic_slice(job, args, on_end)
 	local prof = job.profile and helpers.create_profiler() or nil
 	local ok, built = pcall(pipeline.build_step, args, bs, jobs.CLASSIC_BUDGET)
 	job.slices = (job.slices or 0) + 1
-	if prof then
-		prof.stop()
-		log({ "", "AETHER-ARCHITECT-TIMING ", job.profile, string.format("#s%02d-", job.slices),
-			phase, " ", prof })
-	end
+	if prof then log_slice(prof, job.profile, job.slices, phase) end
 	local ended = true
 	if not ok then
 		local message = log_build_error(job, "classic build: ", built)
@@ -491,11 +502,7 @@ local function run_slice(job, on_end)
 	local phase = compact.job_label(e)
 	local prof = job.profile and helpers.create_profiler() or nil
 	local ok, built = pcall(compact.job_step, e, args, pipeline)
-	if prof then
-		prof.stop()
-		log({ "", "AETHER-ARCHITECT-TIMING ", job.profile, string.format("#s%02d-", e.slices),
-			phase, " ", prof })
-	end
+	if prof then log_slice(prof, job.profile, e.slices, phase) end
 	local ended = true
 	if not ok then
 		-- an error the engine did not contain (it contains every error of

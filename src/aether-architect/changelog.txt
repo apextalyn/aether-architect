@@ -1,4 +1,25 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.8.0
+Date: 2026-12-26
+  Changes:
+    - Reduced the number of belts and turns in smelting layouts and shortened drill field collectors.
+    - Spread more of the work of placing machines, checking connections and clearing temporary builds across game ticks.
+    - Marked the starter inlet for recipes that can reuse all of a returned ingredient. Keep the return outlet clear.
+  Bugfixes:
+    - Corrected machine counts and supply rates for productivity limits, surface effects, burner efficiency and inserter speeds.
+    - Fixed shared production lines that could consume a second target's output or leave a branch short of ingredients.
+    - Kept output controls at the requested rate when Reserve adds capacity and staggered slow machines for steadier delivery.
+    - Fixed pipe connections for recipes with assigned fluid ports and improved heat coverage on cold surfaces.
+    - Accounted for drill unloading time and aligned belts with off-center outputs on rectangular drills.
+    - Prevented canceled or failed builds from leaving temporary entities behind or clearing another job's work.
+  Compatibility:
+    - Preserved targets, compatible settings and blueprints and books waiting for delivery when updating from 0.7.4. Unfinished builds are canceled and must be started again.
+    - Rejected invalid remote build arguments before queueing and protected surfaces reserved by other jobs.
+  Known limitations:
+    - Observed longer startup times for small outputs shared with another recipe. Let the belts fill before measuring delivery.
+    - Observed brief pauses when exporting large blueprints. Some Compact layouts take more ticks to generate.
+
+---------------------------------------------------------------------------------------------------
 Version: 0.7.4
 Date: 2026-12-23
   Changes:

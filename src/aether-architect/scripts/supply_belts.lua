@@ -2,9 +2,7 @@
 local supply_belts = {}
 local east, south, north = defines.direction.east, defines.direction.south, defines.direction.north
 
-local function key(x, y)
-  return x .. ":" .. y
-end
+local key = require("scripts.protos").tile_key
 
 local function spec(name, x, y, direction, underground)
   return {name=name, position={x, y}, direction=direction, type=underground}
@@ -130,9 +128,8 @@ local function fit(surface, force, belt, protected, upstream, downstream, x, cre
   return #added-#removed
 end
 
-function supply_belts.join(surface, force, plan, belt, created)
-  if not belt or not belt.shared_supply or plan.heat then return end
-  local groups, order, protected, joined = {}, {}, {}, {}
+local function start_join(surface, force, plan)
+  local groups, order, protected = {}, {}, {}
   local function protect(port, direction)
     for distance = 1, 2 do
       for _, v in ipairs(direction) do
@@ -153,29 +150,54 @@ function supply_belts.join(surface, force, plan, belt, created)
   end
   local pairs_exist = false
   for _, name in ipairs(order) do
-    if #groups[name] > 1 then pairs_exist = true; break end
+    local ports = groups[name]
+    if #ports > 1 then
+      pairs_exist = true
+      table.sort(ports,function(a,b) return a.y < b.y end)
+    end
   end
   if not pairs_exist then return end
   for _, port in ipairs(plan.waste_ports or {}) do protect(port,outward[port.direction]) end
   for _, port in ipairs(plan.item_exports or {}) do protect(port,outward[port.direction]) end
   for _, port in ipairs(plan.fluid_exports or {}) do protect(port,outward[south]) end
+  return {groups=groups, order=order, protected=protected, joined={}, group=1, index=1,
+    arms=surface.find_entities_filtered{type="inserter",force=force}, arm=1}
+end
+
+-- Keep a pair atomic. fit either validates the replacement or puts its
+-- original belts back before the job may be saved or cancelled.
+function supply_belts.join(surface, force, plan, belt, created, progress)
+  if not belt or not belt.shared_supply or plan.heat then return true end
+  local state = progress and progress.join or start_join(surface,force,plan)
+  if not state then return true end
+  if progress then progress.join=state end
+  local protected=state.protected
   -- A new belt must not become an unintended pickup or drop.
-  for _, entity in ipairs(surface.find_entities_filtered{type="inserter",force=force}) do
+  local last = progress and math.min(#state.arms,state.arm+511) or #state.arms
+  for i=state.arm,last do
+    local entity=state.arms[i]
     for _, p in ipairs({entity.pickup_position,entity.drop_position}) do
       protected[key(math.floor(p.x),math.floor(p.y))] = true
     end
   end
-  for _, name in ipairs(order) do
-    local ports = groups[name]
-    table.sort(ports,function(a,b) return a.y < b.y end)
-    local i = 1
+  state.arm=last+1
+  if last<#state.arms then return false end
+  local remaining=progress and 6 or math.huge
+  for g=state.group,#state.order do
+    local ports=state.groups[state.order[g]]
+    local i=state.index
     while i < #ports do
+      if remaining<=0 then
+        state.group,state.index=g,i
+        return false
+      end
       local a, b = ports[i], ports[i+1]
       local change
       -- shortcut: pair nearby rows in the existing margin; longer shared
       -- trunks compete with the factory routers for space.
       if a.x == b.x and b.y-a.y >= 3 and b.y-a.y <= 2*belt.max_span+6
         and a.rate+b.rate <= belt.items_per_sec*0.9 then
+        remaining=remaining-1
         for x = math.min(a.tail,b.tail), a.x+2, -1 do
           change = fit(surface,force,belt,protected,a,b,x,created)
           if not change then
@@ -187,18 +209,23 @@ function supply_belts.join(surface, force, plan, belt, created)
       end
       if change then
         a.rate = a.rate+b.rate
-        joined[b] = true
+        state.joined[#state.joined+1] = b
         plan.placed = plan.placed+change
         i = i+1
       end
       i = i+1
     end
+    state.index=1
   end
+  local joined = {}
+  for _,port in ipairs(state.joined) do joined[port]=true end
   local n = 0
   for _, port in ipairs(plan.supply_ports) do
     if not joined[port] then n = n+1; plan.supply_ports[n] = port end
   end
   for i = n+1, #plan.supply_ports do plan.supply_ports[i] = nil end
+  if progress then progress.join=nil end
+  return true
 end
 
 return supply_belts

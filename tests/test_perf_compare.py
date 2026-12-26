@@ -70,7 +70,7 @@ class CompareQueuedPerformance(unittest.TestCase):
 
     def test_rejects_mismatched_runtime_and_scenario(self):
         before = fixture()
-        for key, value in (("engine", "2.1.24"), ("space_age", True)):
+        for key, value in (("engine", "2.1.24"), ("space_age", True), ("map_gen_seed", 74028)):
             with self.subTest(key=key):
                 after = copy.deepcopy(before)
                 after[key] = value

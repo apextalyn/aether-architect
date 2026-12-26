@@ -45,6 +45,13 @@ piper.COSTS = COSTS
 
 local function key(x, y) return x .. ":" .. y end
 
+local function coordinates(k)
+	local a, b = k:match("^(-?%d+):(-?%d+)$")
+	local x, y = tonumber(a), tonumber(b)
+	if not x or not y then error("Invalid pipe coordinate " .. k) end
+	return x, y
+end
+
 local function place(surface, force, name, x, y, direction, real)
 	local args
 	if real == "real" then
@@ -126,8 +133,7 @@ local function scan(params)
 	-- piece inside one would steal the pairing and cut that pipe line
 	for k, p in pairs(w.pipe) do
 		if p.kind == "ug" then
-			local x, y = k:match("^(-?%d+):(-?%d+)$")
-			x, y = tonumber(x), tonumber(y)
+			local x, y = coordinates(k)
 			local back = OPP[p.dir]
 			for i = 1, UG_SPAN do
 				local nk = key(x + DX[back] * i, y + DY[back] * i)
@@ -234,6 +240,8 @@ end
 
 -- Break equal distances by insertion order, including after a saved search resumes.
 local function fbefore(a, b)
+	local fa, fb = a.f or a.d, b.f or b.d
+	if fa ~= fb then return fa < fb end
 	if a.d ~= b.d then return a.d < b.d end
 	return a.s < b.s
 end
@@ -272,7 +280,7 @@ local SUSPEND = setmetatable({}, { __tostring = function()
 end })
 piper.SUSPEND = SUSPEND
 
--- Dijkstra from the sink cell to any cell joining the network. Returns
+-- A* from the sink cell to any cell joining the network. Returns
 -- the chain of moves, or nil.
 -- bud.left frontier pops this
 -- slice may still take (bud.n counts them); when they are spent the
@@ -281,7 +289,7 @@ piper.SUSPEND = SUSPEND
 local function search(w, net, friendly, sink, bud, hold)
 	local start = key(sink.x, sink.y)
 	local cfg = w.cfg or COSTS.classic
-	-- tidy: the Dijkstra state is (cell, dir of the move that entered it);
+	-- tidy: the state is (cell, dir of the move that entered it);
 	-- a step that changes direction pays cfg.turn, and an underground hop
 	-- whose buried span covers nothing pays cfg.hop_free. classic keeps the
 	-- plain cell state (no turn in the key, dir = 0 everywhere).
@@ -298,6 +306,24 @@ local function search(w, net, friendly, sink, bud, hold)
 	local step_cost, hop_cost, hop_l, hop_min = cfg.step, cfg.hop, cfg.hop_l,
 		cfg.hop_min
 	local turn_cost, hop_free = cfg.turn, cfg.hop_free
+	-- A longest tunnel is the cheapest possible move per tile. The search
+	-- ends one tile short of the network, possibly before entering its box.
+	local unit = math.min(step_cost, hop_cost / (UG_SPAN + 2) + hop_l)
+	local bounds = hold.bounds
+	if not bounds then
+		local x0, y0, x1, y1 = w.x1, w.y1, w.x0, w.y0
+		for k in pairs(net) do
+			local x, y = coordinates(k)
+			x0, y0, x1, y1 = math.min(x, x0), math.min(y, y0), math.max(x, x1), math.max(y, y1)
+		end
+		bounds = {x0, y0, x1, y1}
+	end
+	local x0, y0, x1, y1 = table.unpack(bounds)
+	local function estimate(x, y)
+		local dx = math.max(0, x0 - x, x - x1)
+		local dy = math.max(0, y0 - y, y - y1)
+		return math.max(0, dx + dy - 1) * unit
+	end
 	local seq = 0
 	open[1].s = 0
 	if hold.ss then
@@ -323,10 +349,15 @@ local function search(w, net, friendly, sink, bud, hold)
 		if legal[id] == nil then legal[id] = plain_ok(w, friendly, x, y) end
 		return legal[id]
 	end
-	hold.ss_legal, hold.ss_keys = nil, nil
+	local function ug_ok(x, y, axis)
+		if not inb(w, x, y) then return false end
+		local k = tile_key(x, y)
+		return not w.occ[k] and not w.conn[k] and w.ugspan[k] ~= axis and w.ugspan[k] ~= "both"
+	end
+	hold.ss_legal, hold.ss_keys, hold.bounds = nil, nil, nil
 	while true do
 		if bud.left <= 0 then
-			hold.ss_legal, hold.ss_keys = legal, keys
+			hold.ss_legal, hold.ss_keys, hold.bounds = legal, keys, bounds
 			hold.ss = { dist = dist, prev = prev, open = open, seq = seq }
 			return SUSPEND
 		end
@@ -356,7 +387,7 @@ local function search(w, net, friendly, sink, bud, hold)
 					prev[dk] = { k = cur.dk, at = nk, move = "step" }
 					seq = seq + 1
 					fpush(open, { k = nk, dk = dk, dir = with_dir and s or 0,
-						x = nx, y = ny, d = nd, s = seq })
+						x = nx, y = ny, d = nd, f = nd + estimate(nx, ny), s = seq })
 				end
 			end
 		end
@@ -366,12 +397,7 @@ local function search(w, net, friendly, sink, bud, hold)
 			-- entrance/exit pieces: free cells off connection tiles and
 			-- outside same-axis buried spans (pair stealing); immune to
 			-- side contact (they only connect on their facing)
-			local function ug_ok(x, y)
-				if not inb(w, x, y) then return false end
-				local k = tile_key(x, y)
-				return not w.occ[k] and not w.conn[k] and w.ugspan[k] ~= axis_of[s] and w.ugspan[k] ~= "both"
-			end
-			if ug_ok(ex, ey) then
+			if ug_ok(ex, ey, axis_of[s]) then
 				local buried = false
 				for L = hop_min, UG_SPAN + 2 do
 					local lx, ly = cur.x + DX[s] * L, cur.y + DY[s] * L
@@ -386,7 +412,7 @@ local function search(w, net, friendly, sink, bud, hold)
 						local q = w.pipe[sk]
 						if q and q.kind == "ug" and (q.dir == s or q.dir == OPP[s]) then break end
 					end
-					if ug_ok(xx, xy) and landing(lx, ly) then
+					if ug_ok(xx, xy, axis_of[s]) and landing(lx, ly) then
 						local nk = tile_key(lx, ly)
 						local nd = cur.d + hop_cost + L * hop_l
 							+ ((turn_cost and cur.dir ~= 0 and cur.dir ~= s)
@@ -400,7 +426,7 @@ local function search(w, net, friendly, sink, bud, hold)
 							seq = seq + 1
 							fpush(open, { k = nk, dk = dk,
 								dir = with_dir and s or 0,
-								x = lx, y = ly, d = nd, s = seq })
+								x = lx, y = ly, d = nd, f = nd + estimate(lx, ly), s = seq })
 						end
 					end
 				end
@@ -463,18 +489,14 @@ end
 -- break on plan order. Returns the entry's position in idx (removed).
 local function nearest_sink(net, sinks, idx)
 	local bi, bd
-	for j = 1, #idx do
-		local sk = sinks[idx[j]]
-		local d = math.huge
-		for k in pairs(net) do
-			local nx, ny = k:match("^(-?%d+):(-?%d+)$")
-			local dd = math.abs(sk.x - tonumber(nx))
-				+ math.abs(sk.y - tonumber(ny))
-			if dd < d then d = dd end
-		end
-		if not bd or d < bd
-			or (d == bd and idx[j] < idx[bi]) then
-			bd, bi = d, j
+	for k in pairs(net) do
+		local x, y = coordinates(k)
+		for j = 1, #idx do
+			local sk = sinks[idx[j]]
+			local d = math.abs(sk.x - x) + math.abs(sk.y - y)
+			if not bd or d < bd or (d == bd and idx[j] < idx[bi]) then
+				bd, bi = d, j
+			end
 		end
 	end
 	return bi
