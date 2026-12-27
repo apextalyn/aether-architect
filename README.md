@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="src/aether-architect/thumbnail.png" width="84" alt="Aether Architect logo"><br>
+  <img src="assets/logo.svg" width="84" alt="Aether Architect logo"><br>
   Aether Architect
 </h1>
 

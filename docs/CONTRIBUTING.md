@@ -80,6 +80,9 @@ the release tag. Keep the logo, cover, and social preview current. Check the
 README and badges in GitHub's light and dark themes at desktop and mobile
 widths. Keep credits with the work they describe.
 
+Use [the logo source](../assets/logo.svg) for the README, the 144 px mod
+thumbnail, and the 64 px and 32 px planner shortcut icons.
+
 ### Screenshots
 
 Use the [screenshot profile](https://github.com/apextalyn/aether-architect/blob/main/docs/BUILD.md#check-the-planner-and-capture-screenshots)
