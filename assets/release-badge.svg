@@ -1,9 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="68" height="20" role="img" aria-label="Release: v0.8.0">
+<svg xmlns="http://www.w3.org/2000/svg" width="68" height="22" role="img" aria-label="Release: v0.8.0">
   <title>Release: v0.8.0</title>
-  <rect width="68" height="20" fill="#7ddaff"/>
-  <rect width="23" height="20" fill="#25282e"/>
-  <path d="M5 4h6l7 7-6 6-7-7zM8.5 7.5h.2" fill="none" stroke="#7ddaff" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>
+  <rect width="68" height="22" rx="4" fill="#80D9FF"/>
+  <path fill="#102F53" d="M4 0h19v22H4a4 4 0 0 1-4-4V4a4 4 0 0 1 4-4Z"/>
+  <path transform="translate(0 1)" d="M5 4h6l7 7-6 6-7-7zM8.5 7.5h.2" fill="none" stroke="#80D9FF" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>
   <g text-anchor="middle" font-family="Verdana, Geneva, DejaVu Sans, sans-serif" font-size="11" text-rendering="geometricPrecision">
-    <text x="45.5" y="14" textLength="35" fill="#14171b">v0.8.0</text>
+    <text x="45.5" y="15" textLength="35" fill="#092340">v0.8.0</text>
   </g>
 </svg>

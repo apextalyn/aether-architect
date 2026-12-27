@@ -20,7 +20,7 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/apextalyn/aether-architect/releases/download/v0.8.0/aether-architect_0.8.0.zip">Download the mod ZIP</a></strong><br>
+  <a href="https://github.com/apextalyn/aether-architect/releases/download/v0.8.0/aether-architect_0.8.0.zip"><img src="assets/download.svg" width="244" alt="Download the mod ZIP"></a><br>
   <a href="https://mods.factorio.com/mod/aether-architect">Mod Portal</a> ·
   <a href="src/aether-architect/README.md#install">Install and update</a>
 </p>
@@ -38,6 +38,12 @@ Space Age is optional. The planner supports English and Russian.
 - Choose **Classic** or let **Compact** compare layouts. Split large plans into copies of up to 2,000 machines each.
 - Supply ingredients yourself or [route co-products](docs/MATERIAL_ROUTING.md) to other recipes.
 - Group drill fields and a factory in one [blueprint book](src/aether-architect/README.md#mining-and-blueprint-books). Place and connect the layouts yourself.
+
+<p align="center">
+  <a href="assets/layouts.webp"><img src="assets/layouts.webp" width="640" alt="Two layouts with 10 assemblers each, shown at the same scale. Classic spans 34 by 30 tiles. Compact spans 19 by 36 tiles."></a>
+  <br>
+  <em>Target of 45 advanced circuits/min</em>
+</p>
 
 ## Links
 

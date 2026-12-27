@@ -3,7 +3,9 @@
 LICENSE
 README.md
 assets/cover.webp
+assets/download.svg
 assets/factorio-badge.svg
+assets/layouts.webp
 assets/license-badge.svg
 assets/release-badge.svg
 assets/screenshots/factory-ru.png
