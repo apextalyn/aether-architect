@@ -125,24 +125,12 @@ keep single-run results specific to the tested layout.
   `## What's included`. Copy every category as a `###` heading and each
   entry as a Markdown bullet. Preserve wording, punctuation, and order.
   Omit the version and date lines. Skip any separate summary.
-- Keep installation requirements, upgrade steps, safety warnings, and remote
-  API instructions under **Install and update**. Link to that version's ZIP
-  using the template below.
+- End with `## Install and update`. Follow the [v0.8.0 layout](releases/0.8.0.md#install-and-update) for requirements, installation, upgrades and remote builds. Put version-specific safety warnings before the download. Link **Install** to that version's ZIP and **Latest version** to the Mod Portal. Keep each paragraph or list item on one line.
 - Set the GitHub title to `Aether Architect X.Y.Z` and use the entire Markdown
   file as the release body. Check the published categories and entries against
   the changelog, compare the body with the file, and test the installer link.
   For authorized corrections to published notes, edit the existing release
   body in place. Keep the tag and assets intact.
-
-```markdown
-## Install and update
-
-Requires Factorio 2.1. Space Age is optional.
-
-To install this version manually, download the [vX.Y.Z mod ZIP](https://github.com/apextalyn/aether-architect/releases/download/vX.Y.Z/aether-architect_X.Y.Z.zip), place it in your Factorio mods folder without extracting it, and enable **Aether Architect** in the Mods menu. Then open the planner from the shortcut bar.
-
-For the latest published version, install or update Aether Architect through the in-game mod manager.
-```
 
 The Mod Portal's **Changelog** tab reflects the file in the published ZIP.
 For later editorial corrections, update the repository and GitHub notes
