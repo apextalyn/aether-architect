@@ -36,6 +36,7 @@
 
 local book_presentation = require("scripts.book_presentation")
 local compact = require("scripts.compact")
+local heat = require("scripts.heat")
 local pipeline = require("scripts.pipeline")
 
 local jobs = {}
@@ -419,6 +420,7 @@ local function log_build_error(job, phase, err)
 		or message:match("^material%-route%-unverified: ")
 		or message:match("^material%-cold%-start: ")
 		or message:match("^unsupported%-[a-z%-]+: ")
+		or message == heat.NO_PIPE
 	log("AETHER-ARCHITECT-JOBS " .. (refused and "refused" or "bug")
 		.. " [job " .. job.id .. "] " .. phase .. message)
 	return message

@@ -2,6 +2,7 @@
 local protos = require("scripts.protos")
 local supply = require("scripts.supply")
 local heat = {}
+heat.NO_PIPE = "No researched four-way heat pipe for this surface"
 local BATCH = 512
 
 local vectors = {
@@ -155,7 +156,7 @@ local function prepare(surface, plan_surface, area, force, plan)
 	plan.heat = thermal
 	if not demands[1] then return end
 	local pipe = pipe_for(plan_surface, force)
-	if not pipe then thermal.error = "No researched four-way heat pipe for this surface"; return end
+	if not pipe then thermal.error = heat.NO_PIPE; return end
 	thermal.pipe = pipe.name
 	thermal.approaches = {}
 	local forbidden = approaches(plan)

@@ -205,8 +205,8 @@ comparisons with and without export. For successful single-layout
 [remote builds](../src/aether-architect/README.md#remote-builds), queued
 Classic and Compact jobs return a summary with `blueprint_out=false`.
 Setting `blueprint_out=true` adds the blueprint string and entity count.
-The job log marks recognized routing refusals as `refused` and unexpected
-exceptions as `bug`.
+The job log marks recognized routing refusals and unavailable heat pipes
+as `refused`. Unexpected exceptions appear as `bug`.
 
 The blueprint harness checks export, reimport, placement, input access, and
 output labels. The solver harness uses test prototypes to check recipe and
