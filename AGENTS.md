@@ -27,11 +27,13 @@ This Factorio mod plans production chains for target output rates and generates 
 
 Use Python 3.11+ from the repository root. Run `python tools/build.py --out ../aether-build` with a new output directory; the builder never replaces an existing directory. Run `python -m unittest discover -s tests` for offline checks in a temporary copy.
 
-After Lua changes, [compare LuaLS diagnostics](docs/BUILD_RU.md#проверка-lua) and run the relevant [Factorio test harnesses](docs/BUILD_RU.md#испытания-в-factorio). Use standard in-game production and transport mechanics when [measuring output](docs/BUILD_RU.md#внешнее-снабжение-и-выпуск).
+After Lua changes, [compare LuaLS diagnostics](docs/BUILD.md#check-lua) and run the relevant [Factorio test harnesses](docs/BUILD.md#test-in-factorio). Use standard in-game production and transport mechanics when [measuring output](docs/BUILD.md#external-supply-and-throughput).
 
-English is the source of truth for all documentation. Update the English
-version first, then translate its sections, facts, examples, links, captions, and
-limits without adding information absent from the English version.
+Maintain one set of documentation in American English. Keep the
+[player guide](src/aether-architect/README.md) usable inside the mod ZIP
+and the English and Russian in-game localizations in sync. Update the
+[package file list](tools/package-files.txt) when adding or removing files
+from either archive.
 
 GitHub is the source of truth for releases and public materials. For an
 authorized release, commit and push the verified changes, publish the GitHub tag

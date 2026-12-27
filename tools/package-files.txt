@@ -2,7 +2,7 @@
 .gitignore
 LICENSE
 README.md
-README_RU.md
+assets/cover.webp
 assets/factorio-badge.svg
 assets/license-badge.svg
 assets/release-badge.svg
@@ -11,13 +11,9 @@ assets/screenshots/factory.png
 assets/screenshots/planner-ru.png
 assets/screenshots/planner.png
 docs/BUILD.md
-docs/BUILD_RU.md
 docs/CONTRIBUTING.md
-docs/CONTRIBUTING_RU.md
 docs/MATERIAL_ROUTING.md
-docs/MATERIAL_ROUTING_RU.md
 docs/SECURITY.md
-docs/SECURITY_RU.md
 docs/releases/0.6.0.md
 docs/releases/0.6.1.md
 docs/releases/0.6.2.md
@@ -38,7 +34,6 @@ docs/releases/0.8.0.md
 docs/social-preview.jpg
 src/aether-architect/LICENSE
 src/aether-architect/README.md
-src/aether-architect/README_RU.md
 src/aether-architect/UPSTREAM.json
 src/aether-architect/changelog.txt
 src/aether-architect/control.lua
@@ -71,7 +66,6 @@ src/aether-architect/scripts/supply_belts.lua
 src/aether-architect/scripts/verify.lua
 src/aether-architect/thumbnail.png
 tests/README.md
-tests/README_RU.md
 tests/check_locales.py
 tests/game/blueprints.lua
 tests/game/external_supply.lua

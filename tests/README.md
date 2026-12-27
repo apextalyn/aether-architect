@@ -1,7 +1,5 @@
 # Factorio test harnesses
 
-**English** · [Русский](README_RU.md)
-
 Run commands from the repository root in an [isolated profile](../docs/BUILD.md#set-up-an-isolated-profile).
 See the [build guide](../docs/BUILD.md#test-in-factorio) for commands, ZIP checks, and reports.
 

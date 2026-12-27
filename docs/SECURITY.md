@@ -1,7 +1,5 @@
 # Security policy
 
-**English** · [Русский](https://github.com/apextalyn/aether-architect/blob/main/docs/SECURITY_RU.md)
-
 [Report a vulnerability privately on GitHub](https://github.com/apextalyn/aether-architect/security/advisories/new).
 Security fixes target the latest release and the `main` branch.
 

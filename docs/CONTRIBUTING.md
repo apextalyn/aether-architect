@@ -1,7 +1,5 @@
 # Contributing
 
-**English** · [Русский](https://github.com/apextalyn/aether-architect/blob/main/docs/CONTRIBUTING_RU.md)
-
 [Report a problem](#report-a-problem) · [Build and test](#build-and-test) ·
 [Remote API](#remote-interface) · [Style](#editorial-style) · [Release](#prepare-a-release)
 
@@ -42,29 +40,23 @@ for arguments, job types, and result fields.
 ## Editorial style
 
 Write in plain language. Tell the reader what happens and what they can do.
-Put player instructions and limits in the user guides and testing steps in
-the build guide. Keep technical details that help the reader make a decision.
+Put player instructions and limits in the [player guide](../src/aether-architect/README.md)
+and testing steps in the [build guide](BUILD.md). Keep technical details that
+help the reader make a decision.
 
 Choose descriptive names for modules, functions, and variables. Keep identifiers
 that saves, interfaces, or diagnostics rely on. Use comments to explain a
 constraint or decision.
 
-### English and Russian
+### Documentation and localization
 
-- Update the English version first. Translate the same sections, facts, commands,
-  examples, captions, links, and limits into Russian in the same order. Add new
-  information to the English original before translating it.
-- Use American English and sentence case for headings. In Russian guides,
-  address the reader directly. Use neutral, impersonal wording in Russian
-  change summaries. Preserve dates, measurements, and links.
-- Use one page title and nest headings in order. Keep section names, list
-  structure, and indentation consistent. Choose descriptive link text.
-  Link to pages in the reader's language except for the language switch,
-  shared English references, and release materials.
-- Put the exact names of controls in **bold**. After a text change, check the
-  affected strings in both languages, exported blueprint names and descriptions,
-  and links. Update any affected guides, localization files, screenshots,
-  and public descriptions.
+- Maintain one version of the documentation in American English. Use one
+  title per page, sentence case for headings, and descriptive links.
+- Put the exact names of controls in **bold**. Keep dates, measurements,
+  examples, and limits accurate when editing.
+- For changes to in-game text, check the English and Russian strings,
+  including exported blueprint names and descriptions. Update the affected
+  guides, screenshots, and public descriptions.
 
 ### Public descriptions
 
@@ -72,7 +64,7 @@ Use the following English description on both platforms.
 
 > Plan production in Factorio and generate factory blueprints from target rates.
 
-Keep the English slogan **From production goals to factory blueprints.**
+Keep **From production goals to factory blueprints.** on the Mod Portal.
 Introduce mining as an additional use. Distinguish the total target, target
 per copy, estimated output per copy, and measured output.
 
@@ -82,10 +74,11 @@ overview of the mod and the current version. Link to the release notes and
 changelog for details. Keep installation steps easy to scan and let
 paragraphs wrap naturally.
 
-Keep the logo, social preview, and badge row. For each new release, update
-the release badge, installation ZIP link, and version-specific guide link on
-both landing pages. Check the pages and badges in GitHub's light and dark
-themes. Keep credits with the work they describe.
+For each release, update the release badge and links to the ZIP and release
+notes. In the player guide, link to the copy bundled with that version using
+the release tag. Keep the logo, cover, and social preview current. Check the
+README and badges in GitHub's light and dark themes at desktop and mobile
+widths. Keep credits with the work they describe.
 
 ### Screenshots
 

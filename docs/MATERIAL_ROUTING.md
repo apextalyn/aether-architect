@@ -1,7 +1,5 @@
 # Material routing
 
-**English** · [Русский](MATERIAL_ROUTING_RU.md)
-
 This reference describes the `main` branch. For instructions on using the
 planner, see the [player guide](../src/aether-architect/README.md#material-routing).
 

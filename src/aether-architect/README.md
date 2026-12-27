@@ -1,12 +1,14 @@
 # Aether Architect
 
-**English** · [Русский](README_RU.md)
-
 Plan production in Factorio and generate factory blueprints from target rates.
-[Project overview](https://github.com/apextalyn/aether-architect) · [v0.8.0 release notes](https://github.com/apextalyn/aether-architect/releases/tag/v0.8.0)
+The planner supports English and Russian.
 
-[Install](#install) · [Plan](#plan-production) · [Blueprints](#using-the-blueprint) ·
-[Material routing](#material-routing) · [Remote API](#remote-builds) · [Diagnostics](#diagnostics)
+[Project overview](https://github.com/apextalyn/aether-architect) · [v0.8.0 release notes](https://github.com/apextalyn/aether-architect/releases/tag/v0.8.0) ·
+[Guide bundled with v0.8.0](https://github.com/apextalyn/aether-architect/blob/v0.8.0/src/aether-architect/README.md)
+
+[Install](#install) · [Plan](#plan-production) · [Example](#example-factory) ·
+[Blueprints](#using-the-blueprint) · [Material routing](#material-routing) ·
+[Remote API](#remote-builds) · [Diagnostics](#diagnostics)
 
 ## Install
 
@@ -41,6 +43,28 @@ leaves older temporary surfaces untouched if it can't verify ownership.
 The planner uses unlocked recipes for your surface. It prefers machines you
 can craft and warns you if a required machine is unavailable. You can still
 plan ahead. Recalculate after a change of surface, force, or research.
+
+### Example factory
+
+To reproduce the [planner settings](https://github.com/apextalyn/aether-architect/blob/main/assets/screenshots/planner.png)
+and [factory layout](https://github.com/apextalyn/aether-architect/blob/main/assets/screenshots/factory.png)
+from Factorio Sandbox, start with a target of **120 electronic circuits per minute**.
+
+| Setting | Value |
+| --- | --- |
+| Layout | **Classic**, **1 segment**, **Reserve** set to **Off** |
+| Material routing | **Standard** |
+| Equipment | **Fast transport belt** and **Fast inserter** |
+| Machine | **Assembling machine 2** for copper cable and electronic circuits |
+| External inputs | 3 copper plates/s at the upper input, 2 iron plates/s at the lower input |
+
+Select **Calculate**, mark both plate types as **External**, and choose the
+machines. Create and [place the blueprint](#place-and-connect-the-factory).
+The two upper assemblers make copper cable for the two circuit assemblers below.
+
+After reimport, the factory produced and delivered 120 electronic circuits/min
+in Factorio 2.1.28 with and without Space Age. Each test measured 10 in-game
+minutes of output after a 20-minute warm-up.
 
 ### Rates, reserve, and segments
 

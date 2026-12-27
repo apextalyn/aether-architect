@@ -1,7 +1,5 @@
 # Build and test
 
-**English** · [Русский](BUILD_RU.md)
-
 [Build](#build) · [Release](#verify-a-release) · [Factorio](#test-in-factorio) ·
 [LuaLS](#check-lua) · [Timings](#compare-queue-timings) ·
 [Throughput](#external-supply-and-throughput) · [Routing](#test-co-product-routing)
@@ -244,8 +242,12 @@ and a fast inserter. Take these two screenshots from each language's profile.
 
 - `02-plan-and-settings.png` — Crop to the planner's outer border. Exclude
   the HUD, shortcut bar, minimap, chat, and map.
-- `factory-example.png` — The [circuit factory](../README.md#example-factory)
+- `factory-example.png` — The [circuit factory](../src/aether-architect/README.md#example-factory)
   uses assembling machine 2 and external plates. The HUD is already hidden.
+
+Compare the planner ([English](../assets/screenshots/planner.png), [Russian](../assets/screenshots/planner-ru.png))
+and factory ([English](../assets/screenshots/factory.png), [Russian](../assets/screenshots/factory-ru.png))
+at the same scale before updating the cover and [social preview](social-preview.jpg).
 
 ### Check delivery after a reload
 
