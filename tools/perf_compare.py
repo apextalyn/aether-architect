@@ -7,8 +7,8 @@ from pathlib import Path
 
 RUN_FIELDS = ("engine", "active_mods", "mod", "version", "execution", "space_age",
               "god_module_zip_sha256", "planet")
-CASE_FIELDS = ("mode", "target", "requested", "warmup_ticks", "measurement_ticks",
-               "prefs", "surface")
+CASE_FIELDS = ("mode", "target", "requested", "warmup_ticks", "measurement_ticks", "prefs")
+OPTIONAL_CASE_FIELDS = ("surface", "surface_effect", "target_type", "coproduct", "segments", "total_goal")
 TIMINGS = ("slices", "total_ms", "p95_ms", "maximum_ms", "wait_ms")
 OUTCOMES = ("ok", "blueprint_sha256", "routing_work", "produced_per_minute",
             "delivered_per_minute")
@@ -75,13 +75,16 @@ def compare(before, after, *, require_same_outcome=False):
     rows = {}
     for name in sorted(old_rows):
         old, new = old_rows[name], new_rows[name]
-        if any(key not in r for r in (old, new) for key in CASE_FIELDS if key != "surface"):
+        if any(key not in r for r in (old, new) for key in CASE_FIELDS):
             raise ValueError(f"{name}: incomplete scenario identity")
-        match(old, new, CASE_FIELDS, name)
+        match(old, new, CASE_FIELDS + OPTIONAL_CASE_FIELDS, name)
+        outcomes = OUTCOMES
+        if old.get("coproduct") is not None:
+            outcomes += ("coproduct_per_minute",)
         changes = {key: {"before": old.get(key), "after": new.get(key)}
-                   for key in OUTCOMES if old.get(key) != new.get(key)}
+                   for key in outcomes if old.get(key) != new.get(key)}
         if require_same_outcome:
-            if any(row.get(key) is None for row in (old, new) for key in OUTCOMES):
+            if any(row.get(key) is None for row in (old, new) for key in outcomes):
                 raise ValueError(f"{name}: outcome proof is missing")
             if changes:
                 raise ValueError(f"{name}: different outcome ({', '.join(changes)})")

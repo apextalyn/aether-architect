@@ -68,6 +68,26 @@ class CompareQueuedPerformance(unittest.TestCase):
         self.assertEqual(result["timing"]["p50_ms"]["delta_percent"], -25)
         self.assertEqual(result["stages"]["route"]["p50_ms"]["delta"], -1)
 
+    def test_coproduct_target_and_measured_delivery(self):
+        before = fixture()
+        before["scenarios"][0].update(
+            coproduct={"kind": "item", "name": "electronic-circuit", "rate": 30},
+            coproduct_per_minute=30)
+        after = copy.deepcopy(before)
+        perf_compare.compare(before, after, require_same_outcome=True)
+        row = after["scenarios"][0]
+        row["coproduct_per_minute"] = 29.9
+        out = perf_compare.compare(before, after)["scenarios"]["circuits-classic"]
+        self.assertEqual(out["outcome_changes"]["coproduct_per_minute"], {"before": 30, "after": 29.9})
+        with self.assertRaisesRegex(ValueError, "different outcome.*coproduct_per_minute"):
+            perf_compare.compare(before, after, require_same_outcome=True)
+        del row["coproduct_per_minute"]
+        with self.assertRaisesRegex(ValueError, "outcome proof is missing"):
+            perf_compare.compare(before, after, require_same_outcome=True)
+        row["coproduct"]["rate"] = 31
+        with self.assertRaisesRegex(ValueError, "different coproduct"):
+            perf_compare.compare(before, after)
+
     def test_rejects_mismatched_runtime_and_scenario(self):
         before = fixture()
         for key, value in (("engine", "2.1.24"), ("space_age", True), ("map_gen_seed", 74028)):
@@ -76,10 +96,13 @@ class CompareQueuedPerformance(unittest.TestCase):
                 after[key] = value
                 with self.assertRaisesRegex(ValueError, key):
                     perf_compare.compare(before, after)
-        after = copy.deepcopy(before)
-        after["scenarios"][0]["measurement_ticks"] += 1
-        with self.assertRaisesRegex(ValueError, "measurement_ticks"):
-            perf_compare.compare(before, after)
+        for key, value in (("measurement_ticks", 36001), ("target_type", "fluid"),
+                           ("surface_effect", {"productivity": 0.25}), ("segments", 2), ("total_goal", 120)):
+            with self.subTest(key=key):
+                after = copy.deepcopy(before)
+                after["scenarios"][0][key] = value
+                with self.assertRaisesRegex(ValueError, key):
+                    perf_compare.compare(before, after)
 
     def test_rejects_duplicate_and_unverified_inputs(self):
         before = fixture()

@@ -325,13 +325,14 @@ python tools/perf_compare.py before.json after.json --require-same-outcome
 ```
 
 The tool compares the recorded engine and mod versions, active mods, map
-seed, scenarios, settings, and measurement periods. It shows timing changes by
-scenario and stage without launching Factorio. With `--require-same-outcome`,
-it also requires identical blueprint checksums, routing work, and average
-production and delivery over the full measurement window. Without the flag,
-these differences appear in `outcome_changes`. Check the exact engine build,
-harness version, accuracy settings, actual supply rates, and five delivery
-intervals separately.
+seed, scenarios, targets, surface effects, segment counts, settings, and
+measurement periods. It shows timing changes by scenario and stage without
+launching Factorio. With `--require-same-outcome`, it also requires identical
+blueprint checksums, routing work, and average production and delivery over
+the full measurement window, including delivery of any requested co-product.
+Without the flag, these differences appear in `outcome_changes`. Check the
+exact engine build, harness version, accuracy settings, actual supply rates,
+and five delivery intervals separately.
 
 ## External supply and throughput
 
