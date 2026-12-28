@@ -60,19 +60,17 @@ constraint or decision.
 
 ### Public descriptions
 
-Use the following English description on both platforms.
-
-> Plan production in Factorio and generate factory blueprints from target rates.
+Use the English `description` from [info.json](../src/aether-architect/info.json)
+on GitHub and the Factorio Mod Portal.
 
 Keep **From production goals to factory blueprints.** on the Mod Portal.
 Introduce mining as an additional use. Distinguish the total target, target
 per copy, estimated output per copy, and measured output.
 
-Keep features, terms, and screenshots consistent across GitHub and the
-Factorio Mod Portal. Use `docs/releases/X.Y.Z-mod-portal.md` for a brief
-overview of the mod and the current version. Link to the release notes and
-changelog for details. Keep installation steps easy to scan and let
-paragraphs wrap naturally.
+Keep the portal overview focused on what the planner does and how to start.
+Use the tagged guide and screenshots. Link to the [latest release](https://github.com/apextalyn/aether-architect/releases/latest)
+and the portal's [Changelog](https://mods.factorio.com/mod/aether-architect/changelog)
+for changes. The portal reads the changelog directly from the installation ZIP.
 
 For each release, update the release badge and links to the ZIP and release
 notes. In the player guide, link to the copy bundled with that version using
@@ -104,8 +102,9 @@ follow these steps.
 
 1. [Verify the release](https://github.com/apextalyn/aether-architect/blob/main/docs/BUILD.md#verify-a-release) and
    [test the upgrade](https://github.com/apextalyn/aether-architect/blob/main/docs/BUILD.md#verify-an-upgrade).
-2. Push the verified commit to `main` and wait for CI to pass. Publish the
-   tag and GitHub release with the release notes and installation ZIP.
+2. Push the verified commit to `main` and wait for CI to pass. Use the version
+   from `info.json` with a `v` prefix for both the tag and the GitHub title.
+   Publish the [generated notes](#release-notes) and the verified installation ZIP.
 3. Check that the tag points to the verified commit. Download the ZIP from
    GitHub and compare its SHA-256 with the verified file.
 4. Upload the identical ZIP to the Factorio Mod Portal. Use the description,
@@ -118,32 +117,22 @@ Never replace a published ZIP with a different build of the same version.
 
 ### Release notes
 
-Write changes once in the English [Factorio changelog](../src/aether-architect/changelog.txt).
-Cover the changes since the previous public release. Lead with the improvements
-that matter most to players. Give test conditions for any measurements and
-keep single-run results specific to the tested layout.
+Write changes once in [changelog.txt](../src/aether-architect/changelog.txt).
+Cover player-visible changes since the previous public release, including
+upgrade steps, compatibility limits and safety warnings specific to this
+version. Lead with the most important changes. Give measurement conditions
+and keep single-run results specific to the tested layout.
 
-- Use the matching changelog entry as the sole source for `docs/releases/X.Y.Z.md`.
-  Start with `## What's changed` or, for the first public release,
-  `## What's included`. Copy every category as a `###` heading and each
-  entry as a Markdown bullet. Preserve wording, punctuation, and order.
-  Omit the version and date lines. Skip any separate summary.
-- End with `## Install and update`. Follow the [v0.8.0 layout](releases/0.8.0.md#install-and-update) for requirements, installation, upgrades and remote builds. Put version-specific safety warnings before the download. Link **Install** to that version's ZIP and **Latest version** to the Mod Portal. Keep each paragraph or list item on one line.
-- Set the GitHub title to `Aether Architect X.Y.Z` and use the entire Markdown
-  file as the release body. Check the published categories and entries against
-  the changelog, compare the body with the file, and test the installer link.
-  For authorized corrections to published notes, edit the existing release
-  body in place. Keep the tag and assets intact.
-
-The Mod Portal's **Changelog** tab reflects the file in the published ZIP.
-For later editorial corrections, update the repository and GitHub notes
-together. Link the portal description to the current notes and changelog.
-Leave the released installer unchanged.
+[Release verification](BUILD.md#verify-a-release) writes `release-notes.md`
+beside the ZIP. Use it as the GitHub body. It starts with the changelog
+categories at `###` and links to the tagged guide for installation and remote
+build safety. Correct the source and rerun verification if necessary.
+Compare the published notes with that output and check the download link.
+Keep the past snapshots in `docs/releases/` for their version-specific
+guidance. New releases need no files there.
 
 ### Factorio changelog
 
-Use the English [changelog.txt](https://github.com/apextalyn/aether-architect/blob/main/src/aether-architect/changelog.txt)
-as the single changelog for the repository, the game, and the Mod Portal.
 Follow the [Factorio changelog format](https://lua-api.factorio.com/latest/auxiliary/changelog-format.html)
 and date each entry as `YYYY-MM-DD`.
 

@@ -14,8 +14,7 @@
 --   compact   V2      plan.geometry_mismatch == 0 (compact candidates)
 --             V5      lane slack u: trunk lanes, output rows, input sinks
 --             V7      tail integrity: no input-row tail with two belt inputs
---             V13     slot audit: every recorded slot holds its inserter, at
---                     least as fast as the solver priced it (compact)
+--             V13     slot model, positions, filters and throughput (compact)
 --             V14     trunk coverage (with u): in a flow split into parallel
 --                     trunks every consumer bin's rows supply its demand
 --
@@ -44,10 +43,12 @@
 --
 -- Report: { ok, groups = { <name> = { pass, <counters>, ... } },
 --           failures = { { group, counter, n, at } } }
--- Only reads entities. Nothing on the classic GUI path calls it.
+-- Only reads entities. Classic builds have no Compact slot records.
 
 local protos = require("scripts.protos")
 local heat = require("scripts.heat")
+local anatomy = require("scripts.anatomy")
+local material = require("scripts.material")
 
 local verify = {}
 
@@ -2099,6 +2100,184 @@ function B.fluids(a, vs)
 	return "compact"
 end
 
+-- V13 checks the stamped arms and the layout model against the same slot records.
+local function slot_issue(a, sl, entity, step, model)
+	if not entity then return "missing" end
+	if entity.name ~= sl.name then return "wrong inserter " .. entity.name end
+	if model and not model[sl.kind] then return "recorded slot not modelled" end
+	local plan = a.built.plan
+	if sl.bulk then
+		if sl.kind ~= "near" and sl.kind ~= "di" then return "bulk class outside near/di" end
+		if not plan.bulk_info or sl.name ~= plan.bulk_info.name then return "bulk class not the planned one" end
+		local ok, ips = pcall(protos.inserter_throughput, sl.name, a.force)
+		if not ok or not ips or ips * (sl.bulk_derate or 1) + 1e-9 < (sl.bulk_need or 0) then
+			return "bulk slower than certified"
+		end
+		return
+	end
+	if sl.kind == "far" and sl.name ~= "long-handed-inserter" then
+		if sl.name ~= (plan.inserter or protos.DEFAULT_INSERTER) then return "wrong inserter " .. sl.name end
+		if not sl.cp or (a.ins_ips and a.long_ips and a.ins_ips < a.long_ips) then
+			return "configured far inserter requires a fast enough chest pair"
+		end
+	end
+	local price = (sl.kind == "far" or sl.kind == "rear") and a.long_ips or a.ins_ips
+	local pack = sl.kind == "far" and model and model.far.pack
+	if price or pack then
+		local ips = protos.inserter_throughput(sl.name, a.force)
+		if not ips or ips + 1e-9 < (price or 0) then return "slower than priced" end
+		if pack and ips + 1e-9 < pack * step.crafts_per_sec / math.max(1, step.count) then
+			return "packed far slower than both items' demand"
+		end
+	end
+end
+
+-- Anchor ordinary and mirrored blocks on their feed rows. A fluid stub can
+-- displace a far arm, so compare the original machine columns.
+local function check_rows(records, machine, fail)
+	local mw, mh = protos.footprint(machine)
+	local rows, spurs = {}, {}
+	for _, sl in ipairs(records) do
+		if sl.kind == "near" or sl.kind == "far" then
+			local row = rows[sl.y] or {near = {}, far = {}}
+			rows[sl.y] = row
+			local xs = row[sl.kind]
+			local x = sl.x - (sl.shift or 0)
+			xs[#xs + 1] = x
+			local side = x + mw - (sl.kind == "near" and math.floor(mw / 2) or 0)
+			spurs[key(side, sl.y)] = true
+		end
+	end
+	if not next(rows) then return end
+	for y, row in pairs(rows) do
+		local near, far = row.near, row.far
+		table.sort(near)
+		table.sort(far)
+		if #near > 1 then
+			local pitch = near[2] - near[1]
+			for i = 2, #near do
+				if pitch <= 0 or near[i] - near[i - 1] ~= pitch then
+					fail({kind="near", x=near[i], y=y}, "near row pitch breaks")
+					break
+				end
+			end
+		end
+		if #near > 0 and #far > 0 then
+			if #near ~= #far then
+				fail({kind="far", x=far[1], y=y}, "far/near machine counts differ")
+			else
+				for i, x in ipairs(near) do
+					if x - far[i] ~= math.floor(mw / 2) then
+						fail({kind="far", x=far[i], y=y}, "far column outside the block")
+						break
+					end
+				end
+			end
+		end
+	end
+	for _, sl in ipairs(records) do
+		if sl.kind == "spur" then
+			if not spurs[key(sl.x, sl.y - 1)] and not spurs[key(sl.x, sl.y + 1)] then
+				fail(sl, "spur is not beside its feed row")
+			end
+		elseif sl.kind == "out" or sl.kind == "repick" then
+			if not rows[sl.y - mh - 1] and not rows[sl.y + mh + 1] then
+				fail(sl, "wrong output-inserter row")
+			end
+		end
+	end
+end
+
+local function check_slots(a, ents, group)
+	local plan, result = a.built.plan, a.result or {}
+	local function fail(sl, why)
+		group.slots = group.slots + 1
+		push(group.slots_at, {kind = sl.kind, name = sl.name, x = sl.x, y = sl.y,
+			why = why, blk = sl.blk}, 10)
+	end
+	local arms, by_step, junctions, direct, columns = {}, {}, {}, {}, {}
+	for _, e in ipairs(ents) do
+		if e.type == "inserter" then arms[tile_key(e.position)] = e end
+	end
+	for _, j in ipairs(plan.junctions or {}) do junctions[j.si] = j end
+	-- A consumer can span several direct-insertion bands. Check every band,
+	-- including those preceding the one used to reconstruct the slot model.
+	for _, g in ipairs(plan.di_groups or {}) do
+		if g.si_c then direct[g.si_c] = g end
+		if g.si_p then direct[g.si_p] = g end
+		for _, col in ipairs(g.dcols or {}) do
+			for y = col.y0, col.y0 + col.k - 1 do columns[key(col.x, y)] = g end
+		end
+		if g.filters_ok == false then
+			local col = g.dcols and g.dcols[1]
+			fail({kind = "di", x = col and col.x, y = col and col.y0}, "di inserter filters not applied")
+		end
+	end
+	local projection = plan.material_items and {items = plan.material_items}
+	local externals = result.missing and material.externals(result, projection)
+	for si, step in ipairs(result.steps or {}) do
+		local j, g = junctions[si], direct[si]
+		local extended = plan.extended_feeds and plan.extended_feeds[si]
+		local model = anatomy.slots(step, {
+			inserter = plan.inserter, ins_ips = a.ins_ips, long_ips = a.long_ips,
+			externals = externals, co_step = plan.co_steps and plan.co_steps[si],
+			extended = extended, lane2 = j ~= nil,
+			ings_order = extended and extended.order or j and j.ings_order,
+			di_role = g and (si == g.si_c and "C" or "P"), di_item = g and (step.di_item or g.item),
+			di_amount = g and g.amount, di_p_ing = g and g.p_ing,
+		}) or {}
+		by_step[si] = {model = model, seen = {}, records = {}}
+	end
+	for _, j in ipairs(plan.junctions or {}) do
+		local item = by_step[j.si]
+		if item then
+			local far = item.model.far
+			if not far or not far.pack or far.items[1].name ~= j.a2 or far.items[2].name ~= j.a3 then
+				fail({kind="far", x=j.a.x, y=j.a.y, blk=j.blk}, "junction lanes mismatch the model")
+			end
+		end
+	end
+	for _, g in ipairs(plan.di_groups or {}) do
+		local item = by_step[g.si_c]
+		if item and (not item.model.di or item.model.di.items[1].name ~= g.item) then
+			fail({kind="di", y=g.y}, "di model does not match the band")
+		end
+	end
+	for _, sl in ipairs(plan.slots) do
+		local pos = key(sl.x, sl.y)
+		local item = by_step[sl.si]
+		local step = result.steps and result.steps[sl.si]
+		local why = slot_issue(a, sl, arms[pos], step, item and item.model)
+		if result.steps and not step then why = "recorded slot has no solver step" end
+		if sl.kind == "di" then
+			local g, arm = columns[pos], arms[pos]
+			if not g or g.si_c ~= sl.si then
+				why = why or "di inserter off the recorded columns"
+			elseif not why then
+				local filter = arm.use_filters and arm.get_filter(1)
+				if not filter or filter.name ~= g.item or filter.quality ~= "normal" or filter.comparator ~= "=" then
+					why = "di inserter filter mismatch"
+				end
+			end
+			columns[pos] = nil
+		end
+		if why then fail(sl, why) end
+		if item then
+			item.seen[sl.kind] = true
+			item.records[#item.records + 1] = sl
+		end
+	end
+	if next(columns) then fail({kind = "di"}, "missing direct-insertion slot") end
+	for si, item in ipairs(by_step) do
+		for kind in pairs(item.model) do
+			if not item.seen[kind] then fail({kind=kind}, "modelled slot not recorded") end
+		end
+		local name = result.steps[si].machine
+		local machine = name and prototypes.entity[name]
+		if machine and not direct[si] then check_rows(item.records, machine, fail) end
+	end
+end
+
 function B.compact(a, vs)
 	local built, groups = a.built, vs.groups
 	local plan, routes = built.plan or {}, built.routes or {}
@@ -2186,56 +2365,7 @@ function B.compact(a, vs)
 			end
 		end
 	end
-	-- V13: slot audit (compact candidates record plan.slots)
-	if plan.slots then
-		local ins_at = {}
-		for _, e in ipairs(ents) do
-			if e.type == "inserter" then ins_at[tile_key(e.position)] = e end
-		end
-		for _, sl in ipairs(plan.slots) do
-			local e = ins_at[key(sl.x, sl.y)]
-			local why
-			if not e then
-				why = "missing"
-			elseif e.name ~= sl.name then
-				why = "wrong inserter " .. e.name
-			else
-				local price
-				if sl.bulk then
-					-- Bulk inserters are allowed on near and direct-insertion slots. Check
-					-- the recorded demand against their calibrated throughput.
-					if sl.kind ~= "near" and sl.kind ~= "di" then
-						why = "bulk class outside near/di"
-					end
-					if not why then
-						-- Report an invalid slot or inserter class before checking throughput.
-						local okB, bips = pcall(protos.inserter_throughput,
-							e.name, a.force)
-						if not okB or not bips
-								or bips * (sl.bulk_derate or 1) + 1e-9
-									< (sl.bulk_need or 0) then
-							why = "bulk slower than certified"
-						end
-					end
-					if not why and (not plan.bulk_info
-							or e.name ~= plan.bulk_info.name) then
-						why = "bulk class not the planned one"
-					end
-				else
-					price = (sl.kind == "far" or sl.kind == "rear") and a.long_ips or a.ins_ips
-					if price then
-						local ips = protos.inserter_throughput(e.name, a.force)
-						if not ips or ips + 1e-9 < price then why = "slower than priced" end
-					end
-				end
-			end
-			if why then
-				g_c.slots = g_c.slots + 1
-				push(g_c.slots_at, { kind = sl.kind, name = sl.name, x = sl.x, y = sl.y,
-					why = why, blk = sl.blk }, 10)
-			end
-		end
-	end
+	if plan.slots then check_slots(a, ents, g_c) end
 	g_c.pass = g_c.geometry_mismatch == 0 and g_c.lane_slack == 0
 		and g_c.tails == 0 and g_c.slots == 0 and g_c.trunk_cover == 0
 	groups.compact = g_c

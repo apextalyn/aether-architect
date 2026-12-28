@@ -35,12 +35,11 @@ and the English and Russian in-game localizations in sync. Update the
 [package file list](tools/package-files.txt) when adding or removing files
 from either archive.
 
-GitHub is the source of truth for releases and public materials. For an
-authorized release, commit and push the verified changes, publish the GitHub tag
-and release with the installation ZIP, and verify the release before updating
-the Factorio Mod Portal. Upload the identical ZIP and use the tagged repository's
-descriptions, changelog, and screenshots. Verify both platforms after publishing.
-Never replace a published ZIP with a different build of the same version.
+Use GitHub as the source for public materials. Write release changes once
+in [changelog.txt](src/aether-architect/changelog.txt).
+Use the [release checks](docs/CONTRIBUTING.md#prepare-a-release) to generate
+GitHub notes. Publish only with approval. Verify GitHub before uploading the
+same ZIP to the Mod Portal. Never replace a published ZIP.
 
 Keep the interface visually balanced. Align corresponding controls and use
 consistent spacing, typography, and emphasis in every locale. Check the
@@ -53,4 +52,4 @@ size. Use fast transport belts and fast inserters for all public screenshots.
 Factory examples may show the factory and its labels with the game HUD hidden.
 Use the screenshot profile described in the build guide.
 
-[CONTRIBUTING](docs/CONTRIBUTING.md) covers test isolation and editorial style. [changelog.txt](src/aether-architect/changelog.txt) tracks version history.
+[CONTRIBUTING](docs/CONTRIBUTING.md) covers test isolation and editorial style.

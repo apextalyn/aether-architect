@@ -1,4 +1,4 @@
-"""Build a frozen release twice and retain one verified installation ZIP."""
+"""Build a frozen release twice and prepare the verified ZIP and GitHub notes."""
 import argparse
 import io
 import json
@@ -14,7 +14,7 @@ from common import MOD, ROOT, VERSION, check, require, run, sha, sha_bytes
 MOD_TREE = f"src/{MOD}/"
 
 
-def frozen_files(root, manifest, expected_sha, version):
+def frozen_files(root, manifest, expected_sha):
     document = require(manifest).read_bytes()
     check(sha_bytes(document) == expected_sha, "source manifest SHA-256 differs from the expected hash")
     rows = json.loads(document.decode("utf-8"))["tree"]
@@ -36,13 +36,37 @@ def frozen_files(root, manifest, expected_sha, version):
         check(len(data) == entry["bytes"] and sha_bytes(data) == entry["sha256"],
               f"frozen input differs: {path}")
         files[path] = data
-    info = json.loads(files[MOD_TREE + "info.json"].decode("utf-8"))
-    check((info["name"], info["version"]) == (MOD, version), "frozen mod identity differs")
-    changelog = files[MOD_TREE + "changelog.txt"].decode("utf-8-sig")
-    match = re.search(r"^Version: (.+)$", changelog, re.MULTILINE)
-    check(match and match[1].strip() == version, "latest changelog entry differs from requested version")
     check("tools/build.py" in files, "frozen build script is missing")
     return files
+
+
+def release_notes(changelog, version):
+    """Convert the newest Factorio entry to Markdown without changing its wording."""
+    lines = changelog.splitlines()
+    separator = "-" * 99
+    header = f"Version: {version}"
+    check(lines[:2] == [separator, header] and lines.count(header) == 1,
+          f"expected one leading changelog entry for {version}")
+    check(len(lines) > 2 and re.fullmatch(r"Date: \d{4}-\d\d-\d\d", lines[2]),
+          f"missing release date for {version}")
+    notes = []
+    for line in lines[3:]:
+        if line == separator:
+            break
+        if not line:
+            continue
+        if re.fullmatch(r"  \S.*:", line):
+            check(not notes or notes[-1], f"empty changelog category before {line.strip()}")
+            if notes:
+                notes.append("")
+            notes.extend([f"### {line[2:-1]}", ""])
+        else:
+            continuation = notes and notes[-1] and line.startswith("      ")
+            check(notes and (line.startswith("    - ") or continuation) and line[6:].strip(),
+                  f"invalid changelog line for {version}: {line!r}")
+            notes.append(line[4:])
+    check(notes and notes[-1], f"empty changelog entry or category for {version}")
+    return "\n".join(notes)
 
 
 def build(project, pkg, files):
@@ -90,7 +114,12 @@ def main():
     check(not out.is_relative_to(ROOT) and not out.exists() and out.parent.is_dir(),
           "use a new output directory outside the source tree")
     pkg = f"{MOD}_{VERSION}"
-    files = frozen_files(ROOT, args.manifest, args.manifest_sha256, args.version)
+    files = frozen_files(ROOT, args.manifest, args.manifest_sha256)
+    info = json.loads(files[MOD_TREE + "info.json"].decode("utf-8"))
+    check((info["name"], info["version"]) == (MOD, VERSION), "frozen mod identity differs")
+    notes = release_notes(files[MOD_TREE + "changelog.txt"].decode("utf-8-sig"), VERSION)
+    guide = f"{info['homepage']}/blob/v{VERSION}/{MOD_TREE}README.md"
+    notes += f"\n\n[Install and update]({guide}#install) · [Remote build safety]({guide}#remote-builds)\n"
     with tempfile.TemporaryDirectory(prefix="aa-release-") as temp:
         a = build(Path(temp) / "first", pkg, files)
         b = build(Path(temp) / "second", pkg, files)
@@ -99,7 +128,7 @@ def main():
     manifest = json.loads(raw_manifest)
     verify_install(archive, manifest, pkg, files)
     check(manifest["dev_zip"]["sha256"] == sha_bytes(dev), "development ZIP manifest differs")
-    check(frozen_files(ROOT, args.manifest, args.manifest_sha256, args.version) == files,
+    check(frozen_files(ROOT, args.manifest, args.manifest_sha256) == files,
           "frozen inputs changed during the release build")
     result = {
         "source_manifest_sha256": args.manifest_sha256,
@@ -116,6 +145,7 @@ def main():
     install.write_bytes(archive)
     check(sha(install) == result["install"]["sha256"], "retained installation ZIP differs")
     (out / "manifest.json").write_bytes(raw_manifest)
+    (out / "release-notes.md").write_text(notes, encoding="utf-8", newline="\n")
     (out / "reproducibility.json").write_text(json.dumps(result, indent=2) + "\n",
                                               encoding="utf-8", newline="\n")
     print(f"{install}  {len(archive)} bytes  {sha(install)}")

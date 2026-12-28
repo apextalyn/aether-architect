@@ -2221,12 +2221,7 @@ function PHASE.P0(job, args, P)
 			return
 		end
 	end
-	-- S12 rate-MISS diagnostic (bulkcfg kind only): the configured class
-	-- stands in for the bulk class. Every bulk consumer (bulk_for's
-	-- derated cover check, the selection guard's bulk_n, verify V13 and
-	-- anatomy.audit's class/rate re-check) reads static.bulk, so the
-	-- swap keeps them consistent; the stamps place the configured
-	-- inserter where the bulk kind places the bulk class.
+	-- The bulkcfg diagnostic uses the configured inserter for both pricing and placement.
 	if job.bulk_cfg and not job.static.bulk_cfg then
 		local s = job.static
 		local ins = args.prefs and args.prefs.inserter

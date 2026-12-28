@@ -29,6 +29,7 @@ from blueprint_check import gui_slice_stats, run_check  # noqa: E402
 from build import write_outputs
 from factorio import (add_package_options, find_executable, fresh_profile, install_mod,
                       read_package, run_harness, write_report)
+from release_check import release_notes
 from supply_check import actual_output  # noqa: E402
 
 
@@ -442,7 +443,12 @@ class ReleaseCheck(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             archive = out / common.INSTALL.name
             self.assertEqual({p.name for p in out.iterdir()},
-                             {archive.name, "manifest.json", "reproducibility.json"})
+                             {archive.name, "manifest.json", "reproducibility.json", "release-notes.md"})
+            notes = (out / "release-notes.md").read_text(encoding="utf-8")
+            changes = release_notes((common.SOURCE / "changelog.txt").read_text(encoding="utf8"), common.VERSION)
+            self.assertTrue(notes.startswith(changes + "\n\n"))
+            for anchor in ("install", "remote-builds"):
+                self.assertIn(f"/blob/v{common.VERSION}/src/{common.MOD}/README.md#{anchor}", notes)
             proof = json.loads((out / "reproducibility.json").read_bytes())
             self.assertEqual(proof["builds"]["first"], proof["builds"]["second"])
             self.assertEqual(proof["install"]["sha256"], common.sha(archive))
@@ -665,49 +671,33 @@ class Build(unittest.TestCase):
 
 
 class ReleaseNotes(unittest.TestCase):
-    def test_release_notes_link_their_own_zip_and_use_the_shared_sections(self):
-        changelog = (common.SOURCE / "changelog.txt").read_text(encoding="utf8")
-        first_public = "0.6.0"  # Earlier entries describe development builds.
-        entries = {}
-        for block in re.split(r"^-{3,}$", changelog, flags=re.MULTILINE):
-            if not block.strip():
-                continue
-            header, date, *changes = block.strip().splitlines()
-            version = header.removeprefix("Version: ")
-            self.assertNotIn(version, entries)
-            self.assertTrue(date.startswith("Date: "), version)
-            entries[version] = [line.strip() for line in changes if line.strip()]
-            if version == first_public:
-                break
+    def test_only_the_newest_entry_supplies_changes(self):
+        separator = "-" * 99
+        entry = (f"{separator}\nVersion: 1.2.3\nDate: 2026-01-02\n"
+                 "  Bugfixes:\n    - Fixed an input.\n      Restart the job.\n"
+                 "  Compatibility:\n    - Retained previous targets.\n")
+        older = entry.replace("1.2.3", "1.2.2")
+        self.assertEqual(release_notes((entry + older).replace("\n", "\r\n"), "1.2.3"),
+                         "### Bugfixes\n\n- Fixed an input.\n  Restart the job.\n\n"
+                         "### Compatibility\n\n- Retained previous targets.")
+        for invalid in (older + entry, entry * 2, entry + "  Changes:\n", entry + "    Not a bullet\n",
+                        entry.split("  Bugfixes:")[0], entry.replace("Date:", "Other:")):
+            with self.subTest(invalid=invalid), self.assertRaises(common.ToolError):
+                release_notes(invalid, "1.2.3")
 
-        notes = [path for path in (ROOT / "docs/releases").glob("*.md")
-                 if re.fullmatch(r"\d+\.\d+\.\d+", path.stem)]
-        self.assertIn(first_public, entries)
-        self.assertEqual(next(iter(entries)), common.VERSION)
-        self.assertCountEqual([path.stem for path in notes], entries)
-        for path in notes:
-            with self.subTest(version=path.stem):
-                version = path.stem
-                text = path.read_text(encoding="utf8")
-                headings = re.findall(r"^## (.+)$", text, re.MULTILINE)
-                title = "What's included" if version == first_public else "What's changed"
-                self.assertEqual(headings, [title, "Install and update"])
-                changes, install = text.split("## Install and update")
-                self.assertTrue(changes.startswith(f"## {title}\n"))
-                actual = []
-                for line in changes.splitlines()[1:]:
-                    if line.strip():
-                        self.assertTrue(line.startswith(("### ", "- ")), line)
-                        actual.append(line[4:] + ":" if line.startswith("### ") else line)
-                self.assertEqual(actual, entries[version])
-                url = (f"https://github.com/apextalyn/aether-architect/releases/download/"
-                       f"v{version}/aether-architect_{version}.zip")
-                self.assertIn(f"[v{version} mod ZIP]({url})", install)
-                lines = text.splitlines()
-                for number, (previous, line) in enumerate(zip(lines, lines[1:]), 2):
-                    if previous.strip() and line.strip():
-                        self.assertTrue(line.startswith(("- ", "## ")),
-                                        f"Unexpected line wrap at line {number}")
+    def test_current_guide_links_the_versioned_zip(self):
+        info = json.loads((common.SOURCE / "info.json").read_bytes())
+        guide = (common.SOURCE / "README.md").read_text(encoding="utf8")
+        self.assertIn(f"{info['homepage']}/releases/download/v{common.VERSION}/{common.INSTALL.name}", guide)
+        self.assertIn("## Install\n", guide)
+        self.assertIn("## Remote builds\n", guide)
+
+    def test_archived_download_links_match_their_versions(self):
+        for path in (ROOT / "docs/releases").glob("*.md"):
+            if re.fullmatch(r"\d+\.\d+\.\d+", path.stem):
+                with self.subTest(version=path.stem):
+                    self.assertIn(f"/releases/download/v{path.stem}/{common.MOD}_{path.stem}.zip",
+                                  path.read_text(encoding="utf8"))
 
 
 if __name__ == "__main__":

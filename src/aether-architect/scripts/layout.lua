@@ -4,7 +4,9 @@
 
 local protos = require("scripts.protos")
 local tile_key = protos.tile_key
+local step_recipe = protos.step_recipe
 local material = require("scripts.material")
+local anatomy = require("scripts.anatomy")
 
 local layout = {}
 
@@ -24,6 +26,12 @@ local PRIME_RATE = 0.02
 -- An inserter faces its pickup side. The standard feed row picks up from
 -- the north and drops to the south.
 local INSERTER_DIR = defines.direction.north
+
+local function set_filter(entity, index, name)
+	-- A filter without a quality would also accept higher-quality items.
+	return pcall(function() entity.set_filter(index, name) end)
+		or pcall(function() entity.set_filter(index, { name = name, quality = "normal" }) end)
+end
 
 -- build = "real" places actual entities (used on the hidden blueprint
 -- surface — blueprints capture real entities' recipes and chest filters
@@ -116,20 +124,6 @@ end
 -- drop on one side of the belt), as does the output belt; chest-fed
 -- externals have no belt at all. So a faster belt tier means longer rows.
 -- ctx: { belt_ips = items/s of the chosen belt, externals, loader = bool }
--- Spoil steps (bacteria aging into ore in buffer chests) have no recipe
--- prototype; hand them a recipe-shaped stand-in so geometry, row plans and
--- stamping treat them as ordinary one-in-one-out steps with 1x1 "machines".
-local function step_recipe(step)
-	if step.kind == "spoil" then
-		local result = step.item and step.item:match("^item/(.+)$")
-			or step.source_item
-		local products = { { type = "item", name = result, amount = 1 } }
-		return { name = step.recipe, energy = 0,
-			ingredients = { { type = "item", name = step.source_item, amount = 1 } },
-			products = products, main_product = products[1] }
-	end
-	return prototypes.recipe[step.recipe]
-end
 
 -- built-in machine productivity scales this step's PRODUCT rates; must
 -- match the solver's provisioning or belts over/under-supply
@@ -293,19 +287,10 @@ local function compute_step_geometry(step, ctx, si)
 	-- A return inserter recovers the catalyst next to the machine. Keep
 	-- an inlet for the shortfall or a starting batch without a seeder.
 	local catalyst = protos.return_pickup(recipe, step)
-	local ings, fluid_names = {}, {}
+	local ings = anatomy.feed_items(step, recipe, catalyst, ctx and ctx.externals)
+	local fluid_names = {}
 	for _, ing in ipairs(recipe.ingredients) do
-		if ing.type == "item" then
-			if not (catalyst and ing.name == catalyst.name) then
-				ings[#ings + 1] = { name = ing.name, amount = ing.amount }
-			elseif catalyst.partial or ing.name == step.prime_input
-				or (ctx and ctx.externals and ctx.externals["item/" .. ing.name]) then
-				ings[#ings + 1] = { name = ing.name,
-					amount = ing.amount - catalyst.repick }
-			end
-		else
-			fluid_names[#fluid_names + 1] = ing.name
-		end
+		if ing.type ~= "item" then fluid_names[#fluid_names + 1] = ing.name end
 	end
 	if material_row and material_row.kind == "fluid" then
 		-- The prototype's opposite input/output faces get disjoint stubs.
@@ -313,32 +298,6 @@ local function compute_step_geometry(step, ctx, si)
 		return { mw = mw, mh = mh, pitch = mw + 1, extra_rows = 0,
 			row_cap = step.count, supported = 0, ings = ings, fluid_names = fluid_names,
 			out_items = 0, out_names = {}, fluid_out = {}, material_row = material_row }
-	end
-	table.sort(ings, function(a, b)
-		if a.amount ~= b.amount then return a.amount > b.amount end
-		return a.name < b.name
-	end)
-	-- A raw ingredient in the spur slot would get a supply chest (loaders
-	-- can't feed a single cell); swap it onto a belt row instead and let a
-	-- produced ingredient — which the router can deliver anywhere — take the
-	-- spur. Mirrored in the solver's effective_crafts.
-	if #ings >= 3 and ctx and ctx.externals then
-		local function ext(i)
-			return ings[i].name == step.prime_input or ctx.externals["item/" .. ings[i].name] ~= nil
-		end
-		if ext(3) then
-			if not ext(2) then
-				ings[2], ings[3] = ings[3], ings[2]
-			elseif not ext(1) then
-				ings[1], ings[3] = ings[3], ings[1]
-			end
-		end
-	end
-	-- burner fuel rides the lowest-priority slot (far belt / spur): an
-	-- inserter dropping fuel into a burner machine fills its fuel slot.
-	-- Mirrors the solver's effective_crafts exactly.
-	if step.fuel and step.fuel.per_craft > 0 then
-		ings[#ings + 1] = { name = step.fuel.name, amount = step.fuel.per_craft }
 	end
 	local two = #ings >= 2 and mw >= 2 and mh >= 2
 	local extended
@@ -640,7 +599,6 @@ local function compute_step_geometry(step, ctx, si)
 	-- output belt, the far row north of the machines, so a one-fluid row
 	-- can pack too (supercapacitor, tesla ammo). Only steps the default
 	-- order refused get here, so every packed row keeps its order.
-	local ings_order
 	if not lane2 and cand and cand.lane2 and two and #ings == 4
 		and not (si and cand.demote and cand.demote[si]
 			and cand.demote[si].lane2)
@@ -687,8 +645,6 @@ local function compute_step_geometry(step, ctx, si)
 		if best then
 			ings = best
 			lane2 = true
-			ings_order = {}
-			for i, g in ipairs(ings) do ings_order[i] = g.name end
 		end
 	end
 	if lane2 and #ings == 3 then spur = false end
@@ -1057,7 +1013,7 @@ local function compute_step_geometry(step, ctx, si)
 		end
 	end
 	return { mw = mw, mh = mh, two = two, spur = spur, lane2 = lane2,
-		spur_i = spur_i, header2 = header2, ings_order = ings_order,
+		spur_i = spur_i, header2 = header2,
 		extended = extended, supported = supported,
 		material_row = material_row, header = header,
 		flank = flank, fluid_out = fluid_out, fluid_junk = fluid_junk,
@@ -3544,6 +3500,7 @@ function layout.stamp(params, state, budget)
 		plan.geometry_mismatch = 0
 		plan.manual_supply = 0
 		plan.slots = {}
+		plan.inserter = inserter
 		-- the trunk-bin cap G's rows were planned with (invariant 5)
 		plan.bin_cap = layout.bin_cap((params.ctx and params.ctx.belt_ips)
 			or params.belt_set.items_per_sec, cand)
@@ -3580,6 +3537,17 @@ function layout.stamp(params, state, budget)
 			plan.failed = plan.failed + 1
 		end
 		return entity
+	end
+	local function spoilage_tap(x, y, direction, items, hazard)
+		local e = put(inserter, x + 0.5, y + 0.5, direction)
+		if not e then return end
+		pcall(function() e.use_filters = true end)
+		for index, name in ipairs(items) do set_filter(e, index, name) end
+		if hazard then
+			if not pcall(function() e.inserter_spoil_priority = "spoiled_first" end) then
+				pcall(function() e.inserter_spoil_priority = "spoiled-first" end)
+			end
+		end
 	end
 	local blocked_set = state.blocked or {}
 	local function block(x, y)
@@ -3818,16 +3786,13 @@ function layout.stamp(params, state, budget)
 				-- Record chest pairs so the verifier can check the exception for using
 				-- the configured inserter in a far slot.
 				cp = cp or nil,
-				-- S12 (DESIGN 4.7 hardware): a bulk-class stamp carries
-				-- the demand it was CERTIFIED against (items/s this
-				-- inserter must move), the assumed researched bonus and
-				-- the calibrated factor the price used - verify V13 and
-				-- anatomy.audit re-check rate x derate >= bulk_need
+				-- Verify the calibrated rate against the demand used for placement.
 				bulk = bulk_info and true or nil,
 				bulk_need = bulk_info and bulk_info.need or nil,
 				bulk_bonus = bulk_info and bulk_info.bonus or nil,
 				bulk_derate = bulk_info and bulk_info.derate or nil }
 			if bulk_info then plan.bulk_n = (plan.bulk_n or 0) + 1 end
+			return plan.slots[#plan.slots]
 		end
 	end
 	-- Qualify near-slot bulk inserters by calibrated throughput. Skip slots
@@ -3925,8 +3890,7 @@ function layout.stamp(params, state, budget)
 			if e then
 				plan.placed = plan.placed + 1
 				pcall(function() e.use_filters = true end)
-				pcall(function() e.set_filter(1, { name = name }) end)
-				pcall(function() e.set_filter(1, name) end)
+				set_filter(e, 1, name)
 			else
 				plan.failed = plan.failed + 1
 			end
@@ -3964,10 +3928,8 @@ function layout.stamp(params, state, budget)
 						plan.supply_ports[#plan.supply_ports+1]={type="item",name=name,
 							x=lc,y=r_gap,direction=east,mixed=true}
 					end
-					pcall(function() e.set_filter(1, { name = a }) end)
-					pcall(function() e.set_filter(1, a) end)
-					pcall(function() e.set_filter(2, { name = b }) end)
-					pcall(function() e.set_filter(2, b) end)
+					set_filter(e, 1, a)
+					set_filter(e, 2, b)
 				else
 					plan.failed = plan.failed + 1
 				end
@@ -4360,26 +4322,7 @@ function layout.stamp(params, state, budget)
 				end
 				if closure[1] and step.kind ~= "spoil" then
 					if packed3 then packed_tap = true end
-					local e = place(surface, force, inserter,
-						last_pick + 1 + 0.5, r + 0.5, defines.direction.west, nil, real)
-					if e then
-						plan.placed = plan.placed + 1
-						pcall(function() e.use_filters = true end)
-						for slot, cname in ipairs(closure) do
-							pcall(function() e.set_filter(slot, { name = cname }) end)
-							pcall(function() e.set_filter(slot, cname) end)
-						end
-						if hazard then
-							pcall(function()
-								e.inserter_spoil_priority = "spoiled_first"
-							end)
-							pcall(function()
-								e.inserter_spoil_priority = "spoiled-first"
-							end)
-						end
-					else
-						plan.failed = plan.failed + 1
-					end
+					spoilage_tap(last_pick + 1, r, defines.direction.west, closure, hazard)
 					block(last_pick + 1, r)
 					put(belt, last_pick + 2 + 0.5, r + 0.5, east)
 					block(last_pick + 2, r)
@@ -4523,7 +4466,7 @@ function layout.stamp(params, state, budget)
 				plan.junctions = plan.junctions or {}
 				plan.junctions[#plan.junctions + 1] = {
 					si = cur_si, blk = blk_i,
-					a2 = a2, a3 = a3, ings_order = geo.ings_order,
+					a2 = a2, a3 = a3, ings_order = ing_items,
 					a = { x = bx - 4, y = r_ins },
 					b = { x = bx - 2, y = r_ins },
 					z = { { x = bx - 3, y = r_ins }, { x = bx - 3, y = r_near } },
@@ -4574,15 +4517,13 @@ function layout.stamp(params, state, budget)
 					block(cx, r_ins)
 					slot("near", nm, cx, r_ins, nil, binfo)
 				end
-				if chest_pair then
-					put(inserter, far_c + 0.5, r_ins + 0.5, IN_DIR)
+				if chest_pair or two then
+					local name = chest_pair and inserter or LONG_INSERTER
+					local arm = put(name, far_c + 0.5, r_ins + 0.5, IN_DIR)
+					if not chest_pair and geo.catalyst and ing_items[2] == geo.catalyst.name then fresh = arm end
 					block(far_c, r_ins)
-					slot("far", inserter, far_c, r_ins, true)
-				elseif two then
-					local arm = put(LONG_INSERTER, far_c + 0.5, r_ins + 0.5, IN_DIR)
-					if geo.catalyst and ing_items[2] == geo.catalyst.name then fresh = arm end
-					block(far_c, r_ins)
-					slot("far", LONG_INSERTER, far_c, r_ins)
+					local far = slot("far", name, far_c, r_ins, chest_pair)
+					if far and far_shift ~= 0 then far.shift = far_shift end
 				end
 				if rear_col then
 					local rear_x = left + rear_col
@@ -4695,27 +4636,7 @@ function layout.stamp(params, state, budget)
 						if hazard then closure[#closure + 1] = ing_items[geo.spur_i or 3] end
 						if geo.spur_drain and not geo.seeder then
 							local dx2 = gx + 1
-							local e = place(surface, force, inserter,
-								dx2 + 0.5, r_mach + 1 + 0.5,
-								defines.direction.north, nil, real)
-							if e then
-								plan.placed = plan.placed + 1
-								pcall(function() e.use_filters = true end)
-								for slot, cname in ipairs(closure) do
-									pcall(function() e.set_filter(slot, { name = cname }) end)
-									pcall(function() e.set_filter(slot, cname) end)
-								end
-								if hazard then
-									pcall(function()
-										e.inserter_spoil_priority = "spoiled_first"
-									end)
-									pcall(function()
-										e.inserter_spoil_priority = "spoiled-first"
-									end)
-								end
-							else
-								plan.failed = plan.failed + 1
-							end
+							spoilage_tap(dx2, r_mach + 1, defines.direction.north, closure, hazard)
 							block(dx2, r_mach + 1)
 							local south = defines.direction.south
 							for ry = r_mach + 2, r_outins - 1 do
@@ -5232,8 +5153,7 @@ function layout.stamp(params, state, budget)
 						plan.placed = plan.placed + 1
 						local result_name = out_product and out_product.name
 						pcall(function() e.use_filters = true end)
-						pcall(function() e.set_filter(1, { name = result_name }) end)
-						pcall(function() e.set_filter(1, result_name) end)
+						set_filter(e, 1, result_name)
 					else
 						plan.failed = plan.failed + 1
 					end
@@ -5255,9 +5175,7 @@ function layout.stamp(params, state, budget)
 						for _, p in pairs(recipe_proto.products) do
 							if p.type == "item" then
 								fs = fs + 1
-								local n2 = p.name
-								pcall(function() e.set_filter(fs, { name = n2 }) end)
-								pcall(function() e.set_filter(fs, n2) end)
+								set_filter(e, fs, p.name)
 							end
 						end
 					else
@@ -5286,9 +5204,7 @@ function layout.stamp(params, state, budget)
 					if e then
 						plan.placed = plan.placed + 1
 						pcall(function() e.use_filters = true end)
-						pcall(function() e.set_filter(1,
-							{ name = geo.catalyst.name }) end)
-						pcall(function() e.set_filter(1, geo.catalyst.name) end)
+						set_filter(e, 1, geo.catalyst.name)
 					else
 						plan.failed = plan.failed + 1
 					end
@@ -5323,8 +5239,7 @@ function layout.stamp(params, state, budget)
 						plan.placed = plan.placed + 1
 						pcall(function() e.use_filters = true end)
 						for slot, p in ipairs(seeder_junk) do
-							pcall(function() e.set_filter(slot, { name = p.name }) end)
-							pcall(function() e.set_filter(slot, p.name) end)
+							set_filter(e, slot, p.name)
 							byp = byp + (p.amount or 1) * protos.product_probability(p)
 						end
 					else
@@ -6069,14 +5984,8 @@ function layout.stamp(params, state, budget)
 								r_mach + rj + 0.5, st.dir, nil, real)
 							if e then
 								plan.placed = plan.placed + 1
-								local ok_uf = pcall(function()
-									e.use_filters = true end)
-								local ok_ft = pcall(function()
-									e.set_filter(1,
-										{ name = dg.item }) end)
-								local ok_fs = pcall(function()
-									e.set_filter(1, dg.item) end)
-								if not (ok_uf and (ok_ft or ok_fs)) then
+								local enabled = pcall(function() e.use_filters = true end)
+								if not set_filter(e, 1, dg.item) or not enabled then
 									di_filters_ok = false
 								end
 							else
@@ -6141,9 +6050,6 @@ function layout.stamp(params, state, budget)
 					si_c = si, si_p = dg.si_p, item = dg.item,
 					amount = dg.a_abs, k = dg.k, n = n, y = r0,
 					dcols = dcols,
-					-- S11 fix round (MINOR-4): the d stacks' filter
-					-- application succeeded on every stack (false =
-					-- some pcall failed; anatomy.audit fails the audit)
 					filters_ok = di_filters_ok,
 					-- S12: the d stacks' stamped class (nil = the
 					-- configured inserter; true-class name rides when
@@ -6151,9 +6057,7 @@ function layout.stamp(params, state, budget)
 					-- record shows WHAT was stamped, review NIT-3
 					-- lineage for the di band)
 					bulk = dg.bulk and (d_nm or nil) or nil,
-					-- the band's P-side feed (anatomy.audit models the
-					-- near row from it: the whole group records under
-					-- the consumer's si)
+					-- Both halves of this band record their slots under the consumer.
 					p_ing = pgeo and pgeo.ings[1] }
 				local bottom = dg.c_two and (r_cins + 2) or r_cnear
 				if compact then

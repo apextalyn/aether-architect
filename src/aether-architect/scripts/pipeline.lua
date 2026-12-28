@@ -1223,6 +1223,7 @@ function pipeline.summary(built)
 	-- Keep Compact's inserter slot records for the verifier. Classic has no slot records.
 	p.slots = plan.slots
 	p.extended_feeds = plan.extended_feeds
+	p.co_steps = plan.co_steps
 	-- The verifier uses the shared far rows' junction records.
 	p.junctions = plan.junctions
 	-- Keep the producer and consumer indices and inserter cells for each direct-insertion group.

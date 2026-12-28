@@ -2,6 +2,19 @@
 
 local protos = { DEFAULT_INSERTER = "inserter" }
 
+-- A spoilage chest has no recipe prototype. Model its input and result like a recipe.
+function protos.step_recipe(step)
+	if step.kind == "spoil" then
+		local result = step.item and step.item:match("^item/(.+)$")
+			or step.source_item
+		local products = { { type = "item", name = result, amount = 1 } }
+		return { name = step.recipe, energy = 0,
+			ingredients = { { type = "item", name = step.source_item, amount = 1 } },
+			products = products, main_product = products[1] }
+	end
+	return prototypes.recipe[step.recipe]
+end
+
 -- Factorio coordinates range from -1,000,000 to +1,000,000. Pack integer
 -- tile coordinates without allocating a string for every map lookup.
 function protos.tile_key(x, y)

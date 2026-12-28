@@ -37,9 +37,8 @@ python -m unittest discover -s tests -v
 ```
 
 The suite builds the mod in a temporary copy, checks the ZIP contents, and
-rebuilds the mod from the extracted development archive. It compares each
-public release's Markdown notes with the changelog and checks the installer
-link for that version. It also checks literal `require` calls under `scripts`
+rebuilds the mod from the extracted development archive. It checks release
+note generation and versioned download links. It also checks literal `require` calls under `scripts`
 for missing modules and cycles. Dynamic imports and other mods are outside
 this check.
 
@@ -109,11 +108,11 @@ python tools/release_check.py --manifest "$SOURCE_MANIFEST" \
 
 The tool checks source bytes before and after two independent builds. It
 compares both ZIPs and the manifest byte for byte, then saves the install ZIP,
-`manifest.json`, and `reproducibility.json` in `--out`. Never replace a
-published ZIP with a different build of the same version. Check that the
-[GitHub release notes](CONTRIBUTING.md#release-notes) reproduce the matching
-[Factorio changelog](../src/aether-architect/changelog.txt) categories and
-entries verbatim, in order, and link to that version's installation ZIP.
+`manifest.json`, `reproducibility.json` and `release-notes.md` in `--out`.
+The [GitHub notes](CONTRIBUTING.md#release-notes) come from the newest entry
+in the frozen [Factorio changelog](../src/aether-architect/changelog.txt).
+Review the notes and the links to the tagged guide before publication.
+Never replace a published ZIP with a different build of the same version.
 
 ## Test in Factorio
 

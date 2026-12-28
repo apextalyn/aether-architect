@@ -1,6 +1,7 @@
 -- Check generation, cancellation, and cleanup in the isolated Factorio
 -- profile created by tools/stability_check.py.
 local P = require("__MOD__/scripts/pipeline")
+local Compact = require("__MOD__/scripts/compact")
 local Jobs = require("__MOD__/scripts/jobs")
 local Piper = require("__MOD__/scripts/piper")
 local Supply = require("__MOD__/scripts/supply")
@@ -345,6 +346,90 @@ local function check_pole_pruning()
 	check("pole-prune-preserves-disconnected-grid", broken.pruned==0)
 end
 
+local function check_compact_slots()
+	local order = shallow(args)
+	order.targets = {{kind="item", name="electronic-circuit", rate=45}}
+	order.prefs = shallow(args.prefs)
+	order.prefs.di = true
+	order.keep, order.mode = true, "compact"
+	order.result = assert(P.solve(order))
+	local candidate = Compact.identity()
+	candidate.di, candidate.inner, candidate.poles = true, 24, "exact"
+	local built = P.build_one(order, candidate)
+	local group = assert(built.plan.di_groups and built.plan.di_groups[1], "expected direct insertion")
+	local function verify(candidate_build)
+		return Verify.check{surface=lab, plan_surface=order.plan_surface, force=force,
+			built=candidate_build or built, result=order.result, targets=order.targets,
+			ins_ips=built.ins_ips, long_ips=built.long_ips}
+	end
+	local valid = verify()
+	check("compact-direct-insertion", group.filters_ok and valid.ok, helpers.table_to_json(valid.failures))
+	check("compact-direct-insertion-summary", verify(P.summary(built)).ok)
+	group.filters_ok = false
+	local bad = verify()
+	local first = bad.groups.compact.slots_at[1]
+	check("compact-reject-unfiltered-inserters", not bad.ok and first and first.kind == "di"
+		and first.why == "di inserter filters not applied", helpers.table_to_json(bad.failures))
+	group.filters_ok = true
+	local column = group.dcols[1]
+	local arm = assert(lab.find_entities_filtered{type="inserter", position={column.x + 0.5, column.y0 + 0.5}}[1])
+	local filter = arm.get_filter(1)
+	check("compact-normal-item-filter", arm.use_filters and filter and filter.name == group.item
+		and filter.quality == "normal" and filter.comparator == "=", helpers.table_to_json(filter))
+	arm.set_filter(1, {name=group.item})
+	check("compact-reject-any-quality", not verify().groups.compact.pass)
+	arm.set_filter(1, group.item)
+	column.x = column.x + 1
+	check("compact-reject-misplaced-column", not verify().groups.compact.pass)
+	column.x = column.x - 1
+	local slots = built.plan.slots
+	local index
+	for i, sl in ipairs(slots) do
+		if sl.kind == "di" then index = i break end
+	end
+	local removed = table.remove(slots, assert(index))
+	check("compact-reject-incomplete-column", not verify().groups.compact.pass)
+	table.insert(slots, index, removed)
+	removed.bulk = true
+	check("compact-reject-unplanned-bulk", not verify().groups.compact.pass)
+	P.clear_area(lab, built.area)
+
+	order.targets = {{kind="item", name="advanced-circuit", rate=20}}
+	order.result = assert(P.solve(order))
+	candidate.di, candidate.lane2 = false, true
+	built = P.build_one(order, candidate)
+	local junction = assert(built.plan.junctions and built.plan.junctions[1], "expected shared far belt")
+	local summary = P.summary(built)
+	local packed = verify(summary).groups.compact
+	check("compact-accept-shared-belt", packed.slots == 0, helpers.table_to_json(packed.slots_at))
+	-- Reconstruct the feed order as for a summary without explicit lane order.
+	summary.plan.junctions = {}
+	for i, j in ipairs(built.plan.junctions) do
+		summary.plan.junctions[i] = shallow(j)
+		summary.plan.junctions[i].ings_order = nil
+	end
+	local key = "item/" .. junction.a3
+	local rate = 0
+	for _, source in ipairs(summary.plan.flows[key].sources) do rate = rate + source.rate end
+	-- A metered supplement joins the existing belt instead of changing its lanes.
+	local missing = order.result.missing[key]
+	order.result.missing[key] = rate / 2
+	summary.plan.material_items = {[key]={internal=rate / 2, external=rate / 2}}
+	local supplied = verify(summary)
+	check("compact-material-inlet-order", supplied.ok, helpers.table_to_json(supplied.failures))
+	summary.plan.material_items = nil
+	local issue = verify(summary).groups.compact.slots_at[1]
+	check("compact-external-inlet-order", issue and issue.why == "junction lanes mismatch the model")
+	order.result.missing[key] = missing
+	junction.a2, junction.a3 = junction.a3, junction.a2
+	check("compact-reject-swapped-lanes", verify().groups.compact.slots > 0)
+	junction.a2, junction.a3 = junction.a3, junction.a2
+	local step = order.result.steps[junction.si]
+	step.crafts_per_sec = step.count * 1000
+	check("compact-reject-overloaded-far-arm", verify().groups.compact.slots > 0)
+	P.clear_area(lab, built.area)
+end
+
 local function setup()
 	force = game.create_force("stability")
 	force.research_all_technologies()
@@ -379,6 +464,7 @@ local function setup()
 	check_remote_args()
 	check_spatial_searches()
 	check_pole_pruning()
+	check_compact_slots()
 	report.factorio = script.active_mods.base
 	report.mod_version = script.active_mods["aether-architect"]
 	check("mod-version", remote.call("aether-architect", "version") == report.mod_version)
