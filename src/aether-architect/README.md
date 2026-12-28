@@ -27,6 +27,12 @@ rates, then create a new blueprint or book. Restart any canceled jobs you
 still need. Existing factories and blueprints stay as they are. The planner
 leaves older temporary surfaces untouched if it can't verify ownership.
 
+**Older saves.** If you used `aether-architect-autoprint`, set up the planner
+again. Before opening an old save, use [v0.7.3](https://github.com/apextalyn/aether-architect/releases/tag/v0.7.3)
+or later. Version 0.6.0 could modify an existing surface named `aether-architect-scratch`.
+Versions 0.6.1 through 0.7.2 could modify or delete surfaces whose names
+matched the planner's temporary surfaces.
+
 ## Plan production
 
 1. Open **Aether Architect planner** from the shortcut bar. Choose a unit,

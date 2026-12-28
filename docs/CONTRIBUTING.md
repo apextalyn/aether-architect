@@ -124,12 +124,19 @@ version. Lead with the most important changes. Give measurement conditions
 and keep single-run results specific to the tested layout.
 
 [Release verification](BUILD.md#verify-a-release) writes `release-notes.md`
-beside the ZIP. Use it as the GitHub body. It starts with the changelog
-categories at `###` and links to the tagged guide for installation and remote
-build safety. Correct the source and rerun verification if necessary.
-Compare the published notes with that output and check the download link.
-Keep the past snapshots in `docs/releases/` for their version-specific
-guidance. New releases need no files there.
+beside the ZIP. Use it as the GitHub body. The generator groups features,
+improvements, and other changes under `### Changes`, then includes **Bugfixes**,
+**Compatibility**, and **Known limitations** in that order. It omits empty sections.
+
+Review the rendered bullets, remote build warning, requirements, and distinction
+between the mod ZIP and GitHub's source archives. Check the final line of links
+to the tagged guide and the Mod Portal. Leave routine installation steps in the
+guide and downloads in GitHub Assets. Correct the source and rerun verification
+if needed. Compare the published body with the generated notes.
+
+Keep generated notes outside the repository. The [GitHub and Mod Portal texts
+for v0.6.0 through v0.8.0](https://github.com/apextalyn/aether-architect/tree/073879e725ad757460158862f5b34a1160e35782/docs/releases)
+remain available in Git history.
 
 ### Factorio changelog
 

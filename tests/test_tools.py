@@ -26,7 +26,7 @@ PYTHON = sys.executable
 sys.path.insert(0, str(TOOLS))
 import common  # noqa: E402
 from blueprint_check import gui_slice_stats, run_check  # noqa: E402
-from build import write_outputs
+from build import read_package_files, write_outputs
 from factorio import (add_package_options, find_executable, fresh_profile, install_mod,
                       read_package, run_harness, write_report)
 from release_check import release_notes
@@ -430,8 +430,8 @@ class ReleaseCheck(unittest.TestCase):
             source = temp / "project"
             source.mkdir()
             copy_project(source)
-            rows = [{"path": p.relative_to(source).as_posix(), "mode": "100644", "bytes": p.stat().st_size,
-                     "sha256": common.sha(p)} for p in source.rglob("*") if p.is_file()]
+            rows = [{"path": name, "mode": "100644", "bytes": len(data), "sha256": common.sha_bytes(data)}
+                    for name, data in read_package_files().items()]
             manifest = temp / "frozen.json"
             manifest.write_text(json.dumps({"tree": rows}), encoding="utf-8")
             # This local scratch file is not part of the frozen tree.
@@ -446,9 +446,15 @@ class ReleaseCheck(unittest.TestCase):
                              {archive.name, "manifest.json", "reproducibility.json", "release-notes.md"})
             notes = (out / "release-notes.md").read_text(encoding="utf-8")
             changes = release_notes((common.SOURCE / "changelog.txt").read_text(encoding="utf8"), common.VERSION)
-            self.assertTrue(notes.startswith(changes + "\n\n"))
-            for anchor in ("install", "remote-builds"):
-                self.assertIn(f"/blob/v{common.VERSION}/src/{common.MOD}/README.md#{anchor}", notes)
+            self.assertTrue(notes.startswith(changes + "\n\n> **Remote builds**"))
+            self.assertIn("Never use a live game surface, even if the area is empty.", notes)
+            info = json.loads((common.SOURCE / "info.json").read_bytes())
+            guide = f"{info['homepage']}/blob/v{common.VERSION}/src/{common.MOD}/README.md"
+            self.assertTrue(notes.endswith(
+                f"**Requirements** — Factorio {info['factorio_version']}. Space Age is optional.\n\n"
+                "The mod ZIP is ready for Factorio. GitHub's source archives contain the full project.\n\n"
+                f"[Install and update]({guide}#install) · [Remote build safety]({guide}#remote-builds) · "
+                f"[Mod Portal](https://mods.factorio.com/mod/{common.MOD}) · [Credits]({guide}#license-and-credits)\n"))
             proof = json.loads((out / "reproducibility.json").read_bytes())
             self.assertEqual(proof["builds"]["first"], proof["builds"]["second"])
             self.assertEqual(proof["install"]["sha256"], common.sha(archive))
@@ -519,18 +525,25 @@ class Build(unittest.TestCase):
         self.assertEqual([name for name in names if name.endswith(".zip")],
                          [common.INSTALL.relative_to(ROOT).as_posix()])
 
-    def test_dev_zip_markdown_links_resolve(self):
-        with zipfile.ZipFile(self.copy / common.DEV.relative_to(ROOT)) as archive:
-            names = set(archive.namelist())
-            for document in sorted(name for name in names if name.endswith(".md")):
-                text = archive.read(document).decode("utf8")
+    def test_markdown_links_resolve_in_both_archives(self):
+        for package in (common.INSTALL, common.DEV):
+            with zipfile.ZipFile(self.copy / package.relative_to(ROOT)) as archive:
+                names = set(archive.namelist())
+                docs = {name: archive.read(name).decode("utf8") for name in names if name.endswith(".md")}
+            for document, text in docs.items():
                 for markdown, html in re.findall(r'\]\(([^)]+)\)|(?:src|href)="([^"]+)"', text):
                     link = markdown or html
-                    if "://" in link or link.startswith("#"):
+                    if "://" in link:
                         continue
-                    target = posixpath.normpath(posixpath.join(posixpath.dirname(document),
-                                                              link.partition("#")[0]))
+                    path, _, anchor = link.partition("#")
+                    target = document
+                    if path:
+                        target = posixpath.normpath(posixpath.join(posixpath.dirname(document), path))
                     self.assertIn(target, names, f"{document}: {link}")
+                    if anchor:
+                        headings = re.findall(r"^#+ (.+)", docs[target], re.MULTILINE)
+                        ids = {re.sub(r"[^\w -]", "", title.lower()).replace(" ", "-") for title in headings}
+                        self.assertIn(anchor, ids, f"{document}: {link}")
 
     def test_default_build_refuses_existing_triplet(self):
         output = self.copy / common.EVIDENCE.relative_to(ROOT)
@@ -671,6 +684,27 @@ class Build(unittest.TestCase):
 
 
 class ReleaseNotes(unittest.TestCase):
+    def test_features_join_changes_before_other_nonempty_sections(self):
+        entry = (f"{'-' * 99}\nVersion: 1.2.3\nDate: 2026-01-02\n"
+                 "  Known limitations:\n    - Check the outlet.\n"
+                 "  Features:\n    - Added a warning.\n      Keep the outlet clear.\n"
+                 "  Bugfixes:\n    - Fixed a connection.\n"
+                 "  Changes:\n    - Improved labels.\n"
+                 "  Compatibility:\n    - Kept targets.\n")
+        self.assertEqual(release_notes(entry, "1.2.3"),
+                         "### Changes\n\n- Added a warning.\n  Keep the outlet clear.\n- Improved labels.\n\n"
+                         "### Bugfixes\n\n- Fixed a connection.\n\n"
+                         "### Compatibility\n\n- Kept targets.\n\n### Known limitations\n\n- Check the outlet.")
+        for invalid in ("  Changes:\n", "  Changes:\n      Missing bullet.\n", "  Other:\n    - Unknown.\n"):
+            with self.subTest(invalid=invalid), self.assertRaises(common.ToolError):
+                release_notes(entry + invalid, "1.2.3")
+
+    def test_short_feature_and_improvement_releases_use_changes(self):
+        for category in ("Major Features", "Features", "Minor Features", "Improvements", "Optimizations"):
+            with self.subTest(category=category):
+                entry = f"{'-' * 99}\nVersion: 1.2.3\nDate: 2026-01-02\n  {category}:\n    - Improved routing."
+                self.assertEqual(release_notes(entry, "1.2.3"), "### Changes\n\n- Improved routing.")
+
     def test_only_the_newest_entry_supplies_changes(self):
         separator = "-" * 99
         entry = (f"{separator}\nVersion: 1.2.3\nDate: 2026-01-02\n"
@@ -685,19 +719,15 @@ class ReleaseNotes(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaises(common.ToolError):
                 release_notes(invalid, "1.2.3")
 
-    def test_current_guide_links_the_versioned_zip(self):
+    def test_overview_and_player_guide_link_the_current_release(self):
         info = json.loads((common.SOURCE / "info.json").read_bytes())
-        guide = (common.SOURCE / "README.md").read_text(encoding="utf8")
-        self.assertIn(f"{info['homepage']}/releases/download/v{common.VERSION}/{common.INSTALL.name}", guide)
-        self.assertIn("## Install\n", guide)
-        self.assertIn("## Remote builds\n", guide)
-
-    def test_archived_download_links_match_their_versions(self):
-        for path in (ROOT / "docs/releases").glob("*.md"):
-            if re.fullmatch(r"\d+\.\d+\.\d+", path.stem):
-                with self.subTest(version=path.stem):
-                    self.assertIn(f"/releases/download/v{path.stem}/{common.MOD}_{path.stem}.zip",
-                                  path.read_text(encoding="utf8"))
+        releases = f"{info['homepage']}/releases"
+        for path in (ROOT / "README.md", common.SOURCE / "README.md"):
+            with self.subTest(path=path):
+                text = path.read_text(encoding="utf8")
+                self.assertIn(f"{releases}/tag/v{common.VERSION}", text)
+                self.assertIn(f"{releases}/download/v{common.VERSION}/{common.INSTALL.name}", text)
+        self.assertIn(f"v{common.VERSION}", (ROOT / "assets/release-badge.svg").read_text(encoding="utf8"))
 
 
 if __name__ == "__main__":

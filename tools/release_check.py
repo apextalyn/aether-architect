@@ -49,24 +49,31 @@ def release_notes(changelog, version):
           f"expected one leading changelog entry for {version}")
     check(len(lines) > 2 and re.fullmatch(r"Date: \d{4}-\d\d-\d\d", lines[2]),
           f"missing release date for {version}")
-    notes = []
+    sections = {name: [] for name in ("Changes", "Bugfixes", "Compatibility", "Known limitations")}
+    current = None
+    has_item = False
     for line in lines[3:]:
         if line == separator:
             break
         if not line:
             continue
         if re.fullmatch(r"  \S.*:", line):
-            check(not notes or notes[-1], f"empty changelog category before {line.strip()}")
-            if notes:
-                notes.append("")
-            notes.extend([f"### {line[2:-1]}", ""])
+            check(current is None or has_item, f"empty changelog category before {line.strip()}")
+            name = line[2:-1]
+            if name in ("Major Features", "Features", "Minor Features", "Improvements", "Optimizations"):
+                name = "Changes"
+            current = sections.get(name)
+            check(current is not None, f"unsupported changelog category: {name}")
+            has_item = False
         else:
-            continuation = notes and notes[-1] and line.startswith("      ")
-            check(notes and (line.startswith("    - ") or continuation) and line[6:].strip(),
+            continuation = has_item and line.startswith("      ")
+            check(current is not None and (line.startswith("    - ") or continuation) and line[6:].strip(),
                   f"invalid changelog line for {version}: {line!r}")
-            notes.append(line[4:])
-    check(notes and notes[-1], f"empty changelog entry or category for {version}")
-    return "\n".join(notes)
+            current.append(line[4:])
+            has_item = True
+    check(has_item, f"empty changelog entry or category for {version}")
+    return "\n\n".join(f"### {name}\n\n" + "\n".join(items)
+                       for name, items in sections.items() if items)
 
 
 def build(project, pkg, files):
@@ -118,8 +125,17 @@ def main():
     info = json.loads(files[MOD_TREE + "info.json"].decode("utf-8"))
     check((info["name"], info["version"]) == (MOD, VERSION), "frozen mod identity differs")
     notes = release_notes(files[MOD_TREE + "changelog.txt"].decode("utf-8-sig"), VERSION)
+    readme = files[MOD_TREE + "README.md"].decode("utf-8").replace("\r\n", "\n")
+    for heading in ("Install", "Remote builds", "License and credits"):
+        check(f"\n## {heading}\n" in readme, f"missing player guide section: {heading}")
+    warning = readme.partition("\n## Remote builds\n")[2].strip().partition("\n\n")[0]
+    check(warning.startswith("> **Remote builds**"), "missing remote build warning in the player guide")
+    check("? space-age" in info["dependencies"], "expected optional Space Age support in info.json")
     guide = f"{info['homepage']}/blob/v{VERSION}/{MOD_TREE}README.md"
-    notes += f"\n\n[Install and update]({guide}#install) · [Remote build safety]({guide}#remote-builds)\n"
+    notes += (f"\n\n{warning}\n\n**Requirements** — Factorio {info['factorio_version']}. Space Age is optional.\n\n"
+              "The mod ZIP is ready for Factorio. GitHub's source archives contain the full project.\n\n"
+              f"[Install and update]({guide}#install) · [Remote build safety]({guide}#remote-builds) · "
+              f"[Mod Portal](https://mods.factorio.com/mod/{MOD}) · [Credits]({guide}#license-and-credits)\n")
     with tempfile.TemporaryDirectory(prefix="aa-release-") as temp:
         a = build(Path(temp) / "first", pkg, files)
         b = build(Path(temp) / "second", pkg, files)

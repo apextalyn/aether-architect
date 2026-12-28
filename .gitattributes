@@ -1,2 +1,2 @@
-# Release checks hash the original bytes, including line endings.
-* -text
+# Release checks hash the original bytes. Both LF and CRLF are intentional.
+* -text whitespace=cr-at-eol

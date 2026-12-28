@@ -19,13 +19,11 @@ This Factorio mod plans production chains for target output rates and generates 
 - Read production conditions from `plan_surface`. Use a separate, disposable `stamp_surface`: factory builds copy surface-wide properties to it, and the generator clears the build area.
 - Advance one job per tick with a deterministic work budget. Preserve the queue in `storage.compact_jobs` across saves and loads. Remove the temporary build on cancellation or failure.
 - Compact rebuilds and verifies the winning layout before export. If no candidate improves on Classic or final verification fails, fall back to the Classic reference layout if it is usable.
-- Derive production planning and blueprint generation from prototype data and game mechanics. Do not hardcode behavior for individual recipes, resources, machines, planets, or mods.
-- Fix root causes with general solutions that work across equivalent production scenarios, including modded prototypes within supported mechanics. Avoid speculative abstractions.
-- Use specific recipes as regression tests, not as special cases in production code. Verify that fixes generalize beyond the original failing scenario.
+- Derive planning and generation from prototype data and game mechanics. Avoid special cases for individual recipes, resources, machines, planets, or mods. Use the failing recipe as a regression test and verify equivalent cases, including supported modded prototypes.
 
 ## Build and verification
 
-Use Python 3.11+ from the repository root. Run `python tools/build.py --out ../aether-build` with a new output directory; the builder never replaces an existing directory. Run `python -m unittest discover -s tests` for offline checks in a temporary copy.
+Use Python 3.11+ from the repository root. Run `python tools/build.py --out ../aether-build` with a new output directory and `python -m unittest discover -s tests` for offline checks. The [build guide](docs/BUILD.md#build) covers output paths and test isolation.
 
 After Lua changes, [compare LuaLS diagnostics](docs/BUILD.md#check-lua) and run the relevant [Factorio test harnesses](docs/BUILD.md#test-in-factorio). Use standard in-game production and transport mechanics when [measuring output](docs/BUILD.md#external-supply-and-throughput).
 
@@ -35,21 +33,13 @@ and the English and Russian in-game localizations in sync. Update the
 [package file list](tools/package-files.txt) when adding or removing files
 from either archive.
 
-Use GitHub as the source for public materials. Write release changes once
-in [changelog.txt](src/aether-architect/changelog.txt).
-Use the [release checks](docs/CONTRIBUTING.md#prepare-a-release) to generate
-GitHub notes. Publish only with approval. Verify GitHub before uploading the
-same ZIP to the Mod Portal. Never replace a published ZIP.
+Check the rendered interface in both languages for alignment, spacing,
+typography, and emphasis. Follow the [editorial style](docs/CONTRIBUTING.md#editorial-style)
+and [screenshot rules](docs/CONTRIBUTING.md#screenshots) for public materials.
 
-Keep the interface visually balanced. Align corresponding controls and use
-consistent spacing, typography, and emphasis in every locale. Check the
-rendered layout in both English and Russian.
-
-For published planner screenshots, show only the Aether Architect window. Crop
-at the window's outer border and exclude the Factorio HUD, shortcut bar, minimap,
-chat, and surrounding map. Capture English and Russian at the same scale and
-size. Use fast transport belts and fast inserters for all public screenshots.
-Factory examples may show the factory and its labels with the game HUD hidden.
-Use the screenshot profile described in the build guide.
-
-[CONTRIBUTING](docs/CONTRIBUTING.md) covers test isolation and editorial style.
+Use GitHub as the source for public materials. Write changes once in
+[changelog.txt](src/aether-architect/changelog.txt). Generate GitHub notes
+with [release verification](docs/BUILD.md#verify-a-release) outside the source tree.
+[Publish](docs/CONTRIBUTING.md#prepare-a-release) only with approval.
+Verify GitHub before uploading the same ZIP to the Mod Portal.
+Never replace a published ZIP.

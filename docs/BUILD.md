@@ -36,11 +36,11 @@ suite before testing in Factorio.
 python -m unittest discover -s tests -v
 ```
 
-The suite builds the mod in a temporary copy, checks the ZIP contents, and
-rebuilds the mod from the extracted development archive. It checks release
-note generation and versioned download links. It also checks literal `require` calls under `scripts`
-for missing modules and cycles. Dynamic imports and other mods are outside
-this check.
+The suite builds the mod in a temporary copy, checks both ZIPs, and rebuilds
+from the extracted development archive. It checks release notes, versioned
+downloads, and local links and headings in both archives. It also checks
+literal `require` calls under `scripts` for missing modules and cycles.
+Dynamic imports and other mods are outside this check.
 
 The syntax test runs `luac -p` on the mod and the Lua files in `tests/game/`.
 It looks for `luac5.2`, `luac52`, or `luac` on the PATH and verifies the
@@ -109,9 +109,10 @@ python tools/release_check.py --manifest "$SOURCE_MANIFEST" \
 The tool checks source bytes before and after two independent builds. It
 compares both ZIPs and the manifest byte for byte, then saves the install ZIP,
 `manifest.json`, `reproducibility.json` and `release-notes.md` in `--out`.
-The [GitHub notes](CONTRIBUTING.md#release-notes) come from the newest entry
-in the frozen [Factorio changelog](../src/aether-architect/changelog.txt).
-Review the notes and the links to the tagged guide before publication.
+The [GitHub notes](CONTRIBUTING.md#release-notes) use the newest entry in the
+frozen [Factorio changelog](../src/aether-architect/changelog.txt), the remote
+build warning from the player guide, and requirements from `info.json`.
+Review the rendered notes and check the tagged links before publication.
 Never replace a published ZIP with a different build of the same version.
 
 ## Test in Factorio
@@ -246,7 +247,8 @@ and a fast inserter. Take these two screenshots from each language's profile.
 
 Compare the planner ([English](../assets/screenshots/planner.png), [Russian](../assets/screenshots/planner-ru.png))
 and factory ([English](../assets/screenshots/factory.png), [Russian](../assets/screenshots/factory-ru.png))
-at the same scale before updating the cover and [social preview](social-preview.jpg).
+at the same scale before updating the [cover](../assets/cover.webp) and
+[social preview](../assets/social-preview.jpg).
 
 ### Check delivery after a reload
 
